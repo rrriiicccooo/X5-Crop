@@ -77,6 +77,7 @@ class StockSegment:
     departure: ObservationId
     returns: tuple[tuple[int, tuple[ObservationId, ...]], ...]
     traces: tuple[int, ...]
+    connected_depths: tuple[int, int] | None = None
 
     def __post_init__(self):
         a, b = self.core
@@ -93,6 +94,9 @@ class StockSegment:
                 or self.traces != tuple(sorted(set(self.traces)))
                 or not 0 < self.traces[0] <= (self.normal-1)*.5 <= self.traces[-1] < self.normal
                 or any(t not in self.traces or not peaks for t, peaks in self.returns)
+                or self.connected_depths is not None and not (
+                    0 < self.connected_depths[0] <= self.traces[0] < self.traces[-1]
+                    <= self.connected_depths[1] < self.normal-1)
                 or len(self.original_rgb_hex) != 12*(b-a)*self.normal):
             raise ValueError("a partial contact requires its own stock and both measured flanks")
 
@@ -117,12 +121,11 @@ class StockSegment:
         return self.extent(self.normal, trace-.5, trace+.5) if trace in self.traces else self.shared
 
 
-def _supported_segment(classified, profile, planes, traces, core, kernels):
+def _supported_segment(groups, profile, planes, traces, core, kernels):
     # Require one four-connected component all the way from the middle
     # of the original raster to an outer trace. No filled scan pixels.
     local, _, step = kernels
-    mid = (classified.shape[1]-1)*.5
-    groups, _ = label(classified)
+    mid = (groups.shape[1]-1)*.5
     first, past = core
     controls = profile[:, first//step:math.ceil(past/step)]
     inside = (_distance(controls.reshape(-1, 3)*.5, planes) == 0).reshape(controls.shape[:2])
@@ -149,6 +152,25 @@ def _supported_segment(classified, profile, planes, traces, core, kernels):
         if np.all(2*continuous.sum(axis=0) > local):
             results.append(tuple(sorted(keep)))
     return results[0] if len(results) == 1 else ()
+
+
+def _connected_depths(groups, traces):
+    """Both half cores must belong to the same actual component at every depth."""
+    half = len(groups)//2
+    if not half or not traces:
+        return None
+    root = np.partition(groups[:, traces[0]], half)[half]
+    if not root:
+        return None
+    rows = np.logical_and(*(2*(part == root).sum(axis=0) > half
+                            for part in (groups[:half], groups[-half:])))
+    gaps = np.flatnonzero(~rows)
+    if not len(gaps) or gaps[0] >= traces[0] or gaps[-1] <= traces[-1]:
+        return None
+    i = np.searchsorted(gaps, traces[0])
+    if gaps[i] <= traces[-1]:
+        return None
+    return int(gaps[i-1])+1, int(gaps[i])-1
 
 
 def _flanks(edge, group, raw, traces, segment, core, profile, kernels, gap):
@@ -267,10 +289,12 @@ def measure_profile_segment(source, shape, query, template, cores, ordinal, edge
         return None
     if verify_stock_mask is not None:
         verify_stock_mask(pixels, planes, classified)
-    segment = _supported_segment(classified, profile, planes, traces, core, kernels)
+    components, _ = label(classified)
+    segment = _supported_segment(components, profile, planes, traces, core, kernels)
     if not segment:
         return None
     returns = _flanks(edge, groups[0], raw, traces, segment, core, profile, kernels, gap)
     if not returns:
         return None
-    return StockSegment(ordinal, cores, shape[1], core, _rgb_bytes(pixels), edge.observation_id, returns, segment)
+    return StockSegment(ordinal, cores, shape[1], core, _rgb_bytes(pixels), edge.observation_id, returns, segment,
+                        _connected_depths(components, segment))

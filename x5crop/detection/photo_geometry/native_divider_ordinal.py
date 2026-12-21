@@ -579,7 +579,8 @@ class DividerOrdinalMeasurement:
         optical = self.connected_optical
         profile = getattr(optical, "profile_stock", None)
         if profile is not None and profile.width is not None:
-            scan = None if profile.scan is None else profile.scan.protection
+            borders = profile.scan or profile.surround
+            scan = None if borders is None else borders.protection
             if (self.partition.unassigned or optical.bounded_scene_read.shared_wall_cells or self.roles.direction != 1
                     or scan is not None and (scan.source_id, scan.lane_id, scan.source_shape, scan.width_axis)
                         != (self.source_id, self.lane_id, self.source_shape, self.width_axis)):

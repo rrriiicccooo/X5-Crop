@@ -20,11 +20,12 @@ from .native_optical_compartments import OpticalStockCorePlan, optical_compartme
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from .native_partition_scene_inventory import measure_partition_scene_inventory
 from .native_profile_front import ProfileFront
-from .native_profile_height import ProfileHeightRead, measure_profile_height
+from .native_profile_height import ProfileChordRead, ProfileHeightRead, measure_profile_height
 from .native_profile_scan import ProfileScanRead, measure_profile_scan
 from .native_profile_segment import StockSegment, dark_stock_wall, measure_profile_segment
+from .native_profile_surround import SurroundRead, measure_surround
 from .native_profile_tail import measure_profile_tail
-from .native_profile_width import ProfileWidthRead, measure_profile_width
+from .native_profile_width import ProfileWidthRead, measure_profile_width, width_controls
 from .native_raster_guarded_partition import guarded_direct_positions
 from .native_stock_partition import _stock_trace_sampling, stock_registration_bounds, stock_stripe_medians
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
@@ -56,13 +57,26 @@ class ProfileStockRead:
     anchors: tuple[StockRailAnchor, ...]
     fronts: tuple[tuple[ProfileFront, ...], ...]
     width: ProfileWidthRead | None = None
-    height: ProfileHeightRead | None = None
+    height: ProfileHeightRead | ProfileChordRead | None = None
     scan: ProfileScanRead | None = None
     second_seed: ProfileSeed | None = None
     segment: StockSegment | None = None
+    surround: SurroundRead | None = None
 
     def __post_init__(self):
         n = len(self.bands)+1+int(self.segment is not None)
+        controls = width_controls(n, None if self.segment is None else self.segment.ordinal)
+        width_roles = tuple(i for ordinal, _ in controls for i in (2*ordinal-2, 2*ordinal-1))
+        if self.surround is not None:
+            scan = self.surround.protection
+            if (self.segment is None or self.scan is not None or not isinstance(self.height, ProfileChordRead)
+                    or self.height.measured_height_px is None or self.segment.connected_depths is None
+                    or scan is not None and (len(self.surround.borders) != 4 or len(scan.intervals) != n
+                        or scan.height_ids != self.height.observation_ids or scan.height != self.height.measured_height_px
+                        or (scan.partial_ordinal, scan.departure) != (self.segment.ordinal, self.segment.departure)
+                        or tuple(w for j, w in enumerate(scan.walls, 1) if j != scan.partial_ordinal)
+                            != tuple(w.support for w in self.anchors))):
+                raise ValueError("dark scan lost its original walls, partial read or height")
         orders = (*self.chains, *self.reverse_chains)
         sites = tuple(r for row in orders for r in row) + tuple(f.origin for row in self.fronts for f in row)
         if (n < 4 or len(self.anchors) != len(self.bands) or len(self.original_cells) < len(sites)
@@ -81,9 +95,10 @@ class ProfileStockRead:
                 or sum(a <= self.seed.first < self.seed.past <= b for a, b in self.bands) != 1
                 or len(self.chains) != 2 or len(self.reverse_chains) != 2
                 or any(tuple(r.ordinal for r in row) != tuple(range(1, n+1)) for row in orders)
-                or self.width is not None and any(s.role_index not in (2, 3, 2*n-4, 2*n-3) for s in self.width.sites)
-                or self.height is not None and (self.width is None or self.width.evidence is None)
-                or self.scan is not None and (self.height is None or self.height.measured_height_px is None
+                or self.width is not None and (not controls or any(s.role_index not in width_roles for s in self.width.sites))
+                or self.height is not None and (self.width is None or self.width.evidence is None
+                    or isinstance(self.height, ProfileChordRead) != (self.segment is not None))
+                or self.scan is not None and (self.segment is not None or self.height is None or self.height.measured_height_px is None
                     or not 1 <= len(self.scan.borders) <= 4 or self.scan.protection is not None and (
                         len(self.scan.borders) != 4 or self.scan.protection.walls != tuple(a.support for a in self.anchors)
                         or self.scan.protection.height_ids != self.height.observation_ids
@@ -427,12 +442,14 @@ def measure_profile_stock(source, shape, query, occupancy, edges, all_edges, raw
         return None
     measured_width = None
     height = None
-    if segment is None and not partition.unassigned and not inventory.shared_wall_cells:
+    if not partition.unassigned and not inventory.shared_wall_cells:
         measured_width = measure_profile_width(source, shape, query, template, cores, walls, blocks, rgb, kernels,
-            order.rail_limits, work, None if replay is None else replay.profile_stock.width)
+            order.rail_limits, work, None if replay is None else replay.profile_stock.width,
+            missing=None if segment is None else segment.ordinal)
+    if measured_width is not None:
         height = measure_profile_height(source, shape, query, template, partition, cross_traces, walls, blocks,
             np.asarray(planes), kernels, order.rail_limits, measured_width, work,
-            None if replay is None else replay.profile_stock.height)
+            None if replay is None else replay.profile_stock.height, dark_surround=segment is not None)
     prior_scan = None if replay is None else replay.profile_stock.scan
 
     def read_tail(floor, entry, sides):
@@ -443,10 +460,15 @@ def measure_profile_stock(source, shape, query, occupancy, edges, all_edges, raw
     # A separate physical closure is useful only if the scanner can hold
     # another full photo after the last user-confirmed slot.
     room = shape[0]-cores[-1][1] > template.pitch_px.maximum+template.frame_width_px.maximum
-    scan = measure_profile_scan(source, shape, query, template, walls, height, kernels, work, prior_scan,
-                                read_tail=read_tail if room else None)
+    scan = surround = None
+    if segment is None:
+        scan = measure_profile_scan(source, shape, query, template, walls, height, kernels, work, prior_scan,
+                                    read_tail=read_tail if room else None)
+    else:
+        surround = measure_surround(source, shape, query, template, walls, blocks, segment, height, kernels, work,
+                                    None if replay is None else replay.profile_stock.surround)
     read = ProfileStockRead(seed, earlier_rgb, bands, order.samples, order.chains, order.reverse, order.anchors,
-                            order.fronts, measured_width, height, scan, second, segment)
+                            order.fronts, measured_width, height, scan, second, segment, surround)
     faces = tuple((2*i+int(f.high), f.tip or f.origin.cell, f.origin.scene_parent_id)
                   for i, row in enumerate(read.fronts) for f in row)
     roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,

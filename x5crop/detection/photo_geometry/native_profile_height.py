@@ -45,6 +45,111 @@ class ProfileHeightRead:
             raise ValueError("profile height lost the original transverse observations")
 
 
+@dataclass(frozen=True, slots=True)
+class ProfileChord:
+    trace: int
+    top_rgb: str
+    bottom_rgb: str
+    top_depth: int | None
+    bottom_depth: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class ProfileChordRead:
+    """One-sided inner bounds on H, with no authority over border coordinates."""
+    chords: tuple[ProfileChord, ...]
+    observation_ids: tuple[ObservationId, ...]
+    measured_height_px: FiniteInterval | None
+
+    def __post_init__(self):
+        sites = tuple(r.trace for r in self.chords)
+        if (not sites or sites[0] < 0 or sites != tuple(sorted(set(sites)))
+                or any(v is not None and (type(v) is not int or v <= 0)
+                       for r in self.chords for v in (r.top_depth, r.bottom_depth))
+                or any(not r.top_rgb or len(r.top_rgb) != len(r.bottom_rgb) or len(r.top_rgb) % 12
+                       for r in self.chords)
+                or (self.measured_height_px is None) != (not self.observation_ids)
+                or self.observation_ids and (len(self.observation_ids) != 2 or len(set(self.observation_ids)) != 2
+                    or not 0 < self.measured_height_px.minimum < self.measured_height_px.maximum
+                    or any(not isinstance(k, ObservationId) or not k for k in self.observation_ids)
+                    or sum(bool(r.top_depth and r.bottom_depth) for r in self.chords) < 4)):
+            raise ValueError("height chords lost a scheduled read or a paired observation")
+
+
+def _positive_depth(patch, limit, local, wide):
+    # The entire original central strip must clear every channel of
+    # both material and background. Never move to a later peak on failure.
+    positive = (patch > limit).all(axis=(1, 2))
+    hits = np.flatnonzero(np.lib.stride_tricks.sliding_window_view(positive, local).all(axis=1))
+    if not len(hits):
+        return None
+    start = int(hits[0])
+    if start < wide or start+wide > len(patch):
+        return None
+    for k in (local, wide):
+        inside = patch[start:start+k].mean(axis=(0, 1))
+        outside = patch[start-k:start].mean(axis=(0, 1))
+        if np.any(inside <= np.maximum(limit, outside+NATIVE_CODE)):
+            return None
+    return start+local
+
+
+def _inner_height(chords, normal, prior, radius):
+    mid = (chords[0].trace+chords[-1].trace)*.5
+    pairs = tuple(r for r in chords if r.top_depth and r.bottom_depth)
+    if (any(sum(sign*(r.trace-mid) > radius+.5 for r in pairs) < 2 for sign in (-1, 1))
+            or 2*(pairs[-1].trace-pairs[0].trace) < chords[-1].trace-chords[0].trace):
+        return None
+    # Both patches cover the very same columns. Include the full tilt
+    # uncertainty even if the two inner witnesses differ in longitude.
+    angle = math.radians(SPEC.maximum_measurable_line_angle_degrees+1e-9)
+    lows = [(normal-r.top_depth-r.bottom_depth)*math.cos(angle)-(2*radius+1)*math.sin(angle)
+            for r in pairs]
+    if not prior.minimum < min(lows) < prior.maximum or max(lows) > prior.maximum:
+        return None
+    return FiniteInterval(min(lows), prior.maximum)
+
+
+def _measure_chords(source, shape, query, traces, walls, blocks, prior, kernels, stop, work, replay):
+    local, wide, _ = kernels
+    radius = local//2
+    normal = shape[1]
+    n, area = len(traces), stop*(2*radius+1)
+    stored = sum(len(b) for b in blocks)
+    keep = 16384+n*(2048+24*area)
+    if (not wide*2 < stop < normal//2
+            or not work.reserve(Stage.STOCK_OPTICAL_RIM, 16384+8*stored+256*n*area,
+                                keep+32768+2*stored+128*area, retain=keep)):
+        return None
+    if source is None and (not isinstance(replay, ProfileChordRead) or tuple(
+            r.trace for r in replay.chords) != traces):
+        raise ValueError("height chords lost original locations")
+    first, last = query.trace_positions_px[0], query.trace_positions_px[-1]
+    limit = np.max([side.outward_rgb_maximum for w in walls for side in w.sides], axis=0)
+    for block, wall in zip(blocks, walls, strict=True):
+        data = (source[wall.first:wall.first+len(wall.material)] if source is not None
+                else _read_rgb(block, (len(wall.material), normal)))
+        limit = np.maximum(limit, data[:, first:last+1].max(axis=(0, 1)))
+    limit = limit.astype(np.int64)+NATIVE_CODE
+    chords = []
+    for i, t in enumerate(traces):
+        if source is None:
+            row = replay.chords[i]
+            patches = tuple(_read_rgb(code, (stop, 2*radius+1)) for code in (row.top_rgb, row.bottom_rgb))
+        else:
+            strip = source[t-radius:t+radius+1].transpose(1, 0, 2)
+            patches = strip[:stop], strip[::-1][:stop]
+        chords.append(ProfileChord(t, *map(_rgb_bytes, patches),
+                                   *(_positive_depth(p, limit, local, wide) for p in patches)))
+    height = _inner_height(chords, normal, prior, radius)
+    ids = () if height is None else tuple(ObservationId(f"{query.query_id}:profile-chord:2:{role}")
+                                         for role in ("top", "bottom"))
+    result = ProfileChordRead(tuple(chords), ids, height)
+    if source is None and result != replay:
+        raise ValueError("profile chords changed on replay")
+    return result
+
+
 def _profiles(patch, radius, step):
     wing = patch.shape[1]//2-radius
     return np.stack([twice_rgb_medians(p, len(p)//step, step, p.shape[1]) for p in (
@@ -133,7 +238,7 @@ def _height(rays, original, normal, prior, radius):
 
 
 def measure_profile_height(source, shape, query, template, partition, traces, walls, blocks, hull, kernels,
-                           rails, width, work, replay):
+                           rails, width, work, replay, *, dark_surround=False):
     if width is None or width.evidence is None or not traces or template.frame_height_px is None:
         return None
     size = len(traces)+len(walls)+len(width.sites)
@@ -161,6 +266,9 @@ def measure_profile_height(source, shape, query, template, partition, traces, wa
             or any(s.role_index == 2 and s.cut+reach > group[0]-radius
                    or s.role_index == 3 and s.cut-reach <= group[-1]+radius for s in width.sites)):
         return None
+    if dark_surround:
+        return _measure_chords(source, shape, query, original, walls, blocks, template.frame_height_px,
+                               kernels, stop, work, replay)
     n, m = len(group), len(walls)
     bins = (stop-offset)//step
     area = (2*radius+1)*(stop-offset)

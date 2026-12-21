@@ -22,6 +22,7 @@ from .native_divider_ordinal import DividerOrdinalMeasurement
 from .native_separated_coverage import FullScanProtection, SeparatedProtection
 from .native_exterior_strip import ExteriorStripProtection
 from .native_profile_scan import ProfileScanProtection
+from .native_profile_surround import SurroundProtection
 from .native_profile_tail import TailScanProtection, tail_cuts
 from .template_strip_output import (
     StripMemberProtection, TailWidth, alternative_obligations, strip_history_bounds, strip_scan, strip_supports, strip_work,
@@ -3167,7 +3168,7 @@ def _contained_ordinal_witness_counts(proof, evidence):
         if len(spans) != len(compartments):
             return None
         intervals = tuple((span, FiniteInterval(-.5, evidence.source_shape[1] - .5)) for span in spans)
-    elif isinstance(strip, (ProfileScanProtection, TailScanProtection)):
+    elif isinstance(strip, (ProfileScanProtection, TailScanProtection, SurroundProtection)):
         size = proof.source_size_proof
         compartments = evidence.partition.compartments
         witnesses, direction = evidence.roles.original_witnesses, evidence.roles.direction

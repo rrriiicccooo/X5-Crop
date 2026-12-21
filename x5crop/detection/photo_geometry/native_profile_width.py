@@ -62,13 +62,26 @@ class ProfileWidthRead:
                 raise ValueError("profile width brackets changed the measured inner photos")
 
 
-def _first_rise(rows, base, small, broad):
+def _gradual_rise(samples):
+    # A diffuse edge must start at the first departure, build contrast
+    # immediately and reach a sharp RGB step within that same kernel.
+    if len(samples) < 4:
+        return False
+    delta = np.diff(samples, axis=0)
+    return (np.all(delta[:2] > 0) and np.any(np.all(delta[1:] > NATIVE_CODE, axis=1))
+            and np.all(np.count_nonzero(samples[2:]-samples[0] > NATIVE_CODE, axis=1) >= 2))
+
+
+def _first_rise(rows, base, small, broad, *, allow_gradual=False):
     # Only the first sustained departure. Even an unconfirmed rise
     # prevents advancing to a later transition in search of a better width.
     bright = rows.sum(axis=1) > base.sum(axis=1).max()+3*NATIVE_CODE
     sustained = np.lib.stride_tricks.sliding_window_view(bright, small).all(axis=1)
     k = int(sustained.argmax())
-    if not broad <= k <= len(rows)-broad or np.sum(rows[k]-rows[k-1] > NATIVE_CODE) < 2:
+    if not broad <= k <= len(rows)-broad:
+        return None
+    if (np.sum(rows[k]-rows[k-1] > NATIVE_CODE) < 2
+            and not (allow_gradual and _gradual_rise(rows[k-1:k+small]))):
         return None
     for size in (small, broad):
         delta = rows[k:k+size].mean(axis=0)-rows[k-size:k].mean(axis=0)
@@ -107,7 +120,14 @@ def _supported(patch, reference, expected, small, radius, step, rails):
     return True
 
 
-def _brackets(query, template, source_id, cores, sites, radius, depth, midline):
+def width_controls(count, missing):
+    """Return (photo ordinal, index of left wall) for two fully enclosed photos."""
+    walls = tuple(i for i in range(1, count) if i != missing)
+    pairs = tuple((right, i) for i, (left, right) in enumerate(zip(walls, walls[1:])) if right == left+1)
+    return (pairs[0], pairs[-1]) if len(pairs) >= 2 and pairs[0][0] == 2 else ()
+
+
+def _brackets(query, template, source_id, cores, sites, radius, depth, midline, controls):
     groups = {}
     for i, item in enumerate(sites):
         if item.confirmed:
@@ -117,7 +137,7 @@ def _brackets(query, template, source_id, cores, sites, radius, depth, midline):
             region = spatial_support_region_index(query.trace_positions_px, t)
             groups.setdefault(item.role_index, []).append((i, box, region, t))
     witnesses, positions, ids = [], [], []
-    for ordinal in (2, template.count-1):
+    for ordinal, index in controls:
         regions = set()
         for high in (False, True):
             role = 2*(ordinal-1)+int(high)
@@ -129,7 +149,7 @@ def _brackets(query, template, source_id, cores, sites, radius, depth, midline):
             limit, pair = result
             # Allow the actual edge anywhere back to the far side of
             # the full measured wall. The rise never fixes a coordinate.
-            first, past = cores[ordinal-2+int(high)]
+            first, past = cores[index+int(high)]
             positions.append(FiniteInterval(limit, past-.5) if high else FiniteInterval(first-.5, limit))
             witnesses.append(pair)
             ids.append(ObservationId(f"{query.query_id}:profile-width:{role}"))
@@ -143,16 +163,21 @@ def _brackets(query, template, source_id, cores, sites, radius, depth, midline):
     return ProfileWidthRead(sites, tuple(witnesses), tuple(positions), evidence)
 
 
-def measure_profile_width(source, shape, query, template, cores, walls, blocks, rgb, kernels, rails, work, replay):
+def measure_profile_width(source, shape, query, template, cores, walls, blocks, rgb, kernels, rails, work, replay,
+                          *, missing=None):
     """Only the first and last wall-bounded photos. Never select a pair by fitted size."""
     local, wide, step = kernels
     r, radius = local//2, (wide-1)//2
     traces = query.trace_positions_px
     reach = math.ceil((template.pitch_px.maximum-template.frame_width_px.minimum)/step)
     small, broad = math.ceil(local/step), math.ceil(wide/step)
-    if (len(cores) < 3 or len(cores)+1 != template.count or template.direction != 1 or not traces
+    if (len(cores) < 3 or len(cores)+1+int(missing is not None) != template.count
+            or template.direction != 1 or not traces
             or not 0 < r < radius or reach < broad or traces[0] < radius or traces[-1]+radius >= shape[1]
             or any(b-a <= 2*radius for a, b in zip(traces, traces[1:]))):
+        return None
+    controls = width_controls(template.count, missing)
+    if not controls:
         return None
     bins = tuple((math.ceil(a/step), b//step) for a, b in cores)
     centers = tuple((a+b)//(2*step) for a, b in cores)
@@ -181,7 +206,7 @@ def measure_profile_width(source, shape, query, template, cores, walls, blocks, 
         pixels = np.concatenate([wall[s] for wall, s in zip(colors, sections, strict=True)])
         references.append(tuple(_bands(pixels, r, step)))
     plan = []
-    for index in (0, len(cores)-2):
+    for ordinal, index in controls:
         for high in (False, True):
             j = index+int(high)
             anchor = centers[j]
@@ -189,7 +214,7 @@ def measure_profile_width(source, shape, query, template, cores, walls, blocks, 
             for i, t in enumerate(traces):
                 if references[i] is None:
                     continue
-                position = _first_rise(rgb[i, points]*.5, base[i], small, broad)
+                position = _first_rise(rgb[i, points]*.5, base[i], small, broad, allow_gradual=missing is not None)
                 if position is None:
                     continue
                 cut = (int(points[position])+int(high))*step
@@ -197,7 +222,7 @@ def measure_profile_width(source, shape, query, template, cores, walls, blocks, 
                 # in this compartment, disjoint even for a shared divider.
                 if not cores[index][1] <= cut-int(high)*broad*step < cut+int(not high)*broad*step <= cores[index+1][0]:
                     continue
-                plan.append((2*(index+1)+int(high), i, t, cut))
+                plan.append((2*(ordinal-1)+int(high), i, t, cut))
     reserved = 8192+len(plan)*(1024+12*broad*area)
     if not work.reserve(Stage.MATERIAL_FACE_WIDTH, 16384+512*(n*n+len(plan)*(cells+broad*area)),
                         scratch+reserved+256*broad*area, retain=reserved):
@@ -214,7 +239,11 @@ def measure_profile_width(source, shape, query, template, cores, walls, blocks, 
         ok = _supported(patch[::-1] if high else patch, references[i], expected[::-1] if high else expected,
                         small, r, step, rails)
         sites.append(ProfileWidthSite(role, t, cut, _rgb_bytes(patch), bool(ok)))
-    read = _brackets(query, template, work.source_id, cores, tuple(sites), radius, small*step, (shape[1]-1)*.5)
+    # When a ramp is admissible the strong step can be anywhere in
+    # the first kernel. Keep the whole broad read on every face.
+    depth = (small if missing is None else broad)*step
+    read = _brackets(query, template, work.source_id, cores, tuple(sites), radius, depth, (shape[1]-1)*.5,
+                     controls)
     if source is None and read != replay:
         raise ValueError("profile width changed its measured sites or brackets on replay")
     return read

@@ -5,6 +5,7 @@ from types import SimpleNamespace as Row
 import unittest
 
 import numpy as np
+from scipy.ndimage import label
 
 from x5crop.domain import FiniteInterval as Span, ObservationId as Id
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
@@ -81,7 +82,7 @@ class PartialStockTest(unittest.TestCase):
         rgb = np.full((6, 50, 3), 2000, dtype=np.uint32)
         planes = np.column_stack((np.eye(3), np.full(3, -1000.)))
         def read():
-            return _supported_segment(mask, rgb, planes, traces, (20, 26), (6, 12, 2))
+            return _supported_segment(label(mask)[0], rgb, planes, traces, (20, 26), (6, 12, 2))
         self.assertEqual(read(), traces[2:])
         mask[3:, 48] = False
         self.assertFalse(read())

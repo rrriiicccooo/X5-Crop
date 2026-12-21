@@ -50,7 +50,9 @@ def _outer_texture(ray, high, original, outside, planes, stock, rails, step, gua
         return None
     combined = np.concatenate((original, extension) if high else (extension, original))
     b = ray.cell
-    if (not _separated_texture(combined, combined[:, ray.trace-b.left], planes, rails[-1], step, guard)
+    # The complete parent patch passed the same hull in _screen_batch.
+    # Recheck every new pixel and every window crossing the old boundary.
+    if (not _separated_texture(extension, combined[:, ray.trace-b.left], planes, rails[-1], step, guard)
             or not all(_read_scene_ray(row, planes, rails[-1], step, guard) for row in tip)):
         return None
     start = b.bottom+n-step if high else b.top-n
@@ -68,7 +70,10 @@ def profile_fronts(source, flanks, batch, samples, planes, stock, rails, kernels
     areas = tuple((r.cell.height+guard)*r.cell.width for r, _ in plan)
     size = len(batch)+count
     keep = 8192 + 2048*len(plan) + 12*sum(areas)
-    cost = 8192 + 256*size*(1+len(plan)) + (1536+256*facets+128*guard)*sum(areas)
+    new_pixels = sum(guard*r.cell.width for r, _ in plan)
+    ray_pixels = sum(r.cell.height+guard+step*r.cell.width for r, _ in plan)
+    cost = (8192 + 256*size*(1+len(plan)) + 1024*sum(areas)
+            + (512+32*facets+96*len(planes))*new_pixels + (512+96*facets+128*guard)*ray_pixels)
     memory = live+keep+2048*size+4096*facets+(1024+64*facets+64*guard)*max(areas)
     if not work.reserve(Stage.INTERIOR_SCENE_READ, cost, memory, retain=keep):
         return None
@@ -79,6 +84,9 @@ def profile_fronts(source, flanks, batch, samples, planes, stock, rails, kernels
     occupied = {b: code for (_, _, _, b, _), code in zip(batch, samples, strict=True)}
     for i, (ray, high) in enumerate(plan):
         b = ray.cell
+        if (not ray.separate_from_stock or not b.left <= ray.trace < b.right
+                or (ray.ordinal, ray.trace, ray.scene_parent_id, b, ray.region) not in batch):
+            raise ValueError("profile extension requires its own screened parent cell")
         start = b.bottom if high else b.top-guard
         end = start+guard
         tip, encoded = None, ""
@@ -87,6 +95,8 @@ def profile_fronts(source, flanks, batch, samples, planes, stock, rails, kernels
                        else _read_rgb(saved[i].extension_rgb_hex, (guard, b.width)))
             encoded = _rgb_bytes(outside)
             original = _read_rgb(occupied[b], (b.height, b.width))
+            if _rgb_bytes(original[:, ray.trace-b.left]) != ray.original_rgb_hex:
+                raise ValueError("profile extension lost its original measured ray")
             tip = _outer_texture(ray, high, original, outside, planes, stock, rails, step, guard)
             occupied[Box(b.left, start, b.right, end)] = encoded
         groups[ray.ordinal-1].append(ProfileFront(ray, high, encoded, tip))

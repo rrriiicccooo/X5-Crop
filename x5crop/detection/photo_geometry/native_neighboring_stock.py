@@ -165,7 +165,7 @@ def _cell_extremes(batch, *, by_trace):
     return [row for i, row in enumerate(batch) if i in indices]
 
 
-def independent_inner_flanks(chains, eligible, *, include_end_photos=False):
+def independent_inner_flanks(chains, eligible, *, include_end_photos=False, reference=None):
     """Select distinct unused parents on the inside of complete measured walls."""
     count = len(chains[0])
     used = {r.scene_parent_id for chain in chains for r in chain}
@@ -177,7 +177,10 @@ def independent_inner_flanks(chains, eligible, *, include_end_photos=False):
                 if i == 1 and not side or i == count and side:
                     continue
                 possible = (r for r in eligible if r.ordinal == i and r.scene_parent_id not in used)
-                ray = min(possible, key=lambda r: -r.cell.top if side else r.cell.bottom, default=None)
+                # At equal reach prefer the smallest displacement from the
+                # physical line reference; never prefer a particular fit.
+                ray = min(possible, key=lambda r: (-r.cell.top if side else r.cell.bottom,
+                          0 if reference is None else abs(r.trace-reference)), default=None)
                 if ray is not None:
                     used.add(ray.scene_parent_id)
                     group.append(ray)
@@ -280,7 +283,8 @@ def measure_stock_chains(source, shape, query, occupancy, template, stock, cores
                               count, width, shape[1], guard, reverse=True)
         if not reverse:
             return None
-        flanks = independent_inner_flanks(chains+reverse, flank_reads, include_end_photos=True)
+        flanks = independent_inner_flanks(chains+reverse, flank_reads, include_end_photos=True,
+                                         reference=(shape[1]-1)*.5 if dark_surround else None)
         fronts = profile_fronts(source, flanks, batch, samples, planes, floor, limits, kernels, work, live, replay)
         if fronts is None:
             return None
