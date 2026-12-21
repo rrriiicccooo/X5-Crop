@@ -153,12 +153,12 @@ class _StockChains:
     fronts: tuple[tuple[ProfileFront, ...], ...] = ()
 
 
-def _parent_extremes(batch):
-    """Only one full cell at each longitudinal extreme of a parent in a compartment."""
+def _cell_extremes(batch, *, by_trace):
+    """Schedule only the two actual extremes of each measured group, preserving parent IDs."""
     chosen = {}
-    for i, (ordinal, _, parent, box, _) in enumerate(batch):
+    for i, (ordinal, trace, parent, box, _) in enumerate(batch):
         for high, position in ((False, box.bottom), (True, -box.top)):
-            key = ordinal, parent, high
+            key = ordinal, trace if by_trace else parent, high
             if key not in chosen or position < chosen[key][0]:
                 chosen[key] = position, i
     indices = {i for _, i in chosen.values()}
@@ -187,7 +187,7 @@ def independent_inner_flanks(chains, eligible, *, include_end_photos=False):
 
 def measure_stock_chains(source, shape, query, occupancy, template, stock, cores, walls, blocks,
                          inventory, kernels, work, replay, windows, *, center_radius=None,
-                         partial_gap=None, reference_groups=()):
+                         partial_gap=None, reference_groups=(), dark_surround=False):
     """Verify two ordered series with distinct parents using only the actual optical walls."""
     local, broad, _ = kernels
     guard = local//2
@@ -203,7 +203,7 @@ def measure_stock_chains(source, shape, query, occupancy, template, stock, cores
     if not work.reserve(Stage.INTERIOR_SCENE_PLAN, 16384+512*sum(sites)+256*n*(len(traces)+count),
                         live+retain+512*max(sites), retain=retain):
         return None
-    limits = _rail_limits(walls, blocks, shape[1], local, broad)
+    limits = _rail_limits(walls, blocks, shape[1], local, broad, dark=dark_surround)
     if limits is None:
         return None
     palettes = _stock_envelopes(query, shape, stock, cores, blocks, work, previous_live_bytes=live,
@@ -240,10 +240,17 @@ def measure_stock_chains(source, shape, query, occupancy, template, stock, cores
     if len({row[0] for row in batch}) != count:
         return None
     if reference_groups:
-        if not work.reserve(Stage.INTERIOR_SCENE_PLAN, 8192+(512+32*count)*len(batch),
+        per_site = 512+32*count+(16*len(traces) if dark_surround else 0)
+        if not work.reserve(Stage.INTERIOR_SCENE_PLAN, 8192+per_site*len(batch),
                             live+2048*len(batch)):
             return None
-        batch = _parent_extremes(batch)
+        batch = _cell_extremes(batch, by_trace=dark_surround)
+        if dark_surround:
+            # Keep the actual cells within one local kernel of a registered
+            # ray. A nearby cell retains its own position and parent.
+            batch = [row for row in batch if any(abs(row[1]-t) <= local for t in traces)]
+            if len({row[0] for row in batch}) != count:
+                return None
     batch.extend(extra)
     areas = [b.width*b.height for _, _, _, b, _ in batch]
     if not work.reserve(Stage.INTERIOR_SCENE_READ, 8192+256*sum(areas), live+512*max(areas)):

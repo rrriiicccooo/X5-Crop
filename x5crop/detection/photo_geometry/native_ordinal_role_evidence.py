@@ -81,8 +81,13 @@ class NativeOrdinalRoleEvidence:
     scan_end_faces: ScanEndFaces | None = None
     reserved_prefix: bool = False
     profile_scene_faces: tuple[tuple[int, Box, ObservationId], ...] = ()
+    partial_stock_ordinal: int | None = None
 
     def __post_init__(self):
+        if self.partial_stock_ordinal is not None and (
+                self.direction != 1 or self.allow_scene_role_refutation or self.scan_end_faces is not None
+                or not 2 <= self.partial_stock_ordinal <= len(self.compartments)-2):
+            raise ValueError("partial stock requires a measured divider on each side")
         if self.profile_scene_faces:
             indices = tuple(i for i, _, _ in self.profile_scene_faces)
             if (self.direction != 1 or self.allow_scene_role_refutation or len(self.compartments) < 4

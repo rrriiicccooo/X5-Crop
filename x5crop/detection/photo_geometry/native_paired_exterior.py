@@ -6,7 +6,7 @@ from .model import NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_guarded_divider_scenes import _verified_texture
-from .native_guarded_scene_rays import GuardedSceneRay
+from .native_guarded_scene_rays import DarkSurround, GuardedSceneRay
 from .native_optical_compartments import optical_compartment_kernels
 
 
@@ -16,7 +16,7 @@ def _coordinates(rgb):
     return np.concatenate((pixels, pixels - np.roll(pixels, 1, axis=1)), axis=1)
 
 
-def _rail_limits(walls, blocks, transverse, local, broad):
+def _rail_limits(walls, blocks, transverse, local, broad, *, dark=False):
     """Include every possible registered exterior ray, also retaining its raw fringe pixels."""
     lower = upper = short = long = None
     for wall, block in zip(walls, blocks, strict=True):
@@ -39,19 +39,25 @@ def _rail_limits(walls, blocks, transverse, local, broad):
             upper = hi if upper is None else np.maximum(upper, hi)
             sums = np.zeros((len(rows), n+1, 3), dtype=np.int64)
             np.cumsum(rows, axis=1, dtype=np.int64, out=sums[:, 1:])
-            a = (sums[:, local:] - sums[:, :-local]).min(axis=(0, 1))
-            b = (sums[:, broad:] - sums[:, :-broad]).min(axis=(0, 1))
-            short = a if short is None else np.minimum(short, a)
-            long = b if long is None else np.minimum(long, b)
+            extreme, combine = (np.max, np.maximum) if dark else (np.min, np.minimum)
+            a = extreme(sums[:, local:] - sums[:, :-local], axis=(0, 1))
+            b = extreme(sums[:, broad:] - sums[:, :-broad], axis=(0, 1))
+            short = a if short is None else combine(short, a)
+            long = b if long is None else combine(long, b)
     if lower is None:
         return None
     margin = NATIVE_CODE * np.array((1, 1, 1, 2, 2, 2))
+    if dark:
+        return lower-margin, upper+margin, short/local+NATIVE_CODE, DarkSurround(long/broad+NATIVE_CODE)
     return lower-margin, upper+margin, short/local-NATIVE_CODE, long/broad-NATIVE_CODE
 
 
 def _outside_rails(patch, color, limits):
     lower, upper, local, broad = limits
-    if np.any(color >= local) or np.any(patch >= broad):
+    if isinstance(broad, DarkSurround):
+        if np.any(color <= local) or np.any(patch <= broad.ceiling):
+            return False
+    elif np.any(color >= local) or np.any(patch >= broad):
         return False
     values = _coordinates(patch)
     return bool(np.all(np.any((values < lower) | (values > upper), axis=1)))

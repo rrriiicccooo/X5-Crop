@@ -1824,7 +1824,10 @@ def fit_template_phase(
 
 
     def consistent_with_native_ordinals(records, evidence):
-        if scale_px_per_mm is None or not records or not sequence_measurement_sets:
+        # A partial stock read must never break a tie as a through wall.
+        # Compare the measured domains against the complete member ledger.
+        if (scale_px_per_mm is None or not records or not sequence_measurement_sets
+                or evidence.partial_stock_ordinal is not None):
             return records
         scale = _candidate_model._positive(scale_px_per_mm)
         transition_guard = PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(scale.maximum) // 2

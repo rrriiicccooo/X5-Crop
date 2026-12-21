@@ -626,12 +626,12 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
     search_radius = 0
     maximum_gap = template.gap_prior_px.maximum
 
-    def profile_read(earlier=None, earlier_rgb=""):
+    def profile_read(earlier=None, earlier_rgb="", *, separated_runs=()):
         if terminal_stock is not None or replay is not None and replay.profile_stock is None:
             return None
         return measure_profile_stock(source, shape, query, occupancy, edges, all_edges, raw, measurements, template,
             GuardedDividerEvidenceWork(work, *scope_work), replay, replay_scene_colors, verify_stock_mask,
-            earlier=earlier, earlier_rgb=earlier_rgb, cross_traces=cross_traces)
+            earlier=earlier, earlier_rgb=earlier_rgb, cross_traces=cross_traces, separated_runs=separated_runs)
 
     if origin is not None:
         face, windows = origin
@@ -787,6 +787,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             return None
         end_spans = terminal_strip_spans(runs, template, stripe_intervals[0][1] * short)
         spans = end_spans
+        if not spans and len(runs) == template.count-2 and template.count >= 5:
+            return profile_read(stripe_medians, stock.original_rgb_hex, separated_runs=runs)
     if (len(spans) != template.count - 1 and paired_donors and terminal_stock is None
             and len(runs) == len(spans) == template.count):
         schedule = complete_paired_strip(source, shape, query, template, bands, all_edges, edges, raw,

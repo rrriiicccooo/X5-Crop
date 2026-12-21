@@ -130,6 +130,9 @@ and at both ends, then verify image detail in each photo. It treats the clipped 
 photos during this check. If the photo boundaries remain uncertain, it keeps the original scan for review.
 For narrow or slanted gaps, the program checks both measured edges before sampling the film base to avoid
 including colors from the neighboring photo.
+If the scan background is darker than the film base and one gap is only partly visible, X5 Crop checks the
+visible section against the other gaps to verify photo order. It allows for tilt where the gap is unclear.
+If it cannot verify the top and bottom edges, the entire scan goes to review.
 If one side of a gap is unclear, the program can trace the continuous film base toward the image.
 It can confirm that edge only if every measured strip identifies the same transition. All photos must
 still pass the image protection and fixed margin checks.

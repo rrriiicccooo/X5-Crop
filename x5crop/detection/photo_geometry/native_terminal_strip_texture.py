@@ -11,7 +11,7 @@ from .native_aperture_raster import _scene_candidate_cells
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_guarded_divider_scenes import _scene_structure
-from .native_guarded_scene_rays import GuardedSceneRay, _interior_scene_plan, _read_scene_ray
+from .native_guarded_scene_rays import DarkSurround, GuardedSceneRay, _interior_scene_plan, _read_scene_ray
 from .native_paired_partition_texture import _outside_stock, _stock_envelopes, _uncertain_colors
 from .native_raster_strip_texture import _distinct_scenes, _parents
 from .native_terminal_cross import TransverseStrip, transverse_strips
@@ -167,6 +167,7 @@ def _screen_batch(source, plan, previous, planes, stock_limit, exterior, query, 
     """Pay the cheap whole-patch checks once, then reserve the complete surviving color tests."""
     if not plan:
         return None
+    dark = isinstance(exterior, DarkSurround)
     sizes = tuple(b.width*b.height for _, _, _, b, _ in plan)
     facets = sum(map(len, planes))
     scale = query.boundary_axis_scale_px_per_mm.maximum
@@ -189,7 +190,8 @@ def _screen_batch(source, plan, previous, planes, stock_limit, exterior, query, 
             encoded = _rgb_bytes(patch)
         samples.append(encoded)
         prior = previous.get((box, parent))
-        screened = np.all(np.any(patch > stock_limit, axis=2)) and np.all(np.any(patch < exterior, axis=2))
+        screened = np.all(np.any(patch > stock_limit, axis=2)) and (
+            np.all(np.any(patch > exterior.ceiling, axis=2)) if dark else np.all(np.any(patch < exterior, axis=2)))
         if not screened and prior is None:
             continue
         median = np.median(patch.reshape(-1, 3), axis=0)

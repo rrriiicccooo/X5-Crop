@@ -1525,7 +1525,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         conflicts, ordinal_work = ordinal_roles.role_conflicts(variants, raw_edges,
             transition_guard_px=transition_guard, work_limit=work_limit - spent,
             interior_scene_sides=interior_scene_sides, confirmed_divider_faces=confirmed_divider_faces,
-            check_measured_trace_domains=guarded is not None or end_partition is not None,
+            check_measured_trace_domains=(guarded is not None or end_partition is not None
+                                          or ordinal_roles.partial_stock_ordinal is not None),
             paired_terminal_partition=end_partition is not None)
         spent += ordinal_work
         if (not conflicts and transverse_partition is not None and (maximum_photo_support_temporary_bytes is None

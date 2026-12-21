@@ -50,6 +50,16 @@ class TaperedGap:
                        for _, b in self.paired_bounds)):
             raise ValueError("partial separation requires ordered signed measurements and a shared envelope")
 
+    @property
+    def span_count(self):
+        return len(self.paired_bounds)+len(self.line_bounds)
+
+    def extent(self, transverse, first, last):
+        return _shared_extent(self.paired_bounds, self.line_bounds, transverse, first, last)
+
+    def at_trace(self, trace):
+        return self.shared
+
 
 @dataclass(frozen=True, slots=True)
 class TaperedStockRead:
@@ -257,7 +267,7 @@ def split_tapered_interval(geometry, gap, cells, transverse, work):
         return None
     units = len(cells)+sum(len(p.original_trace_bounds) for p in parts)
     keep = 8192+512*units
-    spans = len(gap.paired_bounds)+len(gap.line_bounds)
+    spans = gap.span_count
     if not work.reserve(Stage.APERTURE_COMPONENTS, 8192+128*units+128*spans*len(original.witness_indices),
                         2*keep, retain=keep):
         return None
@@ -268,7 +278,7 @@ def split_tapered_interval(geometry, gap, cells, transverse, work):
         if box.bottom-.5 < margin.minimum or box.top-.5 > margin.maximum:
             local = margin
         else:
-            local = _shared_extent(gap.paired_bounds, gap.line_bounds, transverse, box.left-.5, box.right-.5)
+            local = gap.extent(transverse, box.left-.5, box.right-.5)
         if box.bottom-.5 < local.minimum:
             witnesses[0].append(i)
         elif box.top-.5 > local.maximum:
@@ -289,11 +299,11 @@ def split_tapered_interval(geometry, gap, cells, transverse, work):
                 ids.append(ordinal+int(ordinal > gap.ordinal))
         missing.append(replace(row, intersected_ordinals=tuple(ids)))
     def half(right):
-        def limit(b):
-            return FiniteInterval(margin.minimum, b.maximum) if right else FiniteInterval(b.minimum, margin.maximum)
+        def limit(b, bound):
+            return FiniteInterval(bound.minimum, b.maximum) if right else FiniteInterval(b.minimum, bound.maximum)
         return replace(original, ordinal=gap.ordinal+int(right), witness_indices=tuple(witnesses[right]),
-                       source_normal_extent_px=limit(original.source_normal_extent_px),
-                       original_trace_bounds=tuple((t, limit(b)) for t, b in original.original_trace_bounds))
+                       source_normal_extent_px=limit(original.source_normal_extent_px, margin),
+                       original_trace_bounds=tuple((t, limit(b, gap.at_trace(t))) for t, b in original.original_trace_bounds))
     expanded = (*parts[:index], half(False), half(True),
                 *(replace(p, ordinal=p.ordinal+1) for p in parts[index+1:]))
     return NativeMaterialPartition(expanded, tuple(sorted(missing, key=lambda m: m.witness_index)))

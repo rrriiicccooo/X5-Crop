@@ -397,6 +397,16 @@ class DividerOrdinalMeasurement:
         literal = None if self.connected_optical is None else self.connected_optical.literal_coverage
         reserved = None if literal is None else literal.reserved
         tapered = None if self.connected_optical is None else self.connected_optical.tapered_stock
+        segment = getattr(getattr(self.connected_optical, "profile_stock", None), "segment", None)
+        if self.roles.partial_stock_ordinal != (None if segment is None else segment.ordinal):
+            raise ValueError("partial stock changed its registered ordinal")
+        if segment is not None:
+            n = segment.ordinal
+            if (self.roles.direction != 1 or tapered is not None or reserved is not None
+                    or segment.normal != self.source_shape[1] or len(segment.cores)+2 != len(self.partition.compartments)
+                    or self.partition.compartments[n-1].source_normal_extent_px.maximum < segment.shared.maximum
+                    or self.partition.compartments[n].source_normal_extent_px.minimum > segment.shared.minimum):
+                raise ValueError("partial stock must preserve both photos and the original optical partition")
         if tapered is not None:
             i = tapered.gap.ordinal
             if len(self.partition.compartments) != len(tapered.gap.cores)+2:
@@ -545,7 +555,7 @@ class DividerOrdinalMeasurement:
                     (self.paired_scenes or scene) and self.roles.verified_terminal_scenes)
                 or self.roles.complete_optical_compartments != (self.clipped_optical is not None)
                 or (len(self.dividers) if optical is None else
-                    len(optical.divider_rgb_hex)+int(reserved is not None)+int(tapered is not None))
+                    len(optical.divider_rgb_hex)+int(reserved is not None)+int(tapered is not None or segment is not None))
                     != len(self.partition.compartments) - 1
                 or optical is not None and (self.dividers or self.stripe_medians_hex or self.roles.allow_scene_role_refutation)
                 or self.connected_optical is not None and (self.roles.verified_terminal_scenes and (

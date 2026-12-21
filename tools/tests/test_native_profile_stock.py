@@ -12,7 +12,7 @@ from x5crop.detection.photo_geometry.model import BoundaryEvidenceState, Boundar
 from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import _rgb_bytes
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import GuardedSceneRay
-from x5crop.detection.photo_geometry.native_neighboring_stock import _parent_extremes, _two_chains
+from x5crop.detection.photo_geometry.native_neighboring_stock import _cell_extremes, _two_chains
 from x5crop.detection.photo_geometry.native_profile_front import profile_fronts
 from x5crop.detection.photo_geometry.native_profile_stock import (
     ProfileSeed, ProfileStockRead, _observed_walls, _paired_seed, _profile_bands,
@@ -133,7 +133,8 @@ class ProfileStockTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             replace(proof, reverse_chains=())
         batch = [(r.ordinal, r.trace, "shared", r.cell, 1) for r in rays]
-        self.assertEqual(_parent_extremes(batch), [row for row in batch if row[1] in (30, 60)])
+        self.assertEqual(_cell_extremes(batch, by_trace=False), [row for row in batch if row[1] in (30, 60)])
+        self.assertEqual(_cell_extremes(batch, by_trace=True), batch)
 
     def test_front_stops_at_first_stock_pixel_and_replays_the_whole_read(self):
         source = np.random.default_rng(42).integers(15000, 45000, (110, 21, 3), dtype=np.uint16)

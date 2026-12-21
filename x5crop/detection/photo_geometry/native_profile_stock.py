@@ -22,6 +22,7 @@ from .native_partition_scene_inventory import measure_partition_scene_inventory
 from .native_profile_front import ProfileFront
 from .native_profile_height import ProfileHeightRead, measure_profile_height
 from .native_profile_scan import ProfileScanRead, measure_profile_scan
+from .native_profile_segment import StockSegment, dark_stock_wall, measure_profile_segment
 from .native_profile_tail import measure_profile_tail
 from .native_profile_width import ProfileWidthRead, measure_profile_width
 from .native_raster_guarded_partition import guarded_direct_positions
@@ -57,12 +58,22 @@ class ProfileStockRead:
     width: ProfileWidthRead | None = None
     height: ProfileHeightRead | None = None
     scan: ProfileScanRead | None = None
+    second_seed: ProfileSeed | None = None
+    segment: StockSegment | None = None
 
     def __post_init__(self):
-        n = len(self.bands)+1
+        n = len(self.bands)+1+int(self.segment is not None)
         orders = (*self.chains, *self.reverse_chains)
         sites = tuple(r for row in orders for r in row) + tuple(f.origin for row in self.fronts for f in row)
-        if (n < 4 or len(self.anchors) != n-1 or len(self.original_cells) < len(sites)
+        if (n < 4 or len(self.anchors) != len(self.bands) or len(self.original_cells) < len(sites)
+                or (self.second_seed is None) != (self.segment is None)
+                or self.segment is not None and (
+                    not self.earlier_rgb_hex or len(self.segment.cores) != len(self.bands)
+                    or self.seed.edge_id == self.second_seed.edge_id
+                    or not self.seed.past < self.second_seed.first
+                    or any(not a <= seed.first < seed.past <= b for seed, (a, b) in zip(
+                        (self.seed, self.second_seed), self.bands[self.segment.ordinal-2:self.segment.ordinal], strict=True))
+                    or any(not a <= x < y <= b for (a, b), (x, y) in zip(self.bands, self.segment.cores, strict=True)))
                 or any(a >= b for a, b in self.bands)
                 or any(b >= c for (_, b), (c, _) in zip(self.bands, self.bands[1:]))
                 or any(len(w.sides) != 2 or not a-.5 <= w.support.minimum < w.support.maximum <= b-.5
@@ -93,7 +104,7 @@ class ProfileStockRead:
             raise ValueError("profile measurements need every wall and two independent photo orders")
 
 
-def _paired_seed(shape, query, template, edges, all_edges, raw, measurements, local, guard, work):
+def _paired_seed(shape, query, template, edges, all_edges, raw, measurements, local, guard, work, *, paired=False):
     # A partial observation may locate a transverse read, never establish a
     # missing transition. Include every closer rise, even in a very narrow gap.
     traces = query.trace_positions_px
@@ -110,7 +121,7 @@ def _paired_seed(shape, query, template, edges, all_edges, raw, measurements, lo
               and m.query.lane_id == query.lane_id and m.query.boundary_axis == query.boundary_axis
               and m.query.trace_positions_px == traces and m.query.trace_axis_scale_px_per_mm == query.trace_axis_scale_px_per_mm
               and m.query.boundary_axis_scale_px_per_mm == query.boundary_axis_scale_px_per_mm}
-    seed = None
+    seeds = []
     for edge in edges:
         if (edge.evidence_state != BoundaryEvidenceState.SUPPORT or edge.polarity != -1
                 or edge.measurement_basis not in (Basis.DIRECT_TRACE, Basis.DIRECT_WITH_AGGREGATE)
@@ -166,11 +177,13 @@ def _paired_seed(shape, query, template, edges, all_edges, raw, measurements, lo
         first, past = math.ceil(lower)+guard, math.floor(upper)+1-guard
         if not width <= first <= past-local <= shape[0]-width-local:
             continue
-        if seed is not None:
+        if len(seeds) == 1+int(paired):
             return None
-        seed = ProfileSeed(edge.observation_id, tuple(e.observation_id for e in opposite),
-                           tuple(p.transition_id for p in rises), first, past)
-    return seed
+        seeds.append(ProfileSeed(edge.observation_id, tuple(e.observation_id for e in opposite),
+                                 tuple(p.transition_id for p in rises), first, past))
+    if paired:
+        return tuple(sorted(seeds, key=lambda s: s.first)) if len(seeds) == 2 else None
+    return seeds[0] if seeds else None
 
 
 def _nested_bands(brightness, limit, local, step):
@@ -198,7 +211,7 @@ def _nested_bands(brightness, limit, local, step):
     return previous
 
 
-def _profile_bands(rgb, seed, template, length, local, step):
+def _profile_bands(rgb, seed, template, length, local, step, *, skipped=0):
     width = template.frame_width_px.minimum
     gap = template.pitch_px.maximum-width
     if gap <= 0 or not 0 <= seed.first <= seed.past-local <= rgb.shape[1]*step-local:
@@ -219,12 +232,36 @@ def _profile_bands(rgb, seed, template, length, local, step):
         ends = brightness[a-radius:a], brightness[b:b+radius]
         if all(np.median(side) > inside.max()+6*NATIVE_CODE for side in ends):
             bands.append((core[0]*step, core[1]*step))
-    if (len(bands)+1 != template.count or sum(a <= seed.first < seed.past <= b for a, b in bands) != 1
+    if (len(bands)+1+bool(skipped) != template.count or sum(a <= seed.first < seed.past <= b for a, b in bands) != 1
             or any(a[1] >= b[0] for a, b in zip(bands, bands[1:]))
-            or any(not template.pitch_px.minimum <= (sum(b)-sum(a))*.5 <= template.pitch_px.maximum
-                   for a, b in zip(bands, bands[1:]))):
+            or any(not template.pitch_px.minimum <= (sum(b)-sum(a))*.5/(1+(i == skipped)) <= template.pitch_px.maximum
+                   for i, (a, b) in enumerate(zip(bands, bands[1:]), 2))):
         return ()
     return tuple(bands)
+
+
+def _interrupted_bands(rgb, seeds, template, length, local, step, runs):
+    """Both thresholds and the stock registration must agree. They share one original curve."""
+    if len(seeds) != 2 or len(runs) != template.count-2 or len(runs) < 3:
+        return ()
+    width = template.frame_width_px.minimum
+    pairs = [i for i, (a, b) in enumerate(zip(runs, runs[1:]), 2) if b[0]-a[1] >= 2*width]
+    if len(pairs) != 1 or runs[0][0] < width or runs[-1][1] > length-width:
+        return ()
+    i = pairs[0]
+    if any(not a <= seed.first < seed.past <= b
+           for seed, (a, b) in zip(seeds, runs[i-2:i], strict=True)):
+        return ()
+    measurements = tuple(_profile_bands(rgb, seed, template, length, local, step, skipped=i) for seed in seeds)
+    if not all(measurements):
+        return ()
+    bands = tuple((max(a, c, e), min(b, d, f))
+                  for (a, b), (c, d), (e, f) in zip(runs, *measurements, strict=True))
+    if (any(b-a < 2*(local+step) for a, b in bands)
+            or any(not a <= seed.first < seed.past <= b
+                   for seed, (a, b) in zip(seeds, bands[i-2:i], strict=True))):
+        return ()
+    return bands, i
 
 
 def _read_profiles(source, shape, query, work, replay, earlier):
@@ -263,7 +300,8 @@ def _check_profile_core(pixels, core, profile, traces, local, step):
             raise ValueError("wall pixels disagree with the original full strip")
 
 
-def _observed_walls(source, shape, query, bands, kernels, profile, work, replay, verify_stock_mask):
+def _observed_walls(source, shape, query, bands, kernels, profile, work, replay, verify_stock_mask, *,
+                    dark_surround=False):
     """A band cannot supply the colors used to find its own connected component."""
     local, _, step = kernels
     traces = query.trace_positions_px
@@ -305,8 +343,9 @@ def _observed_walls(source, shape, query, bands, kernels, profile, work, replay,
             return None
         if verify_stock_mask is not None:
             verify_stock_mask(pixels, hull, classified)
-        wall = optical_stock_wall(plan, pixels, classified, work, include_exact_rails=True,
-                                  retain_connected_contacts=True, original_ray_windows=windows)
+        wall = (dark_stock_wall(plan, pixels, classified, windows, work) if dark_surround else
+                optical_stock_wall(plan, pixels, classified, work, include_exact_rails=True,
+                                   retain_connected_contacts=True, original_ray_windows=windows))
         if wall is None:
             return None
         walls.append(wall)
@@ -320,7 +359,7 @@ def _observed_walls(source, shape, query, bands, kernels, profile, work, replay,
 
 def measure_profile_stock(source, shape, query, occupancy, edges, all_edges, raw, measurements,
                           template, work, replay, replay_colors, verify_stock_mask, *, earlier=None, earlier_rgb="",
-                          cross_traces=()):
+                          cross_traces=(), separated_runs=()):
     from .native_connected_divider_ordinals import ConnectedDividerOrdinalRead, DividerOpticalStockRead
 
     if template.direction != 1 or template.count < 4 or work.exhausted or _stock_trace_sampling(query, shape) is None:
@@ -331,40 +370,64 @@ def measure_profile_stock(source, shape, query, occupancy, edges, all_edges, raw
     if (SPEC.transition_gap_px(scale) != guard or SPEC.local_window_px(scale) != local
             or any(b-a <= 2*(local//2) for a, b in zip(query.trace_positions_px, query.trace_positions_px[1:]))):
         return None
-    seed = _paired_seed(shape, query, template, edges, all_edges, raw, measurements, local, guard, work)
+    seed = _paired_seed(shape, query, template, edges, all_edges, raw, measurements, local, guard, work,
+                        paired=bool(separated_runs))
     if seed is None:
         return None
     profiles = _read_profiles(source, shape, query, work, replay, earlier)
     if profiles is None:
         return None
     rgb, encoded = profiles
-    bands = _profile_bands(rgb, seed, template, shape[0], local, guard)
+    second = segment = None
+    if separated_runs:
+        n = len(separated_runs)
+        if not work.reserve(Stage.STOCK_STRIP_PROFILE, 8192+256*rgb.size+1024*n,
+                            16384+128*rgb.size+2048*n, retain=8192+1024*n):
+            return None
+        schedule = _interrupted_bands(rgb, seed, template, shape[0], local, guard, separated_runs)
+        if not schedule:
+            return None
+        bands, missing = schedule
+        seed, second = seed
+    else:
+        bands = _profile_bands(rgb, seed, template, shape[0], local, guard)
     if not bands or replay is not None and len(replay.divider_rgb_hex) != len(bands):
         return None
-    measured = _observed_walls(source, shape, query, bands, kernels, rgb, work, replay, verify_stock_mask)
+    measured = _observed_walls(source, shape, query, bands, kernels, rgb, work, replay, verify_stock_mask,
+                               dark_surround=bool(separated_runs))
     if measured is None:
         return None
     cores, walls, blocks, groups, reference, planes = measured
+    if separated_runs:
+        segment = measure_profile_segment(source, shape, query, template, cores, missing, edges, raw, measurements,
+            rgb, np.asarray(planes), kernels, work, None if replay is None else replay.profile_stock.segment,
+            verify_stock_mask)
+        if segment is None:
+            return None
     stock = DividerOpticalStockRead(seed.edge_id, tuple(w for group in groups for w in group),
                                    _rgb_bytes(reference), planes)
     scene = measure_partition_scene_inventory(source, shape, tuple((w.first, w.material) for w in walls),
         occupancy, query, np.asarray(planes), template, work, replay=None if replay is None else replay.bounded_scene_read,
-        replay_colors=replay_colors, retain_wall_contacts=True)
+        replay_colors=replay_colors, retain_wall_contacts=True, partial=segment)
     if scene is None:
         return None
     inventory, cells, partition = scene
     width = template.frame_width_px.minimum
     starts = (cores[0][0]-width, *(b for _, b in cores))
     stops = (*(a for a, _ in cores), cores[-1][1]+width)
+    if segment is not None:
+        i = segment.ordinal
+        starts = (*starts[:i], segment.shared.maximum+.5, *starts[i:])
+        stops = (*stops[:i-1], segment.shared.minimum+.5, *stops[i-1:])
     windows = tuple((a+local//2, b-local//2) for a, b in zip(starts, stops, strict=True))
     order = measure_stock_chains(source, shape, query, occupancy, template, stock, cores, walls, blocks,
         inventory, kernels, work, None if replay is None else replay.profile_stock, windows,
-        reference_groups=groups)
+        reference_groups=groups, dark_surround=segment is not None)
     if order is None:
         return None
     measured_width = None
     height = None
-    if not partition.unassigned and not inventory.shared_wall_cells:
+    if segment is None and not partition.unassigned and not inventory.shared_wall_cells:
         measured_width = measure_profile_width(source, shape, query, template, cores, walls, blocks, rgb, kernels,
             order.rail_limits, work, None if replay is None else replay.profile_stock.width)
         height = measure_profile_height(source, shape, query, template, partition, cross_traces, walls, blocks,
@@ -383,13 +446,14 @@ def measure_profile_stock(source, shape, query, occupancy, edges, all_edges, raw
     scan = measure_profile_scan(source, shape, query, template, walls, height, kernels, work, prior_scan,
                                 read_tail=read_tail if room else None)
     read = ProfileStockRead(seed, earlier_rgb, bands, order.samples, order.chains, order.reverse, order.anchors,
-                            order.fronts, measured_width, height, scan)
+                            order.fronts, measured_width, height, scan, second, segment)
     faces = tuple((2*i+int(f.high), f.tip or f.origin.cell, f.origin.scene_parent_id)
                   for i, row in enumerate(read.fronts) for f in row)
     roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
         tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells),
         guarded_direct_positions(edges, measurements), allow_scene_role_refutation=False,
-        profile_scene_faces=faces if not partition.unassigned and not inventory.shared_wall_cells else ())
+        profile_scene_faces=faces if not partition.unassigned and not inventory.shared_wall_cells else (),
+        partial_stock_ordinal=None if segment is None else segment.ordinal)
     optical = ConnectedDividerOrdinalRead(stock, encoded, blocks, ((), ()), None,
         bounded_scene_read=inventory, profile_stock=read)
     return optical, (), partition, roles

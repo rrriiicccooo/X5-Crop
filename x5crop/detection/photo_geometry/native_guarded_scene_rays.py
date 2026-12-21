@@ -89,8 +89,19 @@ def _plan_scene_rays(compartments, cells, traces):
     return tuple(rows)
 
 
+@dataclass(frozen=True, slots=True)
+class DarkSurround:
+    """Upper limits of a measured dark exterior, including its native guard."""
+    ceiling: np.ndarray
+
+
 def _read_scene_ray(rgb, planes, exterior_floor, short, long):
-    if len(rgb) < long or not np.all(rgb < exterior_floor):
+    if len(rgb) < long:
+        return False
+    if isinstance(exterior_floor, DarkSurround):
+        if not np.all(rgb > exterior_floor.ceiling):
+            return False
+    elif not np.all(rgb < exterior_floor):
         return False
     if any(np.min(_distance(rgb, hull)) <= NATIVE_CODE for hull in planes):
         return False
