@@ -61,8 +61,12 @@ class OriginalMarginTest(unittest.TestCase):
         self.assertIsNone(self.measure())
 
     def test_single_pixel_and_broken_contact_cannot_disappear_into_a_fit(self):
-        self.source[150, 32, 0] = 8200
+        # A weak departure trips just the pixel guard. A brighter one
+        # also trips the complete 3x3 window starting one row earlier.
+        self.source[150, 32, 0] = 1900
         self.assertEqual(self.measure().protection.intervals[1][1].minimum, 30.5)
+        self.source[150, 32, 0] = 8200
+        self.assertEqual(self.measure().protection.intervals[1][1].minimum, 29.5)
         self.source[145:157, :60] = 1500
         self.assertIsNone(self.measure().protection)
         self.source[145:157, 42:60] = 8000
