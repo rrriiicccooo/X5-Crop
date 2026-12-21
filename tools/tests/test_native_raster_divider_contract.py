@@ -38,7 +38,8 @@ from x5crop.detection.photo_geometry.native_material_compartments import (
     observe_material_compartments, observe_material_partition,
 )
 from x5crop.detection.photo_geometry.native_material_direct_rails import (
-    NativeRasterDividerCertificate, NativeRasterPlanAttempt, extend_measured_material_at_traces,
+    NativeRasterDividerCertificate, NativeRasterPlanAttempt, evaluate_guarded_stock_color,
+    extend_measured_material_at_traces, guarded_color_stripes,
     observe_guarded_raster_divider, observe_material_raster_divider,
 )
 from x5crop.detection.photo_geometry.native_material_face_connection import (
@@ -317,6 +318,32 @@ class NativeRasterDividerContractTest(unittest.TestCase):
             captured, original_rgb_hex="0" * len(captured.original_rgb_hex)))))
         self.assertFalse(verified(sample, SimpleNamespace(first=40, material=np.zeros_like(guard.material))))
         self.assertFalse(verified(sample, candidate_region=PhysicalLineRegion(8.0, ((46.0, 0.0),))))
+
+    def test_peak_guard_preserves_each_facets_own_roundoff_and_whole_block_charge(self):
+        # First tile passes the coarse guard but neither facet is near its
+        # own boundary. Two further tiles touch opposite closed endpoints.
+        pixels = np.zeros((3, 69, 3), dtype=np.uint16)
+        pixels[..., 0] = 98
+        pixels[:, 32:64, 1] = 96
+        pixels[:, 64:, 1] = 104
+        possible = np.ones(pixels.shape[:2], dtype=bool)
+        possible[1, 20:] = False
+        planes = np.eye(3)[:2]
+        bias, limits = np.array([-100., -100.]), np.array([1., 4.])
+        prepared = possible, planes, bias, limits
+        for sparse in (False, True):
+            stripes = guarded_color_stripes(possible, per_pixel=sparse)
+            budget = self._budget()
+            _, dark, columns = evaluate_guarded_stock_color(
+                pixels, prepared, stripes, work_budget=budget, temporary=4096)
+            self.assertEqual(columns, (32, 64))
+            np.testing.assert_array_equal(dark, possible & ((pixels @ planes.T + bias).max(axis=-1) <= 0))
+            self.assertEqual(budget.available_value_visits - budget.remaining_visits, 16 * 2 * 3 * (32 + 5))
+            budget.remaining_visits = 16 * 2 * 3 * (32 + 5) - 1
+            attempted = []
+            self.assertIsNone(evaluate_guarded_stock_color(pixels, prepared, stripes, work_budget=budget,
+                temporary=4096, attempted_numerical_columns=attempted))
+            self.assertEqual(attempted, [32, 64])
 
     def test_guarded_color_filter_preserves_dense_membership_and_original_guards(self):
         pixels = self._pixels()

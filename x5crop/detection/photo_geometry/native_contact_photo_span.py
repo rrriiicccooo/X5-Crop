@@ -8,6 +8,7 @@ from scipy.ndimage import label
 from scipy.spatial import ConvexHull, QhullError
 
 from ...domain import Box, FiniteInterval, ObservationId, WorkspaceExtent
+from ..robust_statistics import twice_native_rgb_medians
 from .model import (
     BoundaryAxis, BoundaryEvidenceState, BoundaryRole, MINIMUM_INDEPENDENT_SUPPORT_REGIONS,
     NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC,
@@ -482,6 +483,6 @@ def measure_contact_photo_span(source, plan, remaining_visits):
             window = slice(start, start + 2048)
             codes[window] = np.max(points[window] @ vectors.T + bias, axis=1) <= 0
         material[block][allowed] = codes
-    medians = np.median(cropped.reshape(box.height, box.width // plan.stride, plan.stride, 3), axis=2)
+    medians = twice_native_rgb_medians(cropped.reshape(box.height, box.width // plan.stride, plan.stride, 3))
     return MeasuredPhotoSpan(plan, saved, read.possible_stock_hex, count, len(planes),
-        _pack(material), np.asarray(2 * medians, dtype='<u4').tobytes().hex())
+        _pack(material), medians.tobytes().hex())

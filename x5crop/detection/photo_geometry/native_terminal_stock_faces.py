@@ -7,6 +7,7 @@ import numpy as np
 from scipy.ndimage import label
 
 from ...domain import Box, EvidenceState, FiniteInterval, ObservationId
+from ..robust_statistics import twice_native_rgb_medians
 from .model import (
     BoundaryAxis, BoundaryEvidenceState, BoundaryRole, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC,
     SPATIAL_SUPPORT_REGION_COUNT, independent_spatial_support_count,
@@ -920,8 +921,10 @@ def measure_native_terminal_stock_faces(field, query, sequence_edges, raw_bands,
         window = ordered[box.top:box.bottom, box.left:box.right]
         if palette is None:
             rows = terminal_median_rows(plan)
-            median = np.median(window[rows].reshape(-1, box.width // plan.stride, plan.stride, 3), axis=2)
-            saved = np.asarray(2 * median, dtype='<u4').tobytes().hex()
+            doubled = twice_native_rgb_medians(window[rows].reshape(-1, box.width // plan.stride, plan.stride, 3))
+            saved = doubled.tobytes().hex()
+            median = doubled * .5
+            del doubled
             if plan.narrow_band:
                 exact_exterior = np.all(window == rays[0, -1 if plan.increasing else 0], axis=2)
             else:

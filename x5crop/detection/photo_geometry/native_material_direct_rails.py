@@ -420,14 +420,25 @@ def evaluate_guarded_stock_color(readings, prepared, stripes, *, work_budget, te
         return None
     dark = np.zeros_like(possible)
     numerical_boundary_columns = []
+    guard = roundoff.max()
     for low, high, active in stripes:
         block = readings[:, low:high]
         if not active.any():
             continue
-        scores = block[active] @ vectors.T + bias
-        accepted = scores.max(axis=-1) <= 0
-        near = ~np.any(scores > roundoff, axis=-1) & np.any(scores >= -roundoff, axis=-1)
-        if near.any():
+        scores = block[active] @ vectors.T
+        if scores.dtype == bias.dtype:
+            scores += bias
+        else:
+            scores = scores + bias
+        peak = scores.max(axis=-1)
+        accepted = peak <= 0
+        # Either strict inequality rules out the original two-sided test.
+        # Equality and unordered results still need every individual bound.
+        near = None
+        if not np.all((peak < -guard) | (peak > guard)):
+            near = ~np.any(scores > roundoff, axis=-1) & np.any(scores >= -roundoff, axis=-1)
+        del scores, peak
+        if near is not None and near.any():
             if attempted_numerical_columns is not None:
                 attempted_numerical_columns.append(low)
             if not reserve_guarded_color_boundary(work_budget, block.shape[0], block.shape[1], len(vectors), temporary):

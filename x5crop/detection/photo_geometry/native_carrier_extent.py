@@ -7,6 +7,7 @@ import numpy as np
 from scipy.ndimage import find_objects, label
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
+from ..robust_statistics import twice_native_rgb_medians
 from .model import BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_photo_material_membership import _pack, _unpack
 from .robust_line_fit import physical_line_region
@@ -237,7 +238,7 @@ def _transition_components(tiles, plan, side):
         # have exact differences for the same complete signed flank windows.
         eligible = np.flatnonzero(center_rows)
         first, past = int(eligible[0]), int(eligible[-1]) + 1
-        response = np.median(tiles[first:past + 2 * radius - 1], axis=2)
+        response = twice_native_rgb_medians(tiles[first:past + 2 * radius - 1]) * .5
         contrast = _signed_flank_contrast(response, radius)
         supported = np.zeros((len(center_rows), tiles.shape[1]), dtype=bool)
         supported[first:past] = np.all(contrast >= NATIVE_CODE, axis=2)
@@ -330,7 +331,7 @@ def _match_carrier(transition, non_exterior, plan, side):
 
 
 def _measure_side(source, plan, side):
-    from .native_exterior_cross_support import _neighboring_exterior_bounds
+    from .native_exterior_cross_support import _neighboring_exterior_bounds, _outside_exterior_tiles
 
     stride = plan.cell_size
     tiles = source.reshape(side.row_count, -1, stride, 3)
@@ -341,7 +342,7 @@ def _measure_side(source, plan, side):
     minimum = reference.min(axis=(0, 2)).astype(np.int32)
     maximum = reference.max(axis=(0, 2)).astype(np.int32)
     low, high = _neighboring_exterior_bounds(minimum, maximum)
-    raw = np.any((tiles < low[None, :, None, :]) | (tiles > high[None, :, None, :]), axis=3).reshape(source.shape[:2])
+    raw = _outside_exterior_tiles(tiles, low, high).reshape(source.shape[:2])
     connected = _match_carrier(transition, raw, plan, side)
     if connected is None:
         return None

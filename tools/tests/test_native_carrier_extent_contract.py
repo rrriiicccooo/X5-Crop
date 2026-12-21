@@ -7,6 +7,8 @@ import unittest
 import numpy as np
 
 from x5crop.domain import FiniteInterval, ObservationId
+from x5crop.detection.robust_statistics import twice_native_rgb_medians
+from x5crop.detection.photo_geometry.native_exterior_cross_support import _outside_exterior_tiles
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
 from x5crop.detection.photo_geometry.native_carrier_extent import (
@@ -29,6 +31,31 @@ class NativeCarrierExtentTest(unittest.TestCase):
         bottom = replace(top, query_id="bottom-query")
         self.plan = CarrierExteriorPlan(180, (0, 120), FiniteInterval(10, 85), 10, (2, 4, 6, 8),
             ((ObservationId("registered-end"), 10),), top, bottom)
+
+    def test_native_cell_medians_match_original_rgb_for_both_spatial_orders(self):
+        rng = np.random.default_rng(3826)
+        for count in (1, 2, 21, 22, 127, 128, 129, 130):
+            rgb = rng.integers(0, 65536, (4, 5, count, 3), dtype=np.uint16)
+            rgb[:, 0] = 65535
+            rgb[:, 1, ::2] = 0
+            rgb[:, 1, 1::2] = 65535
+            rgb.flags.writeable = False
+            for tiles in (rgb, rgb[:, ::-1, ::-1], rgb.swapaxes(1, 2)):
+                for area in (False, True):
+                    expected = 2 * np.median(tiles, axis=(1, 2) if area else 2)
+                    actual = twice_native_rgb_medians(tiles, area=area)
+                    self.assertEqual(actual.tobytes(), expected.astype('<u4').tobytes())
+
+    def test_exterior_mask_keeps_closed_signed_bounds_for_every_channel_and_cell(self):
+        tiles = np.full((5, 2, 8, 3), 12345, dtype=np.uint16)
+        low = np.array([(-257, 0, 12345), (12345, 12345, 12345)], dtype=np.int32)
+        high = np.array([(12345, 12345, 65792), (65535, 65535, 65535)], dtype=np.int32)
+        for channel in range(3):
+            tiles[channel, 0, channel, channel] = 65535
+            tiles[channel, 1, channel, channel] = 0
+        outward = tiles[::-1, :, ::-1]
+        expected = np.any((outward < low[:, None]) | (outward > high[:, None]), axis=3)
+        np.testing.assert_array_equal(_outside_exterior_tiles(outward, low, high), expected)
 
     def test_both_margins_replay_and_keep_material_within_the_original_photo(self):
         original = observe_carrier_extent(self.pixels, self.plan)

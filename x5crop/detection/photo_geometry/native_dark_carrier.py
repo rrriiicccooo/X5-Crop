@@ -7,6 +7,7 @@ import numpy as np
 from scipy.ndimage import label, maximum_filter1d
 
 from ...domain import FiniteInterval
+from ..robust_statistics import twice_native_rgb_medians
 from .model import BoundaryRole, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_carrier_extent import CarrierSidePlan, _side_plan
 from .native_photo_material_membership import _pack, _unpack
@@ -148,7 +149,7 @@ def dark_carrier_plan(dimensions, span, normals, assessment):
 
 
 def _color_side(source, plan, side, mask):
-    from .native_exterior_cross_support import _neighboring_exterior_bounds
+    from .native_exterior_cross_support import _neighboring_exterior_bounds, _outside_exterior_tiles
 
     tiles = source.reshape(len(source), -1, plan.cell_size, 3)
     reference = tiles[:side.reference_row_count]
@@ -158,9 +159,8 @@ def _color_side(source, plan, side, mask):
     for start in range(0, len(source), 32):
         rows = slice(start, start + 32)
         stripe = tiles[rows]
-        outside = (stripe < low[None, :, None]) | (stripe > high[None, :, None])
-        mask[rows] = np.any(outside, axis=3).reshape(len(stripe), plan.width)
-    median = (2 * np.median(tiles[:side.row_count], axis=2)).astype("<u4")
+        mask[rows] = _outside_exterior_tiles(stripe, low, high).reshape(len(stripe), plan.width)
+    median = twice_native_rgb_medians(tiles[:side.row_count])
     return DarkCarrierSide(tuple(map(tuple, minimum.tolist())), tuple(map(tuple, maximum.tolist())),
                            median.tobytes().hex())
 

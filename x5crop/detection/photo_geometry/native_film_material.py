@@ -10,6 +10,7 @@ from scipy.spatial import ConvexHull, QhullError
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from ...run_local_identity import run_local_id
+from ..robust_statistics import twice_native_rgb_medians
 from .broad_material_association import BroadAssociationResult, BroadAssociationState, associate_registered_broad_material
 from .broad_material_transition_measurement import broad_material_trace_support_qualified, measure_broad_material_transitions
 from .measurement_model import BroadMaterialTraceObservation, PhotoBoundaryCoverageReceipt, PhotoBoundaryMeasurementQuery
@@ -130,17 +131,7 @@ def _strict_interior_windows(shape, band, edges, transitions, radius):
 
 def twice_rgb_medians(stripe, rows, step, width):
     """Exact channel medians for consecutive, equally sized uint16 cells."""
-    count = step * width
-    channels = stripe.reshape(rows, step, width, 3).transpose(0, 3, 1, 2)
-    values = np.array(channels, copy=True, order="C").reshape(rows, 3, count)
-    middle = count // 2
-    if count % 2:
-        values.partition(middle, axis=-1)
-        medians = np.multiply(values[..., middle], 2, dtype=np.uint32)
-    else:
-        values.partition((middle - 1, middle), axis=-1)
-        medians = np.add(values[..., middle - 1], values[..., middle], dtype=np.uint32)
-    return medians.astype("<u4", copy=False)
+    return twice_native_rgb_medians(stripe.reshape(rows, step, width, 3), area=True)
 
 
 def _sample_interior_windows(pixels, windows, radius):

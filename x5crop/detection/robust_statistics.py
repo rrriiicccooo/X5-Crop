@@ -26,6 +26,27 @@ _REGISTERED_DIFFERENCE_LAST_BIN = (
 )
 
 
+def twice_native_rgb_medians(cells: np.ndarray, *, area: bool = False) -> np.ndarray:
+    """Exact doubled channel medians of uint16 RGB strips or rectangular cells."""
+    axes = 2 if area else 1
+    groups = cells.shape[:-axes-1]
+    count = math.prod(cells.shape[-axes-1:-1])
+    if cells.dtype != np.uint16 or cells.shape[-1] != 3 or count == 0:
+        raise ValueError("native medians require nonempty uint16 RGB cells")
+    # Move the channel before the sample axes before copying. A transposed
+    # or reversed rectangle thus needs only one private contiguous array.
+    channels = np.moveaxis(cells, -1, -axes-1)
+    values = channels.copy(order="C").reshape(*groups, 3, count)
+    left, right = (count - 1) // 2, count // 2
+    if count <= 128:
+        # Short unsigned rows can use the contiguous small-array sort.
+        values.sort(axis=-1)
+    else:
+        values.partition(right if left == right else (left, right), axis=-1)
+    result = np.add(values[..., left], values[..., right], dtype=np.uint32)
+    return result.astype("<u4", copy=False)
+
+
 def measurement_median(values: np.ndarray) -> float:
     """Median of small float64 fit vectors, retaining NumPy's other cases."""
     if (values.dtype == np.float64 and values.ndim == 1 and 0 < values.size <= 64):

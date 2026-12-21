@@ -9,6 +9,7 @@ import numpy as np
 from scipy.ndimage import label
 
 from ...domain import Box, FiniteInterval, ObservationId
+from ..robust_statistics import twice_native_rgb_medians
 from .model import (
     BoundaryAxis, BoundaryEvidenceState, BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT,
     independent_spatial_support_count,
@@ -824,7 +825,7 @@ def observe_native_contact_separators(field, query, contacts, sequence_edges, br
             break
         original = source[box.top:box.bottom, box.left:box.right]
         median = (None if plan.measure_source_faces else
-                  np.median(original.reshape(box.height, box.width // plan.stride, plan.stride, 3), axis=2))
+                  twice_native_rgb_medians(original.reshape(box.height, box.width // plan.stride, plan.stride, 3)) * .5)
         classified, local_color = _observe_stock_color(original, planes, work, held_bytes)
         face_samples = None
         if classified is None:

@@ -7,6 +7,7 @@ import numpy as np
 from scipy.ndimage import label
 
 from ...domain import FiniteInterval, ObservationId, WorkspaceExtent
+from ..robust_statistics import twice_native_rgb_medians
 from .native_dark_carrier import (
     DarkCarrierPlan, DarkCarrierRead, dark_carrier_plan, observe_dark_carrier, validate_dark_carrier,
 )
@@ -304,6 +305,16 @@ def _neighboring_exterior_bounds(lower_reference, upper_reference):
     return low, high
 
 
+def _outside_exterior_tiles(tiles, low, high):
+    """Check all RGB channels against their signed per-cell limits."""
+    outside = np.zeros(tiles.shape[:3], dtype=bool)
+    for channel in range(3):
+        plane = tiles[..., channel]
+        outside |= plane < low[None, :, None, channel]
+        outside |= plane > high[None, :, None, channel]
+    return outside
+
+
 def _outward_levels_match(lower_reference, upper_reference, outward_lower, outward_upper):
     low, high = _neighboring_exterior_bounds(lower_reference, upper_reference)
     return bool(np.all((outward_lower >= low) & (outward_upper <= high)))
@@ -336,7 +347,7 @@ def observe_exterior_cross(pixels, plan, *, prior=None):
     stride, window = plan.cell_size, plan.flank_size
     source = pixels[first:last, start:stop]
     tiles = source.reshape(len(source), -1, stride, 3)
-    tile_rows = np.median(tiles, axis=2)
+    tile_rows = twice_native_rgb_medians(tiles) * .5
     contrast = _signed_flank_contrast(tile_rows, window)
     components, _ = label(np.all(contrast >= NATIVE_CODE, axis=2))
     first_protected, last_protected = _protected_cells(plan)
@@ -369,7 +380,7 @@ def observe_exterior_cross(pixels, plan, *, prior=None):
     native_maximum = raw_reference.max(axis=(0, 2)).astype(np.int32)
     low, high = _neighboring_exterior_bounds(native_minimum, native_maximum)
     outward = tiles[near:, target]
-    incompatible = np.any((outward < low[None, :, None, :]) | (outward > high[None, :, None, :]), axis=3)
+    incompatible = _outside_exterior_tiles(outward, low, high)
     incompatible = incompatible.reshape(len(outward), -1)
     prefix = _last_incompatible_prefix(incompatible) if plan.complete_rail else 0
     exterior = tile_rows[reference:, target]
