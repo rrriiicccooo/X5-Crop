@@ -52,15 +52,21 @@ def _bracket(rows, reference, guard, high):
     # Every pixel and both running medians have already left the film
     # material. Keep a full half-kernel of verified image on the inside.
     # The four corners include the complete uncertainty in trace location.
+    return bracket_cells(tuple((i, r.cell, r.region, r.scene_parent_id) for i, r in rows),
+                         reference, guard, high)
+
+
+def bracket_cells(rows, reference, guard, high):
+    """Enclose both endpoint cells at the reference, never extrapolate."""
     best = None
-    left = [(i, r) for i, r in rows if r.cell.right-.5 < reference]
-    right = [(i, r) for i, r in rows if r.cell.left-.5 > reference]
-    for (i, a), (j, b) in product(left, right):
-        if a.region == b.region or a.scene_parent_id == b.scene_parent_id:
+    left = [row for row in rows if row[1].right-.5 < reference]
+    right = [row for row in rows if row[1].left-.5 > reference]
+    for (i, a, area, key), (j, b, other, peer) in product(left, right):
+        if area == other or key == peer:
             continue
-        u, v = ((r.cell.bottom-guard-.5 if high else r.cell.top+guard-.5) for r in (a, b))
+        u, v = ((cell.bottom-guard-.5 if high else cell.top+guard-.5) for cell in (a, b))
         values = (((y-.5-reference)*u + (reference-x+.5)*v)/(y-x)
-                  for x, y in product((a.cell.left, a.cell.right), (b.cell.left, b.cell.right)))
+                  for x, y in product((a.left, a.right), (b.left, b.right)))
         limit = min(values) if high else max(values)
         if best is None or (limit > best[0] if high else limit < best[0]):
             best = limit, (i, j)

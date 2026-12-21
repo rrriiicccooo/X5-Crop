@@ -631,7 +631,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             return None
         return measure_profile_stock(source, shape, query, occupancy, edges, all_edges, raw, measurements, template,
             GuardedDividerEvidenceWork(work, *scope_work), replay, replay_scene_colors, verify_stock_mask,
-            earlier=earlier, earlier_rgb=earlier_rgb)
+            earlier=earlier, earlier_rgb=earlier_rgb, cross_traces=cross_traces)
 
     if origin is not None:
         face, windows = origin

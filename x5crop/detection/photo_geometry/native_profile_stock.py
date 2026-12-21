@@ -20,6 +20,9 @@ from .native_optical_compartments import OpticalStockCorePlan, optical_compartme
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from .native_partition_scene_inventory import measure_partition_scene_inventory
 from .native_profile_front import ProfileFront
+from .native_profile_height import ProfileHeightRead, measure_profile_height
+from .native_profile_scan import ProfileScanRead, measure_profile_scan
+from .native_profile_width import ProfileWidthRead, measure_profile_width
 from .native_raster_guarded_partition import guarded_direct_positions
 from .native_stock_partition import _stock_trace_sampling, stock_registration_bounds, stock_stripe_medians
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
@@ -50,6 +53,9 @@ class ProfileStockRead:
     reverse_chains: tuple[tuple[GuardedSceneRay, ...], ...]
     anchors: tuple[StockRailAnchor, ...]
     fronts: tuple[tuple[ProfileFront, ...], ...]
+    width: ProfileWidthRead | None = None
+    height: ProfileHeightRead | None = None
+    scan: ProfileScanRead | None = None
 
     def __post_init__(self):
         n = len(self.bands)+1
@@ -63,6 +69,13 @@ class ProfileStockRead:
                 or sum(a <= self.seed.first < self.seed.past <= b for a, b in self.bands) != 1
                 or len(self.chains) != 2 or len(self.reverse_chains) != 2
                 or any(tuple(r.ordinal for r in row) != tuple(range(1, n+1)) for row in orders)
+                or self.width is not None and any(s.role_index not in (2, 3, 2*n-4, 2*n-3) for s in self.width.sites)
+                or self.height is not None and (self.width is None or self.width.evidence is None)
+                or self.scan is not None and (self.height is None or self.height.measured_height_px is None
+                    or not 1 <= len(self.scan.borders) <= 4 or self.scan.protection is not None and (
+                        len(self.scan.borders) != 4 or self.scan.protection.walls != tuple(a.support for a in self.anchors)
+                        or self.scan.protection.height_ids != self.height.observation_ids
+                        or self.scan.protection.height != self.height.measured_height_px))
                 or len(self.fronts) != n
                 or any(len(row) > 2 or any(f.origin.ordinal != i or f.high != (i == 1 or j == 1)
                        or i == n and f.high or i == 1 and j for j, f in enumerate(row))
@@ -289,7 +302,8 @@ def _observed_walls(source, shape, query, bands, kernels, profile, work, replay,
 
 
 def measure_profile_stock(source, shape, query, occupancy, edges, all_edges, raw, measurements,
-                          template, work, replay, replay_colors, verify_stock_mask, *, earlier=None, earlier_rgb=""):
+                          template, work, replay, replay_colors, verify_stock_mask, *, earlier=None, earlier_rgb="",
+                          cross_traces=()):
     from .native_connected_divider_ordinals import ConnectedDividerOrdinalRead, DividerOpticalStockRead
 
     if template.direction != 1 or template.count < 4 or work.exhausted or _stock_trace_sampling(query, shape) is None:
@@ -331,8 +345,18 @@ def measure_profile_stock(source, shape, query, occupancy, edges, all_edges, raw
         reference_groups=groups)
     if order is None:
         return None
+    measured_width = None
+    height = None
+    if not partition.unassigned and not inventory.shared_wall_cells:
+        measured_width = measure_profile_width(source, shape, query, template, cores, walls, blocks, rgb, kernels,
+            order.rail_limits, work, None if replay is None else replay.profile_stock.width)
+        height = measure_profile_height(source, shape, query, template, partition, cross_traces, walls, blocks,
+            np.asarray(planes), kernels, order.rail_limits, measured_width, work,
+            None if replay is None else replay.profile_stock.height)
+    scan = measure_profile_scan(source, shape, query, template, walls, height, kernels, work,
+        None if replay is None else replay.profile_stock.scan)
     read = ProfileStockRead(seed, earlier_rgb, bands, order.samples, order.chains, order.reverse, order.anchors,
-                            order.fronts)
+                            order.fronts, measured_width, height, scan)
     faces = tuple((2*i+int(f.high), f.tip or f.origin.cell, f.origin.scene_parent_id)
                   for i, row in enumerate(read.fronts) for f in row)
     roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,

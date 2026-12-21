@@ -21,9 +21,10 @@ from .native_connected_optical_terminals import apply_connected_exterior_termina
 from .native_divider_ordinal import DividerOrdinalMeasurement
 from .native_separated_coverage import FullScanProtection, SeparatedProtection
 from .native_exterior_strip import ExteriorStripProtection
+from .native_profile_scan import ProfileScanProtection
 from .template_strip_output import (
     StripMemberProtection, alternative_obligations, strip_history_bounds, strip_scan, strip_supports, strip_work,
-    enclosing_obligations, strip_history, strip_witnesses_covered,
+    enclosing_obligations, is_enclosing_strip, strip_history, strip_witnesses_covered,
 )
 from .template_bracketed_output import (
     BracketedProtection, InteriorScanProtection, RegisteredEndWidth, TransverseScanProtection, partition_protection,
@@ -2364,11 +2365,11 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     )
     use_raster = False
     bracketed_intervals = ()
-    strip = strip_scan(texture_partition)
+    strip = strip_scan(texture_partition or transverse_partition)
     lengths = ()
     if (strip is not None and not gaps and pair is None and bracketed is None and whole_photo_coverage is None
             and width_completion is None and (cross.status == CrossFitStatus.UNRESOLVED
-                or isinstance(strip, ExteriorStripProtection) and cross.status == CrossFitStatus.RESOLVED)):
+                or is_enclosing_strip(strip) and cross.status == CrossFitStatus.RESOLVED)):
         history = strip_history(member, initial_projection, local, snapshot, propagation, stock_band_completion, fit)
         charge = strip_work(history, member_cross_context, strip)
         extra_bytes = 65536+32768*fit.template.count
@@ -2998,7 +2999,7 @@ class CommonPhaseOutput:
             raise _MissingOrdinalWitness("common phase selection must contain every original aperture witness in its own ordinal")
         placements = (proof.guarded_enclosing.placements if proof.guarded_enclosing is not None else
                       tuple(member.placement for member in proof.members if member.physical_refutation is None))
-        if isinstance(strip_scan(compartments), ExteriorStripProtection) and (
+        if is_enclosing_strip(strip_scan(compartments)) and (
                 not placements or any(p.cross_fit.boundary_use != use
                     or p.enclosing_support_aperture_authority.state != EvidenceState.SUPPORTED for p in placements)):
             raise ValueError("scanner opening lost an independently supported enclosing aperture")
@@ -3160,6 +3161,21 @@ def _contained_ordinal_witness_counts(proof, evidence):
         if len(spans) != len(compartments):
             return None
         intervals = tuple((span, FiniteInterval(-.5, evidence.source_shape[1] - .5)) for span in spans)
+    elif isinstance(strip, ProfileScanProtection):
+        size = proof.source_size_proof
+        compartments = evidence.partition.compartments
+        witnesses, direction = evidence.roles.original_witnesses, evidence.roles.direction
+        intervals = strip.intervals
+        checks = 512*len(proof.members)*(1+len(compartments))+128*len(witnesses)
+        if (proof.work_units+checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
+                or direction != 1 or any(not part.witness_indices for part in compartments)
+                or size.measured_compartment_height != DirectFrameHeightObservation(strip.height_ids, strip.height)
+                or size.measured_compartment_width is None or size.measured_compartment_width != evidence.width_evidence
+                or any(not p.width_px.contains(size.source_geometry.fixed_output_size.frame_width_px)
+                       for p in size.measured_compartment_width.pairs)
+                or any(m.strip_protection is None for m in proof.members if m.physical_refutation is None)
+                or not strip_witnesses_covered(strip, evidence)):
+            return None
     elif strip is not None:
         size = proof.source_size_proof
         compartments = evidence.partition.compartments
@@ -3327,7 +3343,7 @@ def phase_output_ordinal_source(compartments, divider, guarded=None):
 
 
 def _common_phase_boundary_use(compartments):
-    return (OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR if isinstance(strip_scan(compartments), ExteriorStripProtection)
+    return (OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR if is_enclosing_strip(strip_scan(compartments))
             or isinstance(compartments, GuardedRasterOrdinalEvidence)
             and compartments.source_protection is not None
             else OutputBoundaryUse.APERTURE_PAIR)
@@ -3496,6 +3512,8 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         compartment_width = divider.width_evidence
     optical = None if divider is None else divider.connected_optical
     rim = None if optical is None else optical.aperture_rim_height or optical.terminal_height or optical.strip_rim
+    if getattr(optical, "profile_stock", None) is not None:
+        rim = optical.profile_stock.height
     if divider is not None and divider.separated_scenes is not None:
         rim = divider.separated_scenes.rim
     if divider is not None and divider.bracketed_size is not None:

@@ -189,6 +189,9 @@ class DividerOrdinalMeasurement:
         if self.separated_scenes is not None and self.separated_scenes.measured_width is not None:
             return self.separated_scenes.measured_width.evidence
         optical = self.connected_optical
+        profile = getattr(optical, "profile_stock", None)
+        if profile is not None and profile.width is not None:
+            return profile.width.evidence
         if self.stripe_width_ready:
             return optical.stripe_width.evidence
         width = None if optical is None else optical.width or optical.terminal_width
@@ -564,6 +567,13 @@ class DividerOrdinalMeasurement:
         if width is not None and (width.source_id, width.lane_id) != (self.source_id, self.lane_id):
             raise ValueError('source divider width lost its original source or lane')
         optical = self.connected_optical
+        profile = getattr(optical, "profile_stock", None)
+        if profile is not None and profile.width is not None:
+            scan = None if profile.scan is None else profile.scan.protection
+            if (self.partition.unassigned or optical.bounded_scene_read.shared_wall_cells or self.roles.direction != 1
+                    or scan is not None and (scan.source_id, scan.lane_id, scan.source_shape, scan.width_axis)
+                        != (self.source_id, self.lane_id, self.source_shape, self.width_axis)):
+                raise ValueError("profile measurements lost their complete original scan")
         if optical is not None and optical.exterior_strip is not None and optical.exterior_strip.protection is not None:
             scan = optical.exterior_strip.protection
             from .native_registered_contacts import contact_extent

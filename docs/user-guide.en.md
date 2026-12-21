@@ -383,6 +383,11 @@ verifies photo order from both ends. Dark bands alone cannot authorize automatic
 X5 Crop also follows image detail from a confirmed part of the photo toward the gap. If that detail
 extends beyond a proposed edge, the program keeps it in the photo and checks the other possible edges.
 It stops tracing where the detail breaks off.
+If the top or bottom edge has several possible positions, X5 Crop can measure complete photos
+inside the strip and check the visible area column by column. It can export automatically
+when every remaining layout passes the safety checks and one set of fixed crop windows protects
+every photo. Both neighbors keep the separator in their margins. Otherwise, the entire strip
+goes to manual review.
 During manual review, the report can recommend the alternate layout if the original misses content
 in three regions along the same side of one photo. The alternate must cover all measured content
 in every photo, and both layouts must pass the margin checks. X5 Crop keeps the original layout
