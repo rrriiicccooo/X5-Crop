@@ -397,6 +397,9 @@ class DividerOrdinalMeasurement:
         literal = None if self.connected_optical is None else self.connected_optical.literal_coverage
         reserved = None if literal is None else literal.reserved
         tapered = None if self.connected_optical is None else self.connected_optical.tapered_stock
+        if (self.roles.tapered_face_order != (None if tapered is None else tapered.face_order)
+                or self.roles.stock_end_faces != (() if tapered is None else tapered.end_faces)):
+            raise ValueError("partial divider lost its original local face order")
         segment = getattr(getattr(self.connected_optical, "profile_stock", None), "segment", None)
         if self.roles.partial_stock_ordinal != (None if segment is None else segment.ordinal):
             raise ValueError("partial stock changed its registered ordinal")
@@ -414,7 +417,9 @@ class DividerOrdinalMeasurement:
             a, b = self.partition.compartments[i-1:i+1]
             if (self.roles != NativeOrdinalRoleEvidence(1, self.partition.compartments,
                     self.roles.original_witnesses, self.roles.original_scene_parents, self.roles.raw_position_records,
-                    allow_scene_role_refutation=False)
+                    allow_scene_role_refutation=False, tapered_face_order=tapered.face_order,
+                    profile_scene_faces=tapered.scene_tips(self.partition, self.connected_optical.bounded_scene_read.shared_wall_cells),
+                    stock_end_faces=tapered.end_faces)
                     or a.source_normal_extent_px.maximum < tapered.gap.shared.maximum
                     or b.source_normal_extent_px.minimum > tapered.gap.shared.minimum):
                 raise ValueError("a partial measurement cannot remove either side of the shared area")

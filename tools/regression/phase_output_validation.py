@@ -113,6 +113,7 @@ def _recorded_role_variants(parent, member):
 
 
 def _validate_partition_anchors(lane, proof, divider, read_proof):
+    from x5crop.detection.photo_geometry.native_terminal_content import NativeSceneRoleRefutation
     from x5crop.detection.photo_geometry.native_tapered_faces import ReversedFaceConflict, refute_reversed_face
     from x5crop.detection.photo_geometry.native_interior_pair_conflict import (
         InteriorGapConflict, InteriorPairConflict, pair_scratch, refute_interior_pair,
@@ -126,11 +127,13 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     from .native_compartment_validation import _registered_raster_inputs
 
     reserved = divider is not None and divider.roles.reserved_prefix
+    tapered = divider is not None and divider.roles.tapered_face_order is not None
     claims = [(m, c) for m in proof.members for c in m.compartment_role_conflicts
               if isinstance(c, (PartitionAnchorConflict, PartitionReferenceConflict, ReservedRoleConflict,
                                 InteriorPairConflict, InteriorGapConflict, TransverseCellConflict, TransverseContactConflict,
                                 ReversedFaceConflict))
-              or reserved and isinstance(c, (NativeCompartmentRoleRefutation, GuardedBoundRoleRefutation))]
+              or reserved and isinstance(c, (NativeCompartmentRoleRefutation, GuardedBoundRoleRefutation))
+              or tapered and isinstance(c, (NativeCompartmentRoleRefutation, NativeSceneRoleRefutation))]
     if not claims:
         return
     pair = None if divider is None or divider.connected_optical is None else divider.connected_optical.interior_pair
@@ -183,11 +186,11 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
             if expected != claim or member.work.peak_temporary_bytes < pair_scratch(divider):
                 raise ValueError("interior contact conflict changed its member, original measurements or work")
             continue
-        if reserved and isinstance(claim, NativeCompartmentRoleRefutation):
+        if (reserved or tapered) and isinstance(claim, (NativeCompartmentRoleRefutation, NativeSceneRoleRefutation)):
             expected, _ = divider.roles.role_conflicts(variants, data.source_edges,
                 transition_guard_px=guard, work_limit=member.work.native_compartment_check_work_units)
             if expected != member.compartment_role_conflicts:
-                raise ValueError("reserved slot changed its original trace or step authority")
+                raise ValueError("partition role changed its original trace, scene or step authority")
             continue
         if reserved and isinstance(claim, GuardedBoundRoleRefutation):
             if not divider.roles.permits_prefix_order(variants):

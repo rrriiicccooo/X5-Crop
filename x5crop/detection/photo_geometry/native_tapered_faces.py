@@ -13,7 +13,7 @@ from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_film_material import _distance, _strict_interior_windows
 from .native_paired_exterior import _coordinates
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis, SeparatorMaterialRegionState
-from .template_model import SequenceBindingUse
+from .template_model import SeparatorRelation, SequenceBindingUse
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,6 +194,32 @@ def measure_tapered_faces(source, shape, query, gap, bands, edges, raw, kernels,
                            valid and all(len(r) == SPATIAL_SUPPORT_REGION_COUNT for r in regions))
 
 
+def reversed_raw_face(order, index, edge, binding):
+    """Veto one unchanged measurement on its opposite side, never a geometric prediction."""
+    ordinal, left, right = order
+    side = index-(2*ordinal-1)
+    if side not in (0, 1) or edge is None or binding is None:
+        return False
+    key = (right, left)[side]
+    line = binding.line_evidence
+    return (edge.observation_id == binding.observation_id == key
+            and edge.evidence_state == BoundaryEvidenceState.SUPPORT
+            and edge.measurement_basis == Basis.DIRECT_TRACE and edge.raw_evidence_group_id is None
+            and edge.polarity == 1-2*side and edge.sequence_connection_constraint is None
+            and line is not None and line.observation_id == key
+            and edge.physical_line_region is not None and line.physical_line_region == edge.physical_line_region
+            and line.physical_position_offset_px == FiniteInterval.exact(0.)
+            and line.sequence_connection_constraint is None)
+
+
+def _unmeasured_seam(fit, ordinal, pair):
+    # A projection can add nominal zero-delta rows for the whole strip
+    # when one unrelated separator becomes measured. They carry no peaks.
+    return all(isinstance(r, SeparatorRelation) and (not r.is_measured
+               or r.relation_ordinal != ordinal and set(pair).isdisjoint(r.observation_ids))
+               for r in fit.adjacency_relations)
+
+
 def refute_reversed_face(divider, fits, edges, limit):
     """Contradict an unchanged raw identity, never a predicted coordinate or a local refinement."""
     taper = divider.connected_optical.tapered_stock
@@ -204,24 +230,18 @@ def refute_reversed_face(divider, fits, edges, limit):
     vertices = sum(len(edges[k].physical_line_region.vertices) for k in pair
                    if k in edges and edges[k].physical_line_region is not None)
     cost = (512+16*vertices)*len(fits)+128*sum(len(edges[k].transition_ids) for k in pair if k in edges)
+    cost += sum(32*len(f.adjacency_relations) for f in fits)
     if cost > limit:
         return None, 0
     if (divider.direction != 1 or any(f.template.direction != 1 or f.template.count != len(taper.chains[0])
-            or f.adjacency_relations for f in fits)):
+            or not _unmeasured_seam(f, ordinal, pair) for f in fits)):
         return None, cost
     for i, key in enumerate(reversed(pair)):
         index = 2*ordinal-1+i
         edge = edges.get(key)
-        if (edge is None or edge.observation_id != key or edge.evidence_state != BoundaryEvidenceState.SUPPORT
-                or edge.measurement_basis != Basis.DIRECT_TRACE or edge.polarity != 1-2*i
-                or edge.physical_line_region is None or edge.sequence_connection_constraint is not None):
-            continue
         bindings = tuple(f.role_bindings[index] for f in fits)
-        if any(b is None or b.observation_id != key or b.use != SequenceBindingUse.PHASE_ANCHOR
-               or b.line_evidence is None or b.line_evidence.observation_id != key
-               or b.line_evidence.physical_line_region != edge.physical_line_region
-               or b.line_evidence.physical_position_offset_px != FiniteInterval.exact(0.)
-               or b.line_evidence.sequence_connection_constraint is not None for b in bindings):
+        if any(not reversed_raw_face((ordinal, *pair), index, edge, b)
+               or b.use != SequenceBindingUse.PHASE_ANCHOR for b in bindings):
             continue
         return ReversedFaceConflict(index, key, ordinal, pair, taper.gap.band_ids), cost
     return None, cost

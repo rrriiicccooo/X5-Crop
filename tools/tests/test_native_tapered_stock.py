@@ -17,9 +17,11 @@ from x5crop.detection.photo_geometry.native_tapered_stock import (
     _separate_from_neighbor, _shared_extent, measure_tapered_gap, split_tapered_interval,
 )
 from x5crop.detection.photo_geometry.native_tapered_faces import (
-    ReversedFaceConflict, measure_tapered_faces, refute_reversed_face,
+    ReversedFaceConflict, measure_tapered_faces, refute_reversed_face, reversed_raw_face,
 )
-from x5crop.detection.photo_geometry.template_model import SequenceBindingUse as Use
+from x5crop.detection.photo_geometry.template_model import (
+    SeparatorRelation, SeparatorRelationKind, SequenceBindingUse as Use,
+)
 from x5crop.detection.photo_geometry.observation_types import (
     BoundaryEdgeMeasurementBasis as Edge, SeparatorBandMeasurementBasis as Band, SeparatorMaterialPolarity,
 )
@@ -161,10 +163,23 @@ class TaperedStockTest(unittest.TestCase):
         later = fit(right, None)
         later.role_bindings[1].use = Use.LOCAL_REFINEMENT
         self.assertIsNone(check(bad, later)[0])
+        order = (1, left, right)
+        self.assertTrue(reversed_raw_face(order, 1, self.edges[right], later.role_bindings[1]))
+        self.assertFalse(reversed_raw_face(order, 2, self.edges[right], later.role_bindings[1]))
         later.role_bindings[1].use = Use.PHASE_ANCHOR
         later.role_bindings[1].line_evidence.physical_position_offset_px = Span(-1., 1.)
         self.assertIsNone(check(bad, later)[0])
+        self.assertFalse(reversed_raw_face(order, 1, self.edges[right], later.role_bindings[1]))
         later = fit(right, None)
+        nominal = SeparatorRelation(1, SeparatorRelationKind.NOMINAL, Span.exact(0.), 0.)
+        measured = SeparatorRelation(2, SeparatorRelationKind.NORMAL, Span.exact(0.), 0.,
+            Id('band'), Id('end'), Id('start'), Span(2., 8.), 5.)
+        later.adjacency_relations = (nominal, measured)
+        self.assertEqual(check(bad, later)[0], claim)
+        later.adjacency_relations = (replace(measured, relation_ordinal=1),)
+        self.assertIsNone(check(bad, later)[0])
+        later.adjacency_relations = (nominal, replace(measured, end_edge_observation_id=right))
+        self.assertIsNone(check(bad, later)[0])
         later.adjacency_relations = (object(),)
         self.assertIsNone(check(bad, later)[0])
         taper.faces = replace(faces, confirmed=False)

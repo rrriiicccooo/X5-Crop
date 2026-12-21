@@ -18,6 +18,7 @@ from .native_material_compartments import NativeCompartmentUnassignedWitness, Na
 from .native_neighboring_stock import StockRailAnchor, independent_inner_flanks, measure_stock_chains
 from .native_strip_registration import paired_stock_probes
 from .native_tapered_faces import TaperedFaceRead, measure_tapered_faces
+from .native_tapered_terminal import StockEndRead, measure_stock_ends
 from .native_wall_scene import WallSceneRead
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis, SeparatorBandMeasurementBasis as Band
 from .robust_line_fit import intersect_physical_line_regions, physical_line_region_intersection_work_bound
@@ -71,6 +72,7 @@ class TaperedStockRead:
     flanks: tuple[tuple[GuardedSceneRay, ...], ...]
     wall_scenes: tuple[tuple[WallSceneRead, ...], ...]
     faces: TaperedFaceRead | None
+    terminals: tuple[StockEndRead, ...] = ()
 
     def __post_init__(self):
         n = len(self.gap.cores)+2
@@ -96,6 +98,43 @@ class TaperedStockRead:
             raise ValueError("wall texture needs two actual neighboring separators")
         if self.faces is not None and self.faces.traces != tuple(t for t, _ in self.gap.paired_bounds):
             raise ValueError("partial divider color check must include every measured pair")
+        if self.terminals and (self.face_order is None
+                or tuple(r.high for r in self.terminals) != tuple(sorted({r.high for r in self.terminals}))
+                or len({r.edge_id for r in self.terminals}) != len(self.terminals)):
+            raise ValueError("end observations must keep the complete original order")
+
+    @property
+    def end_faces(self):
+        return tuple(r.face for r in self.terminals if r.face is not None)
+
+    @property
+    def face_order(self):
+        if self.faces is None or not self.faces.confirmed:
+            return None
+        return (self.gap.ordinal, *self.faces.direct_pair)
+
+    def scene_tips(self, partition, shared):
+        # A witness of the interrupted seam itself, or a photo with any
+        # unresolved cell, cannot borrow an interior wall's assignment.
+        if (self.face_order is None or not self.wall_scenes
+                or any(not item.intersected_ordinals for item in partition.unassigned)):
+            return ()
+        blocked = {i for item in partition.unassigned for i in item.intersected_ordinals}
+        blocked.update(i for _, wall in shared for i in (wall, wall+1))
+        result = []
+        for ordinal, group in enumerate(self.wall_scenes, 1):
+            if ordinal in blocked or not group:
+                continue
+            domain = partition.compartments[ordinal-1].source_normal_extent_px
+            for r in group:
+                if r.tip is None:
+                    continue
+                high = r.outside.top >= r.origin.cell.bottom
+                if (not r.scene_parent_id or r.tip.height != self.kernels[2]
+                        or not domain.minimum <= r.tip.top-.5 < r.tip.bottom-.5 <= domain.maximum):
+                    continue
+                result.append((2*(ordinal-1)+int(high), r.tip, r.scene_parent_id))
+        return tuple(result)
 
 
 def _line_extent(projections, first, last):
@@ -347,5 +386,7 @@ def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap,
     flanks = independent_inner_flanks(chains, eligible)
     faces = measure_tapered_faces(source, shape, query, gap, bands, edges, raw, kernels,
                                   stock, measured.rail_limits, work, None if replay is None else replay.faces)
+    terminals = () if faces is None or not faces.confirmed else measure_stock_ends(
+        source, shape, query, width, edges, raw, stock, measured.rail_limits, kernels, chains, work, replay)
     return TaperedStockRead(gap, measured.samples, chains, measured.anchors, kernels, flanks,
-                            measured.wall_scenes, faces)
+                            measured.wall_scenes, faces, terminals)

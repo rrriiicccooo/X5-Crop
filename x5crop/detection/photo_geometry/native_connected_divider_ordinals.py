@@ -983,7 +983,9 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                 return None
             roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
                 tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
-                allow_scene_role_refutation=False)
+                allow_scene_role_refutation=False, tapered_face_order=measured.face_order,
+                profile_scene_faces=measured.scene_tips(partition, scene_read.shared_wall_cells),
+                stock_end_faces=measured.end_faces)
             read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
                 bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, tapered_stock=measured)
             return read, (), partition, roles

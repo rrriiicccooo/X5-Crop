@@ -20,6 +20,7 @@ class WallSceneRead:
     trace: int
     rgb_hex: str
     verified: bool
+    tip: Box | None = None
 
     def __post_init__(self):
         a, b = self.origin.cell, self.outside
@@ -29,6 +30,12 @@ class WallSceneRead:
                 or not (a.bottom <= b.top or b.bottom <= a.top)
                 or len(self.rgb_hex) != 12*a.width*abs(a.top-b.top)):
             raise ValueError("wall texture needs an intact, distinct extension of a measured cell")
+        if self.tip is not None:
+            t = self.tip
+            if (not self.verified or not t.valid() or (t.left, t.right) != (b.left, b.right)
+                    or not b.top <= t.top < t.bottom <= b.bottom
+                    or (t.bottom != b.bottom if b.top >= a.bottom else t.top != b.top)):
+                raise ValueError("the wall tip must end on the measured outermost row")
 
     @property
     def scene_parent_id(self):
@@ -82,6 +89,21 @@ def _verified_extension(original, extension, high, ray, trace, planes, stock, ra
             and _read_scene_ray(combined[:, ray.trace-ray.cell.left], planes, rails[-1], short, guard))
 
 
+def _verified_tip(extension, box, high, planes, rails, step, guard):
+    """Narrow the witness only when the outer strip itself has two-dimensional structure."""
+    from ..evidence.content_occupancy_model import CONTENT_OCCUPANCY_MEASUREMENT_SPEC as content
+
+    if step > box.height or min(step, box.width) < content.internal_subcells_per_axis:
+        return None
+    rows = extension[-step:] if high else extension[:step]
+    median = np.median(rows.reshape(-1, 3), axis=0)
+    if (not _outside_rails(rows, median, rails) or not _scene_structure(rows, median, planes[0])
+            or not all(_read_scene_ray(row, planes, rails[-1], step, guard) for row in rows)):
+        return None
+    first = box.bottom-step if high else box.top
+    return Box(box.left, first, box.right, first+step)
+
+
 def _distinct_reads(sites, batch):
     occupied = [box for _, _, _, box, _ in batch]
     for ray, box, trace in sites:
@@ -111,6 +133,7 @@ def measure_wall_scenes(source, query, gap, kernels, batch, samples, rays, chain
     keep = 8192+4096*len(sites)+12*sum(areas)+512*count
     cost = 8192+8192*len(sites)+(1024+64*facets)*sum(areas)
     cost += sum((512+192*facets+64*local)*(a.cell.height+abs(a.cell.top-b.top)) for a, b, _ in sites)
+    cost += (1024+96*facets+64*local)*sum(short*b.width for _, b, _ in sites)
     memory = scratch+plan_bytes+keep+4096*facets+(1024+32*facets+64*local)*max(areas)
     if not work.reserve(Stage.INTERIOR_SCENE_READ, cost, memory, retain=keep):
         return ()
@@ -127,5 +150,6 @@ def measure_wall_scenes(source, query, gap, kernels, batch, samples, rays, chain
         extension = (_read_rgb(saved[i].rgb_hex, (past-first, a.width)) if source is None else
                      source[first:past, a.left:a.right])
         verified = _verified_extension(original, extension, high, ray, trace, planes, stock, rails, short, local//2)
-        groups[ray.ordinal-1].append(WallSceneRead(ray, box, trace, _rgb_bytes(extension), bool(verified)))
+        tip = _verified_tip(extension, box, high, planes, rails, short, local//2) if verified else None
+        groups[ray.ordinal-1].append(WallSceneRead(ray, box, trace, _rgb_bytes(extension), bool(verified), tip))
     return tuple(tuple(group) for group in groups)

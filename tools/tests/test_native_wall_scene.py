@@ -62,6 +62,21 @@ class WallSceneTest(unittest.TestCase):
         self.source[232:248] = 9000
         self.assertEqual([r.verified for r in self.measure()[0][2]], [True, False])
 
+    def test_texture_must_reach_the_actual_tip_on_both_axes(self):
+        self.assertEqual([r.tip for r in self.measure()[0][2]], [None, None])
+        self.source[137:139, 10:16] = 32000
+        self.source[245:247, 10:16] = 32000
+        rows, _ = self.measure()
+        a, b = rows[2]
+        self.assertEqual((a.tip, b.tip), (Box(5, 136, 21, 140), Box(5, 244, 21, 248)))
+        self.assertEqual(self.measure(rows)[0], rows)
+        with self.assertRaises(ValueError):
+            replace(a, tip=Box(5, 137, 21, 141))
+        with self.assertRaises(ValueError):
+            replace(b, verified=False)
+        self.source[137, 5] = 0
+        self.assertIsNone(self.measure()[0][2][0].tip)
+
     def test_no_terminals_unmeasured_wall_reused_chain_or_missing_native_trace(self):
         sites = _wall_sites(self.gap, self.rays, set(), self.traces, 16)
         occupied = ((0, 0, None, Box(20, 155, 22, 161), 0),)

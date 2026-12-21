@@ -13,6 +13,7 @@ from .native_material_compartments import (
 )
 from .native_overlap_partner import NativeOverlapPartnerExclusion
 from .native_scan_end_model import ScanEndFaces
+from .native_tapered_terminal import StockEndFace, exterior_conflict
 from .native_paired_roles import (
     DividerScenePair, InteriorSceneSideRead, PairedScannerBoundary, divider_span_conflict, interior_width_conflict,
     registered_exterior_conflict,
@@ -82,8 +83,19 @@ class NativeOrdinalRoleEvidence:
     reserved_prefix: bool = False
     profile_scene_faces: tuple[tuple[int, Box, ObservationId], ...] = ()
     partial_stock_ordinal: int | None = None
+    tapered_face_order: tuple[int, ObservationId, ObservationId] | None = None
+    stock_end_faces: tuple[StockEndFace, ...] = ()
 
     def __post_init__(self):
+        if self.stock_end_faces and (self.tapered_face_order is None
+                or len(set(r.high for r in self.stock_end_faces)) != len(self.stock_end_faces)):
+            raise ValueError("each original scanner end requires the verified photo order")
+        if self.tapered_face_order is not None:
+            ordinal, left, right = self.tapered_face_order
+            if (self.direction != 1 or self.allow_scene_role_refutation or self.partial_stock_ordinal is not None
+                    or len(self.compartments) < 4 or not 1 <= ordinal < len(self.compartments)
+                    or not isinstance(left, ObservationId) or not isinstance(right, ObservationId) or left == right):
+                raise ValueError("a local veto requires two distinct measured faces of this seam")
         if self.partial_stock_ordinal is not None and (
                 self.direction != 1 or self.allow_scene_role_refutation or self.scan_end_faces is not None
                 or not 2 <= self.partial_stock_ordinal <= len(self.compartments)-2):
@@ -164,9 +176,11 @@ class NativeOrdinalRoleEvidence:
     def _profile_sites(self):
         return {i: (box, parent) for i, box, parent in self.profile_scene_faces}
 
-    def _profile_conflict(self, index, edge, bindings, guard, *, local=False):
+    def _profile_conflict(self, index, edge, bindings, guard, *, local=False, variants=()):
         site = self._profile_sites.get(index)
         if (site is None or guard <= 0 or edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+                or self.tapered_face_order is not None and not any(
+                    site[0].left <= t < site[0].right for t in edge.trace_coordinates_px)
                 or edge.raw_evidence_group_id is not None or edge.sequence_connection_constraint is not None
                 or edge.physical_line_region is None or not edge.transition_ids
                 or len(edge.transition_ids) != len(edge.trace_coordinates_px)
@@ -174,6 +188,12 @@ class NativeOrdinalRoleEvidence:
                        or b.line_evidence.physical_position_offset_px != FiniteInterval.exact(0.)
                        or b.line_evidence.physical_line_region != edge.physical_line_region for b in bindings)):
             return None
+        if self.tapered_face_order is not None:
+            from .template_model import SequenceBindingUse
+            if (not local and (not variants or any(b.use != SequenceBindingUse.PHASE_ANCHOR for b in bindings))
+                    or any(b.line_evidence.observation_id != edge.observation_id
+                           or b.line_evidence.reference_trace_px != edge.reference_trace_px for b in bindings)):
+                return None
         # A local proposal denotes only this *line*. Every peak must
         # register on it. The peaks remain available to other hypotheses.
         for key, trace in zip(edge.transition_ids, edge.trace_coordinates_px, strict=True):
@@ -185,14 +205,21 @@ class NativeOrdinalRoleEvidence:
                 return None
         # Disproving a historical assignment also needs the full extent
         # of every original peak, not just their common fitted line.
+        models = () if self.tapered_face_order is None else tuple(f.model_full_role_intervals_px[index] for f in variants)
         return self.scene_role_conflict(index, edge, bindings, (site,), bool(index % 2),
-            guard=guard+1e-7, include_original_peaks=not local)
+            guard=guard+1e-7, include_original_peaks=not local, model_bounds=models)
 
     def contradicts_local_binding(self, template, index, edge, binding, guard):
         """A later local completion cannot place a raw edge across its original stock wall."""
         if (self.reserved_prefix or edge is None or guard is None or template.direction != self.direction
                 or template.count != len(self.compartments) or edge.observation_id != binding.observation_id):
             return False
+        if self.tapered_face_order is not None:
+            from .native_tapered_faces import reversed_raw_face
+            if reversed_raw_face(self.tapered_face_order, index, edge, binding):
+                return True
+            if exterior_conflict(self.stock_end_faces, self.compartments, index, edge, (binding,), guard):
+                return True
         if self.profile_scene_faces and self._profile_conflict(index, edge, (binding,), guard, local=True):
             return True
         return refute_material_compartment_role(
@@ -212,7 +239,7 @@ class NativeOrdinalRoleEvidence:
         return tuple(frontiers)
 
     def scene_role_conflict(self, role_index, edge, shapes, witnesses, source_increasing, *, require_all=False, guard=0,
-                            include_original_peaks=False):
+                            include_original_peaks=False, model_bounds=()):
         regions = raw_role_projection_regions(edge, shapes)
         if not regions:
             return None
@@ -226,6 +253,7 @@ class NativeOrdinalRoleEvidence:
                 return None
             angle = FiniteInterval(min(r[1].minimum for r in regions), max(r[1].maximum for r in regions))
             regions += tuple((pos, angle, trace, None) for trace, pos in peaks)
+            regions += tuple((pos, angle, edge.reference_trace_px, None) for pos in model_bounds)
         conflict = None
         for box, parent in witnesses:
             interval = project_role_at_cell(regions, box)
@@ -287,6 +315,16 @@ class NativeOrdinalRoleEvidence:
                     and identity in self.certified_material_edge_ids):
                 continue
             position = index // 2
+            if self.stock_end_faces and index in (0, 2*len(self.compartments)-1):
+                vertices = 0 if edge.physical_line_region is None else len(edge.physical_line_region.vertices)
+                cost = (256+32*vertices)*(2+len(variants))
+                if cost > work_limit-spent:
+                    break
+                spent += cost
+                conflict = exterior_conflict(self.stock_end_faces, self.compartments, index,
+                                             edge, shapes, transition_guard_px, variants)
+                if conflict is not None:
+                    return (conflict,), spent
             part = self.compartments[position if self.direction > 0 else -position-1]
             rays = self.scene_rays_by_ordinal.get(part.ordinal, ())
             if ((rays or paired_terminal_partition or self.scan_end_faces is not None)
@@ -328,7 +366,7 @@ class NativeOrdinalRoleEvidence:
                 if cost > work_limit-spent:
                     break
                 spent += cost
-                conflict = self._profile_conflict(index, edge, shapes, transition_guard_px)
+                conflict = self._profile_conflict(index, edge, shapes, transition_guard_px, variants=variants)
                 if conflict is not None:
                     return (conflict,), spent
             if (inside and self.connected_scene_sides
