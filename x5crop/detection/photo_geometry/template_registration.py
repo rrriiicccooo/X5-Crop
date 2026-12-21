@@ -17,6 +17,7 @@ from .boundary_fitting import (
     fit_registered_native_path,
 )
 from .measurement_model import PhotoBoundaryMeasurementSet
+from .template_measurement_plan_model import MAX_CROSS_REGISTERED_RUNS_PER_ROLE
 from .model import (
     BoundaryAxis,
     BoundaryRole,
@@ -1264,6 +1265,28 @@ def _cross_family_components(
     return tuple(components)
 
 
+class _CrossPairCompatibility:
+    """Share only the original two-observation tests within one role and measurement."""
+
+    def __init__(self, values, measurement, scale):
+        self.measurement = measurement
+        self.scale = scale
+        self.originals = values
+        self.indices = {id(item): i for i, item in enumerate(values)}
+        self.by_id = {item.transition_id: item for item in measurement.transitions}
+        # One byte per unordered pair. 0 unknown, 1 conditional rejection,
+        # 2 compatible with distinct raw traces.
+        self.results = bytearray(len(values)*(len(values)-1)//2)
+
+    def offset(self, a, b):
+        i, j = self.indices.get(id(a)), self.indices.get(id(b))
+        if i is None or j is None or i == j:
+            return None
+        if i > j:
+            i, j = j, i
+        return j*(j-1)//2+i
+
+
 def _partition_cross_families(
     values: tuple[PhotoBoundaryObservation, ...],
     components: tuple[tuple[int, ...], ...],
@@ -1272,6 +1295,7 @@ def _partition_cross_families(
     height_scale_px_per_mm: PositiveInterval,
     use: CrossBoundaryFamilyUse = CrossBoundaryFamilyUse.CANONICAL_REGISTRATION,
     allow_anchor_alternatives: bool = False,
+    pairs: _CrossPairCompatibility | None = None,
 ) -> tuple[tuple[tuple[int, ...], ...], int, tuple[tuple[int, ...], ...]]:
     """Separate incompatible physical tracks before complete-union refitting.
 
@@ -1281,8 +1305,10 @@ def _partition_cross_families(
     group. Ambiguous fragments remain in their own complete ledger. No fit
     residual, role preference or favorable subset selects family members.
     """
-    by_id = {item.transition_id: item for item in measurement.transitions}
     conditional = use == CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL
+    if pairs is not None and (pairs.measurement is not measurement or pairs.scale is not height_scale_px_per_mm):
+        raise ValueError("cross compatibility cannot move between measurements or scales")
+    by_id = pairs.by_id if pairs is not None else {item.transition_id: item for item in measurement.transitions}
     reference = (
         measurement.query.trace_positions_px[0]
         + measurement.query.trace_positions_px[-1]
@@ -1314,6 +1340,12 @@ def _partition_cross_families(
     def compatible(members: tuple[int, ...]) -> bool:
         key = tuple(sorted(members))
         if key not in cache:
+            slot = None if pairs is None or len(key) != 2 else pairs.offset(values[key[0]], values[key[1]])
+            if conditional and slot is not None and (saved := pairs.results[slot]):
+                # The conditional pass disallows different peaks on a single
+                # trace even when their joint region is nonempty.
+                cache[key] = saved == 2
+                return cache[key]
             identities = tuple(sorted({
                 identity for index in members for identity in values[index].transition_ids
             }, key=str))
@@ -1322,6 +1354,9 @@ def _partition_cross_families(
                 return False
             intervals = tuple(raw_interval(identity) for identity in identities)
             cache[key] = physical_line_region(intervals, maximum_slope, reference) is not None
+            if not conditional and slot is not None:
+                admissible = cache[key] and len({by_id[k].trace_coordinate_px for k in identities}) == len(identities)
+                pairs.results[slot] = 2 if admissible else 1
         return cache[key]
 
     result: list[tuple[int, ...]] = []
@@ -1448,6 +1483,8 @@ def _merge_registered_cross_families(
     resolutions: list[CrossBoundaryFamilyResolution] = []
     anchor_competitions = []
     compatibility_count = 0
+    pairs = (_CrossPairCompatibility(values, measurement, height_scale_px_per_mm)
+             if len(values) <= MAX_CROSS_REGISTERED_RUNS_PER_ROLE else None)
     for use in (
         CrossBoundaryFamilyUse.CANONICAL_REGISTRATION,
         CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL,
@@ -1465,6 +1502,7 @@ def _merge_registered_cross_families(
             inputs, components, measurement=measurement,
             height_scale_px_per_mm=height_scale_px_per_mm, use=use,
             allow_anchor_alternatives=allow_anchor_alternatives,
+            pairs=pairs,
         )
         compatibility_count += count
         for component in alternative_components:
@@ -1538,6 +1576,7 @@ def _merge_registered_cross_families(
     # Freeze both original registration passes before producing a constrained
     # estimate. New observation identities cannot enter canonical grouping or
     # change the order in which any original observation is materialized.
+    del pairs
     conditional_results: dict[
         tuple[ObservationId, ...], tuple[PhotoBoundaryObservation | None, BoundaryFamilyFitReceipt]
     ] = {}

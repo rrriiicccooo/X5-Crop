@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from copy import deepcopy
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -24,6 +25,7 @@ from x5crop.domain import (
 from x5crop.formats import FramePhysicalSpec
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, QueryPurpose
 from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementSet
+from x5crop.detection.photo_geometry.robust_line_fit import physical_line_region
 from x5crop.detection.photo_geometry.observation_types import (
     BasicAxisProfile,
     ProfileRun,
@@ -42,6 +44,8 @@ from tools.tests.template_test_support import placement_template
 from x5crop.detection.photo_geometry.template_registration import (
     CrossRegistrationWorkReceipt,
     RegisteredCrossEvidence,
+    _CrossPairCompatibility,
+    _partition_cross_families,
     project_cross_solver_bindings,
     register_cross_evidence,
     register_template_local_cross_refinements,
@@ -273,6 +277,40 @@ class TemplateRegistrationContractTest(unittest.TestCase):
             transitions=tuple(replace(item, trace_coordinate_px=traces[item.trace_ordinal])
                               for item in measurement.transitions),
         )
+
+    def test_only_unchanged_pairs_reuse_the_original_closed_region(self) -> None:
+        measurement = self._separated_track_measurement((100., 100.25, 150.))
+        scale = PositiveInterval.exact(10.)
+
+        def atom(i, column):
+            return SimpleNamespace(transition_ids=(ObservationId(f'transition:{i}:{column}'),),
+                                   independent_support_region_count=2)
+
+        original = (atom(0, 0), atom(1, 0), atom(0, 1), atom(1, 2))
+        pairs = _CrossPairCompatibility(original, measurement, scale)
+
+        def partition(items, conditional=True, table=pairs):
+            return _partition_cross_families(items, ((0, 1),), measurement=measurement,
+                height_scale_px_per_mm=scale, pairs=table, use=(CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL
+                if conditional else CrossBoundaryFamilyUse.CANONICAL_REGISTRATION))
+
+        for i in (1, 2, 3):
+            items = original[0], original[i]
+            partition(items, conditional=False)
+            expected = partition(items, table=None)
+            with patch('x5crop.detection.photo_geometry.template_registration.physical_line_region',
+                       wraps=physical_line_region) as clip:
+                self.assertEqual(partition(items), expected)
+                self.assertEqual(partition(items[::-1]), expected)
+                self.assertTrue(all(len(call.args[0]) == 1 for call in clip.call_args_list))
+            self.assertEqual(len(expected[0]), 1 if i == 1 else 2)
+        with patch('x5crop.detection.photo_geometry.template_registration.physical_line_region',
+                   return_value=None) as clip:
+            self.assertEqual(len(partition((original[0], deepcopy(original[1])))[0]), 2)
+            self.assertEqual(sum(len(call.args[0]) == 2 for call in clip.call_args_list), 1)
+        with self.assertRaisesRegex(ValueError, 'measurements or scales'):
+            _partition_cross_families(original, ((0, 1),), measurement=replace(measurement),
+                                      height_scale_px_per_mm=scale, pairs=pairs)
 
     def test_incompatible_local_track_does_not_block_one_complete_cross_family(self) -> None:
         measurement = self._separated_track_measurement((100.0, 120.0))
