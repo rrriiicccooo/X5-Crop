@@ -180,7 +180,12 @@ class StockEndsTest(unittest.TestCase):
         self.assertEqual([r.face.stock for r in readings], [Box(27, 64, 34, 88), Box(27, 424, 34, 448)])
         self.assertEqual(self.measure(readings), (readings, steps))
         visits = sum(s.value_visit_bound for s in steps)
-        self.assertEqual(self.measure(visits=visits-1)[0], readings[:1])
+        # The second original was already read and paid for. A missing
+        # full-colour check must retain it without certifying the end.
+        limited, paid = self.measure(visits=visits-1)
+        self.assertEqual(limited, (readings[0], replace(readings[1], face=None)))
+        self.assertLess(sum(s.value_visit_bound for s in paid), visits)
+        self.assertEqual(self.measure(limited, visits=visits-1), (limited, paid))
         with self.assertRaises(ValueError):
             self.measure(readings[:1])
         with self.assertRaises(ValueError):

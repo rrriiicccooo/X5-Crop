@@ -67,7 +67,7 @@ class ConnectedScanTest(unittest.TestCase):
         self.walls[1].material[4, 35:48] = False
         self.assertIsNone(self.measure()[0].protection)
         self.walls[1].material[4, 35:48] = True
-        self.ends[-1].face.stock = Box(87, 595, 94, 606)
+        self.ends[-1].face.stock = Box(87, 590, 94, 601)
         self.assertIsNone(self.measure()[0].protection)
         self.rim.measured_height_px = None
         self.assertIsNone(self.measure()[0])
