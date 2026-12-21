@@ -9,6 +9,7 @@ from .native_profile_scan import ProfileScanProtection
 from .native_profile_surround import SurroundProtection
 from .native_profile_tail import TailScanProtection
 from .native_strip_scan import StripScanProtection
+from .native_tapered_scan import TaperedScanProtection
 from .output_model import OutputBoundaryUse
 from .template_cross_model import (
     CrossFailureKind, CrossFitStatus, CrossHeightInferenceBasis, CrossLongitudinalProjectionFailureKind,
@@ -21,6 +22,8 @@ from .template_photo_support import native_sequence_projection
 def strip_scan(divider):
     optical = getattr(divider, 'connected_optical', None)
     read = getattr(optical, 'strip_scan', None) or getattr(optical, 'exterior_strip', None)
+    if getattr(optical, "tapered_stock", None) is not None:
+        read = optical.tapered_stock.scan
     if getattr(optical, "profile_stock", None) is not None:
         surround = getattr(optical.profile_stock, "surround", None)
         if surround is not None:
@@ -106,6 +109,13 @@ def strip_witnesses_covered(scan, divider):
                 contains(i, divider.roles.original_witnesses[item.witness_index][0])
                 for i in item.intersected_ordinals):
             return False
+    if isinstance(scan, TaperedScanProtection):
+        stock = divider.connected_optical.tapered_stock
+        return (stock is not None and stock.face_order is not None
+                and stock.scan is not None and stock.scan.protection == scan
+                and all(contains(r.ordinal, r.cell) for chain in (*stock.chains, *stock.flanks) for r in chain)
+                and all(contains(f.origin.ordinal, f.origin.cell) and contains(f.origin.ordinal, f.outside)
+                        for row in stock.wall_scenes for f in row if f.verified))
     if isinstance(scan, (ProfileScanProtection, TailScanProtection, SurroundProtection)):
         profile = divider.connected_optical.profile_stock
         return (not divider.partition.unassigned
@@ -122,7 +132,7 @@ def strip_work(history, context, scan):
     vertices = sum(len(b.line_evidence.physical_line_region.vertices) for b in bound
                    if b.line_evidence and b.line_evidence.physical_line_region)
     roles = len(history[-1].role_bindings)
-    if is_enclosing_strip(scan) or isinstance(scan, (TailScanProtection, SurroundProtection)):
+    if is_enclosing_strip(scan) or isinstance(scan, (TailScanProtection, SurroundProtection, TaperedScanProtection)):
         dense = sum(len(b.line_evidence.sequence_connection_constraint.trace_coordinates_px)
                     for b in bound if b.line_evidence and b.line_evidence.sequence_connection_constraint)
         # Only the raw min and max are needed here. Allow both passes,
@@ -315,6 +325,28 @@ def _opposed_supports(scan, phase, context, width):
             and set(cross.best.bound_observation_ids).isdisjoint(cross.runner_up.bound_observation_ids))
 
 
+def _tapered_supports(scan, phase, context, width):
+    """A full visible scan can cover missing Cross fits, never a missing photo identity."""
+    fit = phase.best
+    direct = phase.direct_role_binding_authority
+    if (fit.template.direction != 1 or fit.template.count != len(scan.intervals)
+            or width.basis not in (SourceFrameWidthAuthorityBasis.RECONCILED_DIRECT_CONSTRAINTS,
+                                   SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES)
+            or direct is None or direct.state != EvidenceState.SUPPORTED or direct.aperture_domain_required_role_indices
+            or direct.supported_role_indices != tuple(i for i, b in enumerate(fit.role_bindings) if b)
+            or len(fit.adjacency_relations)+1 != len(scan.intervals)
+            or fit.template.frame_height_px is None
+            or not fit.template.frame_height_px.minimum <= scan.height.minimum < scan.height.maximum <= fit.template.frame_height_px.maximum):
+        return False
+    return (set(scan.height_ids).isdisjoint(width.observation_ids)
+            and all(b is None or b.observation_id not in scan.terminals for b in fit.role_bindings)
+            and all(isinstance(r, SeparatorRelation) and r.relation_ordinal == i
+                    and (not r.is_measured or r.signed_gap_interval_px.minimum > 0)
+                    for i, r in enumerate(fit.adjacency_relations, 1))
+            and all(set(scan.height_ids).isdisjoint(f.bound_observation_ids)
+                    for f in (context.competition.best, context.competition.runner_up)))
+
+
 def strip_supports(scan, phase, context, width):
     if isinstance(scan, (TailScanProtection, SurroundProtection)):
         return _opposed_supports(scan, phase, context, width)
@@ -324,7 +356,6 @@ def strip_supports(scan, phase, context, width):
     # Keep the incomplete registration as such. No inference from the number
     # or ranking of fitted pairs is used to bound the possible visible film.
     return (width is not None and width.state == EvidenceState.SUPPORTED
-            and width.basis == SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES
             and width.matches_placement(phase.best)
             and context.terminal_protection is None and context.local_refinements_closed
             and context.source_scan_geometry == context.initial_source_scan_geometry
@@ -336,7 +367,9 @@ def strip_supports(scan, phase, context, width):
             and not c.enclosing_output_members and not c.guarded_vetoes
             and all(f and f.direct_pair and f.boundary_use == OutputBoundaryUse.APERTURE_PAIR
                     and not f.conditional_family_ids and f.measurement_scope_id is None for f in (c.best, c.runner_up))
-            and _ordered_faces(scan, phase.best, phase.direct_role_binding_authority))
+            and (_tapered_supports(scan, phase, context, width) if isinstance(scan, TaperedScanProtection)
+                 else width.basis == SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES
+                 and _ordered_faces(scan, phase.best, phase.direct_role_binding_authority)))
 
 
 def strip_history_bounds(scan, history, refuted):
@@ -346,21 +379,22 @@ def strip_history_bounds(scan, history, refuted):
     final = history[-1]
     retired = {(x.role_index, x.observation_id) for x in refuted}
     exterior = isinstance(scan, ExteriorStripProtection)
+    tapered = isinstance(scan, TaperedScanProtection)
     tail = isinstance(scan, TailScanProtection)
     profile = isinstance(scan, (ProfileScanProtection, TailScanProtection, SurroundProtection))
-    retain_retired = tail or isinstance(scan, SurroundProtection)
+    retain_retired = tail or tapered or isinstance(scan, SurroundProtection)
     if is_enclosing_strip(scan) and retired:
         return ()
     extents = [[x.minimum, x.maximum] for x, _ in scan.intervals]
-    t = FiniteInterval(-.5, scan.source_shape[1]-.5) if profile else scan.intervals[0][1]
-    guard = scan.guard if profile else 0
+    t = FiniteInterval(-.5, scan.source_shape[1]-.5) if profile or tapered else scan.intervals[0][1]
+    guard = scan.guard if profile or tapered else 0
     seen = set()
     for fit in history:
         if fit is None:
             continue
         if fit.template != final.template or len(fit.role_bindings) != len(final.role_bindings):
             return ()
-        if profile:
+        if profile or tapered:
             # Keep every calibrated prediction and all bound endpoints. A
             # free, pre-Grid prediction on a short roll must share its own
             # measured compartment. No native or output polygon is clipped.
@@ -368,6 +402,10 @@ def strip_history_bounds(scan, history, refuted):
             if len(spans) != 2*len(extents):
                 return ()
             for i, span in enumerate(spans):
+                if tapered and fit.role_bindings[i] is None:
+                    # A prediction has no measured position. Both actual
+                    # projections and every earlier binding are kept below.
+                    continue
                 if tail and not fit.role_bindings[i] and fit.calibrated_nominal_grid_fit_state is None:
                     limit = scan.intervals[i//2][0]
                     lower, upper = max(span.minimum, limit.minimum), min(span.maximum, limit.maximum)
@@ -392,7 +430,14 @@ def strip_history_bounds(scan, history, refuted):
                     or line.physical_position_offset_px != FiniteInterval(0., 0.)
                     or line.observation_id != b.observation_id):
                 return ()
-            if retain_retired and current is None and (i, b.observation_id) in retired:
+            if tapered:
+                # Even a removed role must match the physical photo and
+                # keeps its raw protection. A new identity cannot take its place.
+                if (not scan.intervals[i//2][0].contains(b.canonical_position_px)
+                        or b.observation_id in scan.terminals
+                        or current is not None and current.observation_id != b.observation_id):
+                    return ()
+            elif retain_retired and current is None and (i, b.observation_id) in retired:
                 # A refuted role never votes. Even here we preserve its
                 # entire raw line projection as an additional obligation.
                 if not scan.intervals[i//2][0].contains(b.canonical_position_px):
@@ -406,7 +451,12 @@ def strip_history_bounds(scan, history, refuted):
             low, high = extents[i//2]
             p = b.full_position_interval_px
             connection = line.sequence_connection_constraint
-            if connection is not None:
+            if connection is not None and tapered:
+                if connection.original_physical_line_region != line.physical_line_region:
+                    return ()
+                raw = connection.raw_position_interval_px
+                low, high = min(low, raw.minimum), max(high, raw.maximum)
+            elif connection is not None:
                 # Same rule as the original placement: the connection's
                 # statistical search span is not a displacement. Keep all raw
                 # intervals, the original physical family and the full fit.
@@ -469,7 +519,7 @@ def alternative_obligations(scan, placement, originals, context):
 
 @dataclass(frozen=True, slots=True)
 class StripMemberProtection:
-    scan: StripScanProtection | ExteriorStripProtection | ProfileScanProtection | TailScanProtection | SurroundProtection
+    scan: StripScanProtection | ExteriorStripProtection | ProfileScanProtection | TailScanProtection | SurroundProtection | TaperedScanProtection
     original_lengths: tuple[FiniteInterval, ...]
     alternate_mandatory: tuple[tuple[tuple[float, float], ...], ...]
     enclosing_mandatory: tuple[tuple[tuple[float, float], ...], ...] = ()

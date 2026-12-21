@@ -584,6 +584,9 @@ def _check_partition_sizes(proof, divider, edges):
     strip = None if optical is None else optical.strip_rim
     if getattr(optical, "profile_stock", None) is not None:
         strip = optical.profile_stock.height
+    tapered = getattr(optical, 'tapered_stock', None)
+    if tapered is not None and tapered.scan is not None and tapered.scan.protection is not None:
+        strip = tapered.rim
     if (proof.guarded_enclosing is not None or registered is None and transverse is None and interior is None
             and bracketed is None and not measured and not divider.partition_width_ready
             and divider.short_end_domain is None and strip is None
@@ -869,6 +872,8 @@ def read_common_phase_selection(lane, *, read_proof):
     optical = None if divider is None else divider.connected_optical
     measured = (divider is not None and (divider.interior_size is not None or divider.transverse_size is not None
                 or getattr(optical, "profile_stock", None) is not None and optical.profile_stock.height is not None
+                or getattr(optical, "tapered_stock", None) is not None and optical.tapered_stock.scan is not None
+                    and optical.tapered_stock.scan.protection is not None
                 or divider.registered_scan is not None or divider.signed_strip_order is not None or divider.interleaved_scene_order
                 or divider.bracketed_size is not None or divider.short_end_domain is not None
                 or divider.separated_scenes is not None and divider.separated_scenes.measured_width is not None))

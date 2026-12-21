@@ -978,7 +978,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         if partial is not None:
             measured = measure_tapered_stock(source, shape, query, occupancy, template, stock, partial, walls,
                 divider_rgbs, scene_read, kernels, maximum_gap, additional, None if replay is None else replay.tapered_stock,
-                bands=bands, edges=all_edges, raw=raw, measurements=measurements)
+                bands=bands, edges=all_edges, raw=raw, measurements=measurements, cross_traces=cross_traces,
+                partition=partition)
             if measured is None:
                 return None
             roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,

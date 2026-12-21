@@ -54,7 +54,7 @@ class ProfileScanRead:
     tail: TailWallRead | None = None
 
 
-def _border(field, length, offset, depth, floor, ceiling, local, saved):
+def _border(field, length, offset, depth, floor, ceiling, local, saved, *, starts=None):
     """Every original pixel counts for coverage, even a single bright fringe defect."""
     stride = max(1, SPEC.maximum_streaming_block_pixels//depth)
     if field is None and (saved is None or len(saved.exterior) != math.ceil(length/stride)
@@ -78,6 +78,8 @@ def _border(field, length, offset, depth, floor, ceiling, local, saved):
         material.append(_pack(ink))
         first[start:stop] = np.where(outside.all(axis=1), depth, outside.argmin(axis=1))
         hit = cv2.erode(ink, kernel, anchor=(0, 0), borderType=cv2.BORDER_CONSTANT, borderValue=0)
+        if starts is not None:
+            starts[start:stop] = hit
         runs[start:stop] = np.where(hit.any(axis=1), hit.argmax(axis=1)+offset, -1)
     return ProfileBorder(tuple(background), tuple(material)), first, runs
 

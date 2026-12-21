@@ -91,10 +91,14 @@ def _rgb_bytes(pixels):
     return np.asarray(pixels, dtype="<u2").tobytes().hex()
 
 
-def _read_rgb(encoded, shape):
+def _validate_rgb(encoded, shape):
     size = math.prod(shape) * 3
     if len(encoded) != 4 * size or encoded.strip("0123456789abcdef"):
         raise ValueError("optical compartment lost registered original RGB")
+
+
+def _read_rgb(encoded, shape):
+    _validate_rgb(encoded, shape)
     return np.frombuffer(bytes.fromhex(encoded), dtype="<u2").reshape(*shape, 3)
 
 

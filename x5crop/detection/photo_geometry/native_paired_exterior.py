@@ -3,7 +3,7 @@
 import numpy as np
 
 from .model import NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
-from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
+from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes, _validate_rgb
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_guarded_divider_scenes import _verified_texture
 from .native_guarded_scene_rays import DarkSurround, GuardedSceneRay
@@ -16,16 +16,31 @@ def _coordinates(rgb):
     return np.concatenate((pixels, pixels - np.roll(pixels, 1, axis=1)), axis=1)
 
 
+def rail_read_visits(walls, transverse):
+    """Validate the complete original. Only the two prefixes become RGB arrays."""
+    return sum(len(w.material)*(24*transverse+128+512*sum(s.prefix_depth for s in w.sides))
+               for w in walls)
+
+
+def _rail_prefix(block, height, transverse, n, high):
+    stride, length = 12*transverse, 12*n
+    offset = stride-length if high else 0
+    data = ''.join(block[i:i+length] for i in range(offset, len(block), stride))
+    prefix = _read_rgb(data, (height, n))
+    return prefix[:, ::-1] if high else prefix
+
+
 def _rail_limits(walls, blocks, transverse, local, broad, *, dark=False):
     """Include every possible registered exterior ray, also retaining its raw fringe pixels."""
     lower = upper = short = long = None
     for wall, block in zip(walls, blocks, strict=True):
-        pixels = _read_rgb(block, (len(wall.material), transverse))
-        for side, view in zip(wall.sides, (pixels, pixels[:, ::-1]), strict=True):
+        height = len(wall.material)
+        _validate_rgb(block, (height, transverse))
+        for side, high in zip(wall.sides, (False, True), strict=True):
             n = side.prefix_depth
             if not 0 < local < broad <= n <= transverse:
                 return None
-            raw = view[:, :n]
+            raw = _rail_prefix(block, height, transverse, n, high)
             # The original signed run defined both extrema. Take a superset of
             # that run without needing to guess which rows supplied the cuts.
             inside = (raw >= side.outward_rgb_minimum) & (raw <= side.outward_rgb_maximum)
@@ -75,7 +90,7 @@ def projected_texture(query, shape, walls, blocks, plan, samples, planes, stock,
             or set(p[0] for p in plan) != set(range(1, count+1))):
         return ()
     local, broad, _ = optical_compartment_kernels(query)
-    if not work.reserve(Stage.INTERIOR_SCENE_READ, 8192 + 512*sum(sizes),
+    if not work.reserve(Stage.INTERIOR_SCENE_READ, 8192 + rail_read_visits(walls, transverse),
                         scratch + 32768 + 512*max(sizes)):
         return ()
     limits = _rail_limits(walls, blocks, transverse, local, broad)

@@ -11,6 +11,7 @@ from .model import BoundaryEvidenceState, NATIVE_CODE, SPATIAL_SUPPORT_REGION_CO
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_film_material import _distance
 from .native_material_compartments import NativeCompartmentRoleRefutation
+from .native_material_direct_rails import evaluate_guarded_stock_color, prepare_guarded_stock_color
 from .native_stock_photo_contact import StockPhotoContact, measure_photo_contact
 from .native_terminal_content import project_role_at_cell, raw_role_projection_regions
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
@@ -86,12 +87,19 @@ def _plan(high, length, traces, width, edges, raw):
     return edge.observation_id, peaks
 
 
-def _barrier(pixels, start, stop, hull, rails, kernels, peaks):
+def _barrier(pixels, start, stop, hull, rails, kernels, peaks, work, memory):
     """One component must cut every transverse column. Never fill a missing pixel."""
     from .native_paired_exterior import _coordinates
 
     local, broad, g = kernels
     width = pixels.shape[1]
+    prepared = prepare_guarded_stock_color(pixels[start:stop], hull, work_budget=work, held_bytes=memory)
+    if prepared is None:
+        return None
+    possible, *parameters = prepared
+    visits = 16*len(hull)*int(np.count_nonzero(possible))
+    if not work.reserve(Stage.TERMINAL_STOCK_COLOR, visits, memory):
+        return None
     exterior = np.ones((stop, width), dtype=bool)
     stock = np.zeros((stop, width), dtype=bool)
     for i in range(0, stop, local):
@@ -100,7 +108,14 @@ def _barrier(pixels, start, stop, hull, rails, kernels, peaks):
         exterior[i:j] = np.all((colors >= rails[0]) & (colors <= rails[1]), axis=1).reshape(j-i, width)
         if j > start:
             k = max(i, start)
-            stock[k:j] = _distance(pixels[k:j], hull) == 0
+            # Keep the original full-width block for exact re-evaluation
+            # near a floating-point boundary, including the partial first block.
+            active = possible[k-start:j-start]
+            result = evaluate_guarded_stock_color(pixels[k:j], (active, *parameters), ((0, width, active),),
+                                                  work_budget=work, temporary=memory)
+            if result is None:
+                return None
+            stock[k:j] = result[1]
     first = (~exterior).argmax(axis=0)
     if first.min() < max(start, broad+g) or np.any(abs(np.diff(first)) > g):
         return None
@@ -214,7 +229,7 @@ def measure_stock_ends(source, shape, query, width, edges, raw, stock, rails, ke
                 or rays[0].scene_parent_id == rays[1].scene_parent_id):
             continue
         area = past*columns
-        cost = 8192+128*area+(160+16*len(hull))*(stop-start)*columns
+        cost = 8192+128*area+160*(stop-start)*columns
         cost += 256*broad*(columns+(2*g+1)*len(traces))+128*len(hull)*len(traces)
         keep = 8192+12*area
         memory = scratch+keep+64*area+(256+32*len(hull))*local*columns+128*broad*columns
@@ -226,7 +241,7 @@ def measure_stock_ends(source, shape, query, width, edges, raw, stock, rails, ke
             pixels = _read_rgb(saved[high].rgb_hex, (past, columns))
         else:
             pixels = (source[::-1] if high else source)[:past, traces[0]:traces[-1]+1]
-        barrier = _barrier(pixels, start, stop, hull, rails, kernels, peaks)
+        barrier = _barrier(pixels, start, stop, hull, rails, kernels, peaks, work, memory)
         face = None
         if barrier is not None and _photo_side(pixels, barrier, peaks, rays, high, length, traces[0], hull, rails, kernels):
             face = _face(high, identity, length, traces[0], (transverse-1)*.5, kernels, barrier)

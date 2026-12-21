@@ -9,7 +9,7 @@ from .native_contact_separator_model import NativeOpticalRailSide
 from .native_aperture_raster import _scene_candidate_cells
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_guarded_scene_rays import GuardedSceneRay
-from .native_paired_exterior import _rail_limits
+from .native_paired_exterior import _rail_limits, rail_read_visits
 from .native_paired_partition_texture import _stock_envelopes
 from .native_profile_front import ProfileFront, profile_fronts
 from .native_strip_registration import paired_stock_cores, paired_stock_probes
@@ -203,7 +203,7 @@ def measure_stock_chains(source, shape, query, occupancy, template, stock, cores
     sites = tuple((b-a)*shape[1] for a, b in cores)
     retain = 8192+4096*count+2048*len(walls)
     live = 32768+1024*n+4096*count
-    if not work.reserve(Stage.INTERIOR_SCENE_PLAN, 16384+512*sum(sites)+256*n*(len(traces)+count),
+    if not work.reserve(Stage.INTERIOR_SCENE_PLAN, 16384+rail_read_visits(walls, shape[1])+256*n*(len(traces)+count),
                         live+retain+512*max(sites), retain=retain):
         return None
     limits = _rail_limits(walls, blocks, shape[1], local, broad, dark=dark_surround)

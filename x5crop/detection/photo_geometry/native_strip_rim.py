@@ -266,10 +266,16 @@ def _measure_cell(source, ordinal, group, extra, plan, floor, hull, template, wo
     return NativeRimHeightAttempt(ordinal, original, height, supplemental, tuple(evidence))
 
 
-def measure_strip_rim(source, shape, query, template, traces, partition, walls, hull, work, saved, *, spectra=()):
+def measure_strip_rim(source, shape, query, template, traces, partition, walls, hull, work, saved, *, spectra=(),
+                      partial_gap=None):
     """All independently enclosed interiors are considered. No template position is a measurement."""
-    if (not traces or template.frame_height_px is None or len(walls)+1 != len(partition.compartments)
+    if (not traces or template.frame_height_px is None
+            or len(walls)+1+int(partial_gap is not None) != len(partition.compartments)
             or len(walls) < 2 or template.direction != 1):
+        return None
+    if partial_gap is not None and (
+            not 1 <= partial_gap.ordinal < len(partition.compartments)
+            or tuple((w.first, w.first+len(w.material)) for w in walls) != partial_gap.cores):
         return None
     scale = query.trace_axis_scale_px_per_mm.maximum
     local, broad, gap = SPEC.local_window_px(scale), SPEC.broad_material_window_px(scale), SPEC.transition_gap_px(scale)
@@ -288,6 +294,8 @@ def measure_strip_rim(source, shape, query, template, traces, partition, walls, 
     width = template.frame_width_px.minimum
     attempts = []
     for part in partition.compartments[1:-1]:
+        if partial_gap is not None and part.ordinal in (partial_gap.ordinal, partial_gap.ordinal+1):
+            continue
         span = part.source_normal_extent_px
         group = tuple(x for x in traces if span.maximum-width+guard < x < span.minimum+width-guard)
         if len(group) < 2*SPATIAL_SUPPORT_REGION_COUNT or group[0] < radius or group[-1]+radius >= shape[0]:

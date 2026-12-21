@@ -10,14 +10,17 @@ from .model import (
     PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT, spatial_support_region_index,
 )
 from .native_aperture_raster import _material_bands
+from .native_aperture_rim import NativeRimHeightRead
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_film_material import _distance, _strict_interior_windows
 from .native_guarded_scene_rays import GuardedSceneRay
 from .native_material_compartments import NativeCompartmentUnassignedWitness, NativeMaterialPartition
 from .native_neighboring_stock import StockRailAnchor, independent_inner_flanks, measure_stock_chains
+from .native_strip_rim import measure_strip_rim
 from .native_strip_registration import paired_stock_probes
 from .native_tapered_faces import TaperedFaceRead, measure_tapered_faces
+from .native_tapered_scan import TaperedScanRead, measure_tapered_scan
 from .native_tapered_terminal import StockEndRead, measure_stock_ends
 from .native_wall_scene import WallSceneRead
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis, SeparatorBandMeasurementBasis as Band
@@ -73,6 +76,8 @@ class TaperedStockRead:
     wall_scenes: tuple[tuple[WallSceneRead, ...], ...]
     faces: TaperedFaceRead | None
     terminals: tuple[StockEndRead, ...] = ()
+    rim: NativeRimHeightRead | None = None
+    scan: TaperedScanRead | None = None
 
     def __post_init__(self):
         n = len(self.gap.cores)+2
@@ -102,6 +107,19 @@ class TaperedStockRead:
                 or tuple(r.high for r in self.terminals) != tuple(sorted({r.high for r in self.terminals}))
                 or len({r.edge_id for r in self.terminals}) != len(self.terminals)):
             raise ValueError("end observations must keep the complete original order")
+        if self.rim is not None and (
+                len(self.end_faces) != 2 or any(not 1 < item.physical_ordinal < n
+                or item.physical_ordinal in (self.gap.ordinal, self.gap.ordinal+1) for item in self.rim.attempts)):
+            raise ValueError("a height reading needs complete through walls on both sides")
+        if self.scan is not None:
+            scan = self.scan.protection
+            if (self.rim is None or self.rim.measured_height_px is None
+                    or not 1 <= len(self.scan.borders) <= 4 or scan is not None and (
+                        len(self.scan.borders) != 4 or scan.terminals != tuple(t.edge_id for t in self.terminals)
+                        or scan.height_ids != self.rim.observation_ids or scan.height != self.rim.measured_height_px
+                        or scan.shared != self.gap.shared or scan.partial_ordinal != self.gap.ordinal
+                        or scan.guard != local//2 or len(scan.intervals) != n)):
+                raise ValueError("connected scan lost the original height, terminals or shared protection")
 
     @property
     def end_faces(self):
@@ -364,7 +382,8 @@ def _separate_from_neighbor(ray, chains, ordinal, width, guard, transverse):
 
 
 def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap, walls, blocks,
-                           inventory, kernels, maximum_gap, work, replay, *, bands, edges, raw, measurements):
+                           inventory, kernels, maximum_gap, work, replay, *, bands, edges, raw, measurements,
+                           cross_traces, partition):
     """Spread the search across the strip. Neither search centers nor a chain alone can assign an edge."""
     count, width = template.count, template.frame_width_px.minimum
     start = gap.cores[0][0]-width*(1+int(gap.ordinal == 1))
@@ -389,5 +408,12 @@ def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap,
     terminals = () if faces is None or not faces.confirmed else measure_stock_ends(
         source, shape, query, width, edges, raw, stock, measured.rail_limits, kernels, chains, work, replay,
         measurements=measurements)
+    rim = None
+    if len(terminals) == 2 and all(t.face is not None for t in terminals):
+        rim = measure_strip_rim(source, shape, query, template, cross_traces, partition,
+                                walls, np.asarray(stock.planes), work, None if replay is None else replay.rim,
+                                partial_gap=gap)
+    scan = measure_tapered_scan(source, shape, query, template, walls, rim, terminals, gap, partition,
+                                kernels, work, None if replay is None else replay.scan)
     return TaperedStockRead(gap, measured.samples, chains, measured.anchors, kernels, flanks,
-                            measured.wall_scenes, faces, terminals)
+                            measured.wall_scenes, faces, terminals, rim, scan)

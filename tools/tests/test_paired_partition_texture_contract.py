@@ -8,7 +8,9 @@ from x5crop.domain import Box, FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import _rgb_bytes
 from x5crop.detection.photo_geometry.native_contact_separator_model import NativeOpticalRailSide
-from x5crop.detection.photo_geometry.native_paired_exterior import _outside_rails, _rail_limits, projected_texture
+from x5crop.detection.photo_geometry.native_paired_exterior import (
+    _outside_rails, _rail_limits, _rail_prefix, projected_texture, rail_read_visits,
+)
 from x5crop.detection.photo_geometry.native_paired_roles import paired_scene_parents
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import GuardedSceneRay
 from x5crop.detection.photo_geometry.native_paired_partition_texture import (
@@ -26,6 +28,20 @@ def budget(visits=10**7):
 
 
 class PairedPartitionTextureTest(unittest.TestCase):
+    def test_rail_reads_keep_original_row_order_and_validate_skipped_pixels(self):
+        pixels = np.arange(7*101*3, dtype='>u2').reshape(7, 101, 3)
+        encoded = _rgb_bytes(pixels)
+        for n in (7, 19, 101):
+            for high, view in ((False, pixels), (True, pixels[:, ::-1])):
+                np.testing.assert_array_equal(_rail_prefix(encoded, 7, 101, n, high), view[:, :n])
+        sides = tuple(Record(prefix_depth=n) for n in (7, 19))
+        wall = Record(material=pixels[:, :, 0], sides=sides)
+        self.assertEqual(rail_read_visits((wall,), 101), 7*(24*101+128+512*26))
+        bad = encoded[:600]+'?'+encoded[601:]
+        for data in (bad, encoded[12:]):
+            with self.assertRaisesRegex(ValueError, 'original RGB'):
+                _rail_limits((wall,), (data,), 101, 3, 6)
+
     def test_original_colored_fringe_and_both_scales_still_exclude_scanner_pixels(self):
         pixels = np.full((3, 32, 3), 60000, dtype=np.uint16)
         pixels[1, 11] = (30000, 20000, 7000)

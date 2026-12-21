@@ -146,6 +146,8 @@ visible. It can then rule out layouts that swap the end of one photo with the st
 It also checks for continuous film base at both ends to avoid mistaking the scanner background for a photo edge.
 If the transition from film base to photo is gradual, the program checks both sides in the original scan
 and accounts for the range of possible edge positions when checking the gap between photos.
+If a gap is visible only in places, X5 Crop can also measure photo height elsewhere on the strip
+where the gaps are clear and check all four sides of the scan for visible film.
 It protects the uncertain area for both photos. If a fixed crop cannot preserve the full image or photo
 boundaries remain unconfirmed, the whole scan goes to review.
 Changes in brightness within a photo can look like a frame edge. X5 Crop can trace the image back from

@@ -24,6 +24,7 @@ from .native_exterior_strip import ExteriorStripProtection
 from .native_profile_scan import ProfileScanProtection
 from .native_profile_surround import SurroundProtection
 from .native_profile_tail import TailScanProtection, tail_cuts
+from .native_tapered_scan import TaperedScanProtection
 from .template_strip_output import (
     StripMemberProtection, TailWidth, alternative_obligations, strip_history_bounds, strip_scan, strip_supports, strip_work,
     enclosing_obligations, is_enclosing_strip, strip_history, strip_witnesses_covered,
@@ -3213,11 +3214,18 @@ def _contained_ordinal_witness_counts(proof, evidence):
         exterior = isinstance(strip, ExteriorStripProtection)
         if exterior:
             cuts = frozenset(strip.exterior_indices)
-        texture = evidence.strip_width_order if exterior else evidence.signed_strip_order
-        if texture is None:
-            return None
+        if isinstance(strip, TaperedScanProtection):
+            stock = evidence.connected_optical.tapered_stock
+            if stock is None or stock.scan is None or stock.scan.protection != strip:
+                return None
+            sites = sum(map(len, (*stock.chains, *stock.flanks, *stock.wall_scenes)))
+        else:
+            texture = evidence.strip_width_order if exterior else evidence.signed_strip_order
+            if texture is None:
+                return None
+            sites = len(texture.confirmed)
         checks = (256*len(proof.members)+512*len(proof.common_member_keys)*(1+len(compartments))
-                  +128*len(witnesses)+32*len(texture.confirmed)
+                  +128*len(witnesses)+32*sites
                   +128*len(evidence.partition.unassigned)*len(compartments))
         if (proof.work_units+checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
                 or size.measured_compartment_height != DirectFrameHeightObservation(strip.height_ids, strip.height)
@@ -3543,6 +3551,8 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
     rim = None if optical is None else optical.aperture_rim_height or optical.terminal_height or optical.strip_rim
     if getattr(optical, "profile_stock", None) is not None:
         rim = optical.profile_stock.height
+    if isinstance(strip_scan(divider), TaperedScanProtection):
+        rim = optical.tapered_stock.rim
     if divider is not None and divider.separated_scenes is not None:
         rim = divider.separated_scenes.rim
     if divider is not None and divider.bracketed_size is not None:

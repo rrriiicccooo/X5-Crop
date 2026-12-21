@@ -59,6 +59,7 @@ class NativeCompartmentStage(StrEnum):
     STOCK_OPTICAL_COLLAR_PLAN = "stock_optical_collar_plan"
     STOCK_OPTICAL_COLLAR_READ = "stock_optical_collar_read"
     STOCK_OPTICAL_PREFIX = "stock_optical_prefix"
+    STOCK_CONNECTED_PREFIX = "stock_connected_prefix"
     STOCK_OPTICAL_ORDINAL_OUTPUT = "stock_optical_ordinal_output"
     STOCK_UNCLOSED_RGB = "stock_unclosed_rgb"
     TERMINAL_STOCK_PLAN = "terminal_stock_plan"

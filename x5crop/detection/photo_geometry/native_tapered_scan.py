@@ -1,0 +1,155 @@
+"""Bound all visible film with four connected, measured scanner contacts."""
+
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+from scipy.ndimage import label
+
+from ...domain import FiniteInterval, ObservationId
+from .model import BoundaryAxis, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
+from .native_compartment_work import NativeCompartmentStage as Stage
+from .native_profile_scan import ProfileBorder, _border
+from .native_separated_coverage import FullScanProtection
+from .native_strip_scan import strip_background
+
+
+@dataclass(frozen=True, slots=True)
+class TaperedScanProtection(FullScanProtection):
+    source_id: str
+    lane_id: str
+    width_axis: BoundaryAxis
+    source_shape: tuple[int, int]
+    intervals: tuple[tuple[FiniteInterval, FiniteInterval], ...]
+    height_ids: tuple[ObservationId, ...]
+    height: FiniteInterval
+    terminals: tuple[ObservationId, ObservationId]
+    partial_ordinal: int
+    shared: FiniteInterval
+    guard: int
+
+    def __post_init__(self):
+        length, normal = self.source_shape
+        if (not self.source_id or not self.lane_id or self.guard <= 0 or len(self.intervals) < 4
+                or not 1 <= self.partial_ordinal < len(self.intervals)
+                or len(self.terminals) != 2 or len(self.height_ids) != 2
+                or len(set(self.terminals+self.height_ids)) != 4
+                or not 0 < self.height.minimum < self.height.maximum <= self.intervals[0][1].width
+                or any(not -.5 < x.minimum < x.maximum < length-.5 or y != self.intervals[0][1]
+                       or not -.5 < y.minimum < y.maximum < normal-.5 for x, y in self.intervals)
+                or any(a.minimum >= b.minimum or a.maximum >= b.maximum
+                       for (a, _), (b, _) in zip(self.intervals, self.intervals[1:]))
+                or any(not x.minimum <= self.shared.minimum < self.shared.maximum <= x.maximum
+                       for x, _ in self.intervals[self.partial_ordinal-1:self.partial_ordinal+1])):
+            raise ValueError("scanner coverage lost an end, a contact, or either side of the partial gap")
+
+
+@dataclass(frozen=True, slots=True)
+class TaperedScanRead:
+    borders: tuple[ProfileBorder, ...]
+    protection: TaperedScanProtection | None
+
+
+def _connected_contact(first, starts, offset, broad, gap):
+    """Require one through component of actual g-pixel runs. No closing or gap filling."""
+    if (len(first) < 2 or first.min() < offset
+            or first.max()+broad+gap > offset+starts.shape[1]):
+        return None
+    x = np.arange(starts.shape[1])+offset
+    starts &= (x >= first[:, None]) & (x <= first[:, None]+broad)
+    ids, _ = label(starts)
+    through = np.intersect1d(ids[0], ids[-1])
+    through = through[through != 0]
+    if len(through) != 1:
+        return None
+    # Recover exactly the original pixels of those runs, including
+    # the last g-1 sites. Each marked pixel has an original dark sample.
+    return cv2.dilate((ids == through[0]).astype(np.uint8), np.ones((1, gap), dtype=np.uint8),
+                      anchor=(gap-1, 0), borderType=cv2.BORDER_CONSTANT, borderValue=0)
+
+
+def _bonded(component, start, offset, walls, side, local):
+    """Every wall row must share a strict majority of a local kernel with the through component."""
+    for w in walls:
+        mask = w.material[:, ::-1] if side else w.material
+        low, last = w.sides[side].outer_depths
+        i = w.first-start
+        if (i < 0 or i+len(mask) > len(component) or not offset <= low <= last
+                or last+local > min(offset+component.shape[1], mask.shape[1])):
+            return False
+        overlap = component[i:i+len(mask), low-offset:last+local-offset] & mask[:, low:last+local]
+        sums = np.zeros((len(mask), overlap.shape[1]+1), dtype=np.int32)
+        np.cumsum(overlap, axis=1, out=sums[:, 1:])
+        if np.any((sums[:, local:]-sums[:, :-local]).max(axis=1)*2 <= local):
+            return False
+    return True
+
+
+def _end_bond(component, start, offset, box, length, high, gap):
+    a, b = (length-box.bottom, length-box.top) if high else (box.top, box.bottom)
+    if (not start <= box.left < box.right <= start+len(component)
+            or not offset <= a < b <= offset+component.shape[1]):
+        return False
+    actual = component[box.left-start:box.right-start, a-offset:b-offset]
+    return bool(np.all(np.count_nonzero(actual, axis=1) >= gap))
+
+
+def measure_tapered_scan(source, shape, query, template, walls, rim, ends, partial, partition, kernels, work, replay):
+    if (not rim or rim.measured_height_px is None or len(ends) != 2 or not all(e.face for e in ends)
+            or tuple(e.high for e in ends) != (False, True) or len(walls)+2 != template.count
+            or len(partition.compartments) != template.count or template.direction != 1):
+        return None
+    length, normal = shape
+    local, broad, gap = kernels
+    floor, ceiling, base = strip_background(walls)
+    tips = ends[0].face.stock.top, length-ends[1].face.stock.bottom
+    offsets = (*(d-2*broad for d in tips), *(d-broad for d in base))
+    depths = (*(d+2*broad for d in tips), *(max(w.sides[i].prefix_depth for w in walls)+2*broad for i in (0, 1)))
+    sizes = normal, normal, length, length
+    if (min(offsets) <= gap or sum(depths[:2]) >= length or sum(depths[2:]) >= normal
+            or max(depths) > SPEC.maximum_streaming_block_pixels or min(floor) <= NATIVE_CODE):
+        return None
+    prefix = sum(n*d for n, d in zip(sizes, offsets, strict=True))
+    areas = tuple(n*(d-o) for n, d, o in zip(sizes, depths, offsets, strict=True))
+    keep = 32768+prefix+sum(areas)+4096*template.count
+    visits = (16384+12*prefix+64*sum(areas)+256*(length+normal)
+              +64*sum(len(w.material)*(local+b-a) for w in walls for a, b in (s.outer_depths for s in w.sides)))
+    memory = keep+65536+64*SPEC.maximum_streaming_block_pixels+32*max(areas)+256*(length+normal)
+    if not work.reserve(Stage.STOCK_CONNECTED_PREFIX, visits, memory, retain=keep):
+        return None
+    borders, limits = [], []
+    for i, (n, offset, depth) in enumerate(zip(sizes, offsets, depths, strict=True)):
+        field = None
+        if source is not None:
+            field = source.transpose(1, 0, 2) if i < 2 else source
+            if i % 2:
+                field = field[:, ::-1]
+        saved = None if replay is None or i >= len(replay.borders) else replay.borders[i]
+        hits = np.empty((n, depth-offset), dtype=bool)
+        border, first, _ = _border(field, n, offset, depth, floor, ceiling, gap, saved, starts=hits)
+        borders.append(border)
+        limits.append(int(first.min()))
+        start, stop = ((query.trace_positions_px[0], query.trace_positions_px[-1]+1) if i < 2 else
+                       (limits[0]+2*broad, length-limits[1]-2*broad))
+        if limits[-1] < offset or not 0 <= start < stop <= n:
+            return TaperedScanRead(tuple(borders), None)
+        body = _connected_contact(first[start:stop], hits[start:stop], offset, broad, gap)
+        if (body is None or (not _end_bond(body, start, offset, ends[i].face.stock, length, i, gap) if i < 2
+                             else not _bonded(body, start, offset, walls, i-2, local))):
+            return TaperedScanRead(tuple(borders), None)
+        del body, hits
+    # Only the two unbounded source faces may use the measured scanner
+    # margins. Preserve every interior partition and the whole shared span.
+    field = FiniteInterval(limits[2]-.5-gap, normal-.5-limits[3]+gap)
+    intervals = []
+    for part in partition.compartments:
+        span = part.source_normal_extent_px
+        low = limits[0]-.5-gap if part.ordinal == 1 else span.minimum
+        high = length-.5-limits[1]+gap if part.ordinal == template.count else span.maximum
+        if high-low < template.frame_width_px.minimum or field.width < rim.measured_height_px.maximum:
+            return TaperedScanRead(tuple(borders), None)
+        intervals.append((FiniteInterval(low, high), field))
+    scan = TaperedScanProtection(work.source_id, query.lane_id, query.boundary_axis, shape, tuple(intervals),
+                                  rim.observation_ids, rim.measured_height_px, tuple(e.edge_id for e in ends),
+                                  partial.ordinal, partial.shared, local//2)
+    return TaperedScanRead(tuple(borders), scan)

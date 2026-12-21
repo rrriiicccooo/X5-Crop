@@ -414,6 +414,14 @@ class DividerOrdinalMeasurement:
             i = tapered.gap.ordinal
             if len(self.partition.compartments) != len(tapered.gap.cores)+2:
                 raise ValueError("partial gap lost its two measured photos")
+            scan = None if tapered.scan is None else tapered.scan.protection
+            if scan is not None and (
+                    (scan.source_id, scan.lane_id, scan.source_shape, scan.width_axis)
+                    != (self.source_id, self.lane_id, self.source_shape, self.width_axis)
+                    or any(part.ordinal > 1 and span.minimum != part.source_normal_extent_px.minimum
+                           or part.ordinal < len(scan.intervals) and span.maximum != part.source_normal_extent_px.maximum
+                           for part, (span, _) in zip(self.partition.compartments, scan.intervals, strict=True))):
+                raise ValueError("partial gap cannot change the measured interior partitions")
             a, b = self.partition.compartments[i-1:i+1]
             if (self.roles != NativeOrdinalRoleEvidence(1, self.partition.compartments,
                     self.roles.original_witnesses, self.roles.original_scene_parents, self.roles.raw_position_records,
