@@ -175,7 +175,7 @@ class TailOutputTest(unittest.TestCase):
         choices = tuple(Row(single_side_inferred=True, direct_bindings=(Row(role=r),),
                             boundary_use=OutputBoundaryUse.APERTURE_PAIR,
                             height_inference_basis=CrossHeightInferenceBasis.APERTURE_ASPECT_RATIO,
-                            conditional_family_ids=(), measurement_scope_id=None, bound_observation_ids=(r,),
+                            conditional_family_ids=(), measurement_scope_id=None, bound_observation_ids=("edge-"+r.value,),
                             longitudinal_projection_authority=Row(state=supported))
                         for r in (BoundaryRole.TOP, BoundaryRole.BOTTOM))
         cross = Row(status=CrossFitStatus.UNRESOLVED, failure_kind=CrossFailureKind.PHYSICAL_GROUP_UNAVAILABLE,
