@@ -15,6 +15,7 @@ from .template_cross_model import (
     CrossFailureKind, CrossFitStatus, CrossHeightInferenceBasis, CrossLongitudinalProjectionFailureKind,
 )
 from .template_family_membership import MembershipState
+from .template_local_protection import LocalCoordinateProof, local_coordinate_proofs, observed_extent
 from .template_model import SeparatorRelation, SequenceBindingUse, SourceFrameWidthAuthorityBasis
 from .template_photo_support import native_sequence_projection
 
@@ -138,6 +139,8 @@ def strip_work(history, context, scan):
         # Only the raw min and max are needed here. Allow both passes,
         # including replay, even if no immutable connection is shared.
         models = 128*roles*len(history) if not isinstance(scan, ExteriorStripProtection) else 0
+        if isinstance(scan, TaperedScanProtection):
+            models += 8192 + 512*roles*len(history) + 64*vertices
         return (8192+models+512*roles+256*len(bound)+64*vertices+16*dense+64*len(context.membership_scope_states))
     return (4096+256*roles+48*len(bound)+8*vertices+32*len(context.membership_scope_states)
             +32*sum(len(a.supported_edges) for a in scan.apertures))
@@ -373,11 +376,22 @@ def strip_supports(scan, phase, context, width):
                  and _ordered_faces(scan, phase.best, phase.direct_role_binding_authority)))
 
 
+def strip_history_protection(scan, history, refuted, propagation, phase, width, association):
+    local = (local_coordinate_proofs(history, propagation, phase, width, association)
+             if isinstance(scan, TaperedScanProtection) else ())
+    return _strip_history_bounds(scan, history, refuted, local), local
+
+
 def strip_history_bounds(scan, history, refuted):
+    return _strip_history_bounds(scan, history, refuted, ())
+
+
+def _strip_history_bounds(scan, history, refuted, local):
     # A superseded, unbound Grid coordinate is not a measured endpoint.
     # Every actual binding must either be independently refuted in its
     # original role or preserved, including its entire tilted line family.
     final = history[-1]
+    local_roles = {p.role_index for p in local}
     retired = {(x.role_index, x.observation_id) for x in refuted}
     exterior = isinstance(scan, ExteriorStripProtection)
     tapered = isinstance(scan, TaperedScanProtection)
@@ -407,6 +421,10 @@ def strip_history_bounds(scan, history, refuted):
                     # A prediction has no measured position. Both actual
                     # projections and every earlier binding are kept below.
                     continue
+                if tapered and fit is not final and i in local_roles:
+                    # Only the independently reconstructed copy of the
+                    # unbound marginal has no physical endpoint of its own.
+                    span = observed_extent(fit, i)
                 if tail and not fit.role_bindings[i] and fit.calibrated_nominal_grid_fit_state is None:
                     limit = scan.intervals[i//2][0]
                     lower, upper = max(span.minimum, limit.minimum), min(span.maximum, limit.maximum)
@@ -574,6 +592,14 @@ class StripMemberProtection:
     original_lengths: tuple[FiniteInterval, ...]
     alternate_mandatory: tuple[tuple[tuple[float, float], ...], ...]
     enclosing_mandatory: tuple[tuple[tuple[float, float], ...], ...] = ()
+    local_coordinates: tuple[LocalCoordinateProof, ...] = ()
+
+    def __post_init__(self):
+        if self.local_coordinates and (not isinstance(self.scan, TaperedScanProtection)
+                or tuple(p.role_index for p in self.local_coordinates)
+                   != tuple(sorted({p.role_index for p in self.local_coordinates}))
+                or any(not 0 <= p.role_index < 2*len(self.scan.intervals) for p in self.local_coordinates)):
+            raise ValueError("local coordinate proof lost its ordered original strip")
 
     @property
     def intervals(self):

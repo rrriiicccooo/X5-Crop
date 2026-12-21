@@ -26,7 +26,7 @@ from .native_profile_surround import SurroundProtection
 from .native_profile_tail import TailScanProtection, tail_cuts
 from .native_tapered_scan import TaperedScanProtection
 from .template_strip_output import (
-    StripMemberProtection, TailWidth, alternative_obligations, strip_history_bounds, strip_scan, strip_supports, strip_work,
+    StripMemberProtection, TailWidth, alternative_obligations, strip_history_protection, strip_scan, strip_supports, strip_work,
     enclosing_obligations, is_enclosing_strip, measured_strip_windows, strip_history, strip_witnesses_covered,
 )
 from .template_bracketed_output import (
@@ -591,6 +591,7 @@ def _member_retained_bytes(proof, role_count):
            + proof.width_before_partition.evidence_retained_byte_bound)
         + 4096 * len(proof.optical_original_outputs)
         + (0 if proof.strip_protection is None else 4096 + 1024*len(proof.guarded_optical_intervals)
+           + 512*len(proof.strip_protection.local_coordinates)
            + 128*sum(len(p) for p in (*proof.strip_protection.alternate_mandatory,
                                       *proof.strip_protection.enclosing_mandatory)))
         + (0 if proof.raster_protection is None else 4096 + 8192 * len(proof.output_footprints)
@@ -1125,6 +1126,7 @@ class PhaseMemberOutputProof:
                 or self.native_photo_output is not None or self.raster_protection is not None
                 or self.guarded_scene_aperture_faces or self.bracketed_protection or self.separated_protection
                 or not self.optical_original_outputs or self.guarded_optical_intervals != self.strip_protection.intervals
+                or any(not p.matches_placement(self.placement) for p in self.strip_protection.local_coordinates)
                 or not strip_supports(self.strip_protection.scan, self.phase_assessment, self.cross_context, width)):
             raise ValueError("strip scan lost an original aperture, placement or measured interval")
         if self.separated_protection is not None and (
@@ -2390,6 +2392,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     bracketed_intervals = ()
     strip = strip_scan(texture_partition or transverse_partition)
     lengths = ()
+    local_coordinates = ()
     if (strip is not None and not gaps and pair is None and bracketed is None and whole_photo_coverage is None
             and width_completion is None and (cross.status == CrossFitStatus.UNRESOLVED
                 or is_enclosing_strip(strip) and cross.status == CrossFitStatus.RESOLVED)):
@@ -2401,7 +2404,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             work = replace(work, guarded_coverage_work_units=charge,
                            peak_temporary_bytes=max(work.peak_temporary_bytes, extra_bytes+chain_bytes))
             if strip_supports(strip, assessed, member_cross_context, width):
-                lengths = strip_history_bounds(strip, history, refuted_removed_faces)
+                lengths, local_coordinates = strip_history_protection(strip, history, refuted_removed_faces,
+                    propagation, assessed, width, native_grid)
     if bracketed is not None:
         direct = assessed.direct_role_binding_authority
         if (not gaps and direct is not None and direct.state == EvidenceState.SUPPORTED
@@ -2619,11 +2623,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 if lengths:
                     alternate = alternative_obligations(strip, placement, outputs, member_cross_context)
                     enclosing = enclosing_obligations(strip, placement, outputs)
-                    protected = StripMemberProtection(strip, lengths, alternate, enclosing)
+                    protected = StripMemberProtection(strip, lengths, alternate, enclosing, local_coordinates)
                     measured_intervals = protected.intervals
                     measured_placement, resized = measured_strip_windows(strip, placement, outputs)
                     included = (_cover_measured_intervals(measured_placement, resized, measured_intervals)
-                                if measured_intervals and resized else ())
+                                if measured_intervals and resized and all(
+                                    item.matches_placement(measured_placement) for item in local_coordinates) else ())
                 else:
                     included = (terminal.cover(placement, outputs) if terminal is not None else
                                 _cover_measured_intervals(placement, outputs, measured_intervals or whole_photo_coverage.intervals))
@@ -2907,7 +2912,9 @@ class CompletePhaseOutputProof:
                 visits, space = _guarded_window_cost(proof.optical_original_outputs, protection.scan)
                 if (proof.work.guarded_coverage_work_units != visits+strip_work(history, proof.cross_context, protection.scan)
                         or proof.work.peak_temporary_bytes < max(space, 65536+32768*len(protection.scan.intervals))
-                        or protection.original_lengths != strip_history_bounds(protection.scan, history, proof.refuted_removed_faces)):
+                        or (protection.original_lengths, protection.local_coordinates) != strip_history_protection(
+                            protection.scan, history, proof.refuted_removed_faces, proof.adjacency_propagation,
+                            proof.phase_assessment, proof.source_frame_width_authority, proof.native_grid_association)):
                     raise ValueError("strip protection lost the measured history or projection work")
             if proof.separated_protection is not None and (
                     proof.guarded_optical_intervals != proof.separated_protection.with_original_models(

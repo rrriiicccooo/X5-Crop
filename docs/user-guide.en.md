@@ -835,6 +835,9 @@ If it can also measure photo height, X5 Crop checks the scanner background acros
 ends and checks the corners of every photo. It keeps any material that could belong to either adjacent photo
 in both crops. The whole strip can be exported automatically when the same fixed crops are safe for every
 remaining frame arrangement.
+After locating an edge in the scan, X5 Crop checks the area it originally searched. If it can verify that
+the area served only to find that edge, it protects the measured edge, including tilt and measurement
+uncertainty. It still protects any other possible photo edges.
 X5 Crop checks the same boundary at several points to distinguish a tilted photo edge from a line inside the picture.
 If the first photo appears to start outside the scan, it checks that estimate against the scanner background
 and both measured edges of the photo.
