@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
+from .native_paired_advance import ClosingAdvance
 from .template_adjacency_coverage import unpaired_ordinals
 from .template_model import (
     SequenceBindingUse, SeparatorRelation, SequenceFit, adjacency_relation_evidence_identity,
@@ -159,7 +160,29 @@ def registered_inputs_match(registered, phase_input):
                                for m in phase_input.sequence_measurement_sets))
 
 
-def initial_projection_bounds(fit, registered, observations, bands, *, attempt=None):
+def closing_grid_candidate(scope, member, advance):
+    """Reconsider only the registered, full-rank mapping that actually met this conflict."""
+    from .template_direct_role_authority import DirectRoleAuthorityBasis
+    p = member.projection
+    fit, data = member.input_fit, scope.input_context
+    if (advance is None or p is None or p.outcome != PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID_CONFLICT
+            or member.projected_fit is not None or not scope.projection_evaluated or scope.bound_exceeded
+            or scope.source_domain is None or scope.source_domain.native_ordinal_roles is None
+            or scope.phase_authority_px is not None or scope.phase_anchor_authority_ceiling is not None
+            or scope.adjacency_relations or fit.adjacency_relations or fit.frame_width_inference is not None
+            or fit.calibrated_nominal_grid_fit_state is not None or not member.input_residual_compatible
+            or not member.holder_admitted or member.source_domain_admitted is not True
+            or not member.phase_anchor_ceiling_satisfied or data is None or not data.sequence_measurement_query_ids
+            or data.separator_phase_support_ids or data.separator_center_source_ids or data.overlap_observation_ids
+            or not advance.matches(fit, (), before_projection=True)):
+        return False
+    authority = p.input_direct_role_authority
+    anchors = tuple(f.role_index for f in authority.facts if f.state == EvidenceState.SUPPORTED
+                    and DirectRoleAuthorityBasis.SOURCE_WIDE_EDGE in f.bases)
+    return advance.admits_projection(p.retained_direct_constraint_rank, anchors)
+
+
+def initial_projection_bounds(fit, registered, observations, bands, *, attempt=None, closing=None):
     """One authority and fit pass, every registered overlap and separator, and every coverage corridor."""
     data = registered.input_context
     queries = len(data.sequence_measurement_query_ids)
@@ -174,6 +197,9 @@ def initial_projection_bounds(fit, registered, observations, bands, *, attempt=N
     corridors = passes * (1+traces) * (1+queries)
     visits = 4096 + 8*roles*(rows+roles) + 32*corridors
     temporary = 16384 + 2048*roles + 1024*rows + 256*roles*(1+traces)*(1+queries)
+    if closing is not None or attempt is not None and attempt.closing_advance is not None:
+        visits += 1024+128*roles+8*roles*(roles+8)
+        temporary += 4096+256*roles
     # Reserve the entire pass up front. Settle just the authority pass if no
     # registered coordinate survived and no relation or solve was attempted.
     if attempt is not None and attempt.protected_pair is None:
@@ -353,14 +379,17 @@ class PhaseMemberInitialProjection:
     protected_pair: MaterialPairProtection | InteriorMaterialHoldout | None = None
     stripe_anchor: StripeAnchorCheck | None = None
     registered_strip_grid: RegisteredStripGrid | None = None
+    closing_advance: ClosingAdvance | None = None
 
     def __post_init__(self):
         counts = self.direct_fit_count, self.grid_solve_count, self.grid_success_count
         expected = {PhaseCandidateProjectionBasis.DIRECT_BINDINGS: (0, 0, 0),
                     PhaseCandidateProjectionBasis.CALIBRATED_NOMINAL_GRID: (0, 1, 1)}
         if (not self.scope_id or not self.registered_scope_id
-                or self.registered_scope_id == self.scope_id and self.protected_pair is None and self.stripe_anchor is None
-                or sum(x is not None for x in (self.stripe_anchor, self.protected_pair, self.registered_strip_grid)) > 1
+                or self.registered_scope_id == self.scope_id and self.protected_pair is None
+                    and self.stripe_anchor is None and self.closing_advance is None
+                or sum(x is not None for x in (self.stripe_anchor, self.protected_pair,
+                    self.registered_strip_grid, self.closing_advance)) > 1
                 or type(self.record_ordinal) is not int or self.record_ordinal < 0
                 or any(type(n) is not int or n not in (0, 1) for n in counts)
                 or self.direct_fit_count + self.grid_solve_count > 1 or self.grid_success_count > self.grid_solve_count
@@ -378,6 +407,10 @@ class PhaseMemberInitialProjection:
             valid = self.stripe_anchor.matches
         if self.registered_strip_grid is not None:
             valid = self.registered_strip_grid.matches
+        if self.closing_advance is not None:
+            def valid(scope, member, registered):
+                return (scope is registered and closing_grid_candidate(scope, member, self.closing_advance)
+                        and self.projection.input_direct_role_authority == member.projection.input_direct_role_authority)
         if (not valid(scope, member, registered)
                 or (self.scope_id, self.record_ordinal, self.registered_scope_id)
                    != (scope.scope_id, member.record_ordinal, registered.scope_id)):
@@ -398,6 +431,10 @@ class PhaseMemberInitialProjection:
             raise ValueError("stripe projection changed more than its one original face")
         if self.registered_strip_grid is not None and not self.registered_strip_grid.check_projection(member, self):
             raise ValueError("registered Grid lost an original role, measured divider or strip limit")
+        if self.closing_advance is not None and (self.grid_success_count != 1
+                or after.calibrated_nominal_grid_fit_state is None
+                or after.calibrated_nominal_grid_fit_state.paired_advance != self.closing_advance):
+            raise ValueError("closing Grid changed its original paired advances")
         if not member.input_residual_compatible and pair is None:
             from .template_phase_candidate_model import _phase_residual_compatible
             if (self.projection.basis != PhaseCandidateProjectionBasis.CALIBRATED_NOMINAL_GRID

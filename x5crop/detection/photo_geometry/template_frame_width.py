@@ -1495,10 +1495,12 @@ def _unbound_grid_projection(grid, index, interval, position):
     # Independent extrema of phase and pitch can escape a wall imposed
     # on this very role in the joint Grid solve. A binding never uses
     # this path, so measured native line envelopes remain unmodified.
-    if grid is not None and grid.paired_advance is not None and index in (1, 2, 3):
-        limit = grid.paired_advance.positions[index-1]
-        if index > 1:
-            shift = grid.paired_advance.shift
+    advance = None if grid is None else grid.paired_advance
+    center = 2*advance.slot if advance is not None else 0
+    if advance is not None and center-1 <= index <= center+1:
+        limit = advance.positions[index-center+1]
+        if index >= center:
+            shift = advance.shift
             interval = FiniteInterval(interval.minimum+shift.minimum, interval.maximum+shift.maximum)
     elif grid is None or not grid.optical_compartment_limits:
         return interval
@@ -1613,7 +1615,7 @@ def apply_placement_source_frame_width(
             direction=fit.template.direction,
             prefixes=prefixes,
         )
-        if paired is not None and role.slot_index == 1:
+        if paired is not None and role.slot_index == paired.slot:
             position = fit.model_role_positions_px[len(positions)]
         positions.append(position)
         if binding is None:

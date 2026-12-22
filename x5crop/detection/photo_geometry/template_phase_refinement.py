@@ -402,7 +402,13 @@ def _project_late_local_candidate(
         raise ValueError("late candidate projection work must be a nonnegative integer")
     relations = fit.adjacency_relations if adjacency_relations is None else adjacency_relations
     relation_refit = relations != fit.adjacency_relations
-    if paired_advance is not None and (not relation_refit or registered_limits or initial_registered_projection
+    from .native_paired_advance import ClosingAdvance
+    closing = isinstance(paired_advance, ClosingAdvance)
+    if closing and (not initial_registered_projection or previous_strip_projection is None or registered_strip_grid
+            or registered_limits or scene_limits or interior_pair or terminal_limit or relations
+            or not paired_advance.matches(fit, (), before_projection=True)):
+        raise ValueError("closing advance requires a fixed initial mapping and its original projection")
+    if paired_advance is not None and not closing and (not relation_refit or registered_limits or initial_registered_projection
             or terminal_limit is not None or not paired_advance.matches(fit, relations, before_projection=True)):
         raise ValueError("paired advances require the original registered adjacency refit")
     terminal_refit = terminal_limit is not None
@@ -557,8 +563,10 @@ def _project_late_local_candidate(
         # This mapping predates the registered measurement pass. Derive
         # relations on its original roles, before adding any local ones.
         relations = derive_candidate_separator_relations(fit, authority, _support.bands, pitch)
-        if registered_strip_grid is not None and (not registered_strip_grid.matches_relations(relations)
-                or previous_strip_projection is not None and previous_strip_projection.input_direct_role_authority != authority):
+        if (closing and (not paired_advance.matches_relations(relations)
+                         or previous_strip_projection.input_direct_role_authority != authority)
+                or registered_strip_grid is not None and (not registered_strip_grid.matches_relations(relations)
+                or previous_strip_projection is not None and previous_strip_projection.input_direct_role_authority != authority)):
             from .template_phase_model import PhaseCandidateProjectedBinding
 
             return None, PhaseCandidateAuthorityProjection(
@@ -599,6 +607,8 @@ def _project_late_local_candidate(
     )
     if projected is not None and needs_joint_refit and (
             projected.fit.template != fit.template
+            or closing and (projected.fit.calibrated_nominal_grid_fit_state is None
+                or projected.fit.calibrated_nominal_grid_fit_state.paired_advance != paired_advance)
             or registered_strip_grid is not None and (
                 projection.basis != PhaseCandidateProjectionBasis.CALIBRATED_NOMINAL_GRID
                 or projected.fit.calibrated_nominal_grid_fit_state is None

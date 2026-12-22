@@ -108,7 +108,8 @@ from .template_strip_completion import (
     fixed_strip_conflict, measured_strip_faces, recover_strip_faces, strip_plan_cost, strip_recovery_cost, strip_recovery_plan,
 )
 from .template_initial_projection import (
-    PhaseMemberInitialProjection, initial_mapping_allowed, initial_projection_bounds, initial_projection_retained_bytes,
+    PhaseMemberInitialProjection, closing_grid_candidate, initial_mapping_allowed, initial_projection_bounds,
+    initial_projection_retained_bytes,
     material_pair_candidate, measured_stripe_anchor, original_measurement_scope, registered_inputs_match,
     signed_strip_grid_candidate, signed_strip_grid_work,
 )
@@ -1210,6 +1211,11 @@ class PhaseMemberOutputProof:
         native_output = self.native_photo_output
         raster = self.raster_protection
         pair = None if initial is None else initial.protected_pair
+        closing = None if initial is None else initial.closing_advance
+        if closing is not None and not self.gaps and (self.local_fit is None or self.phase_assessment is None
+                or not closing.confirms_local_start(self.local_fit)
+                or not closing.confirms_local_start(self.phase_assessment.best)):
+            raise ValueError("interior displacement requires its independently refined start")
         if isinstance(self.bracketed_protection, InteriorScanProtection) and not isinstance(pair, InteriorMaterialHoldout):
             raise ValueError("interior scan requires the complete original material ledger")
         if isinstance(pair, InteriorMaterialHoldout):
@@ -1337,10 +1343,11 @@ class PhaseMemberOutputProof:
                     or first.opposite_face_id is not None or first.confirmed_face_observation_id is not None
                     or self.local_fit is not None or self.late_projection is not None or self.phase_assessment is not None
                     or self.projection_snapshot is not None or self.restored_native_roles or self.refuted_removed_faces
+                    or closing is not None
                     or initial is not None and (initial.protected_pair is not None or initial.stripe_anchor is not None)):
                 raise ValueError("early compartment contradiction lacks its original fixed anchor and charge")
         refutation = phase_member_physical_refutation(self.adjacency, native_grid, self.compartment_role_conflicts)
-        if pair is not None or initial is not None and initial.stripe_anchor is not None:
+        if pair is not None or closing is not None or initial is not None and initial.stripe_anchor is not None:
             # A failure of this sufficient, conditional construction cannot
             # dispose of the original producer or any of its obligations.
             refutation = None
@@ -1769,7 +1776,14 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                                          registered_input.separator_bands, domain.source_extent,
                                          baseline=views.baseline_observations)
     grid_check = registered_strip_grid(scope, member, strip_registration, registered_partition)
-    if pair is None and grid_check is None and not unprojected and (
+    closing = None
+    if (pair is None and grid_check is None and transverse_partition is not None
+            and not independently_restored_roles and material_qualification_bands is None
+            and scope.source_domain == registered_input.source_domain):
+        stock = getattr(transverse_partition.connected_optical, 'tapered_stock', None)
+        if closing_grid_candidate(scope, member, getattr(stock, 'closing_advance', None)):
+            closing = stock.closing_advance
+    if pair is None and grid_check is None and closing is None and not unprojected and (
             not member.projection.eligible or member.projected_fit is None):
         gaps.append(PhaseMemberOutputGap.PROJECTION_FAILED)
         detail = member.projection.reason
@@ -1825,7 +1839,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         if signed_strip_grid_candidate(member.input_fit, current, texture_partition, registered_input.separator_bands):
             registered = current
     if (unprojected and registered is None and material_qualification_bands is None
-            and (transverse_scan or transverse_partition is not None and transverse_partition.interleaved_scene_order
+            and (transverse_scan or closing_height(transverse_partition) is not None
+                 or transverse_partition is not None and transverse_partition.interleaved_scene_order
                  or separated_partition is not None and separated_partition.separated_size_ready)):
         # The early mapping keeps its original bindings. Recompute its own
         # projection now that the same source has registered native observations.
@@ -1837,6 +1852,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     project_initial = unprojected and registered is not None and initial_mapping_allowed(scope, member, registered)
     if grid_check is not None:
         registered = strip_registration
+        project_initial = True
+    if closing is not None:
+        registered = scope
         project_initial = True
     stripe = (measured_stripe_anchor(scope, member, texture_partition)
               if independently_restored_roles and material_qualification_bands is None else None)
@@ -1855,7 +1873,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     if not member.phase_anchor_ceiling_satisfied:
         gaps.append(PhaseMemberOutputGap.PHASE_ANCHOR_CEILING_UNAVAILABLE)
     fit = pair.seed(member.input_fit) if pair is not None else (
-        member.input_fit if unprojected or stripe is not None or grid_check is not None else member.projected_fit)
+        member.input_fit if unprojected or stripe is not None or grid_check is not None or closing is not None
+        else member.projected_fit)
     if independently_restored_roles and stripe is None:
         fit, restored_native_roles = restore_compartment_local_roles(
             fit, member.input_fit, independently_restored_roles)
@@ -1874,7 +1893,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             detail = "registered measurement context differs from this historical mapping"
             return result()
         visits, peak = initial_projection_bounds(fit, registered, len(phase_input.observations),
-                                                 len(phase_input.separator_bands))
+                                                 len(phase_input.separator_bands), closing=closing)
         group_bound = pending_group_work()
         keep = initial_projection_retained_bytes(len(fit.role_bindings))
         if pair is not None:
@@ -1889,13 +1908,14 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         initial_calls = CandidateProjectionWork()
         initial_fit, original_projection = _project_late_local_candidate(fit, phase_input, allow_direct_rank=True,
             registered_strip_grid=grid_check,
-            previous_strip_projection=member.projection if grid_check is not None else None,
+            previous_strip_projection=member.projection if grid_check is not None or closing is not None else None,
+            paired_advance=closing,
             interior_pair=pair if isinstance(pair, InteriorMaterialHoldout) else None,
             direct_role_input_preparation=direct_role_input_preparation, projection_work=initial_calls,
             available_projection_work_units=visits+group_bound, initial_registered_projection=True)
         initial_projection = PhaseMemberInitialProjection(scope.scope_id, member.record_ordinal, registered.scope_id,
             original_projection, initial_fit, initial_calls.direct_fit_count, initial_calls.nominal_grid_solve_count,
-            initial_calls.nominal_grid_solve_success_count, pair, stripe, grid_check)
+            initial_calls.nominal_grid_solve_success_count, pair, stripe, grid_check, closing)
         visits, _ = initial_projection_bounds(fit, registered, len(phase_input.observations),
                                                len(phase_input.separator_bands), attempt=initial_projection)
         work = replace(work, initial_projection_work_units=visits, peak_temporary_bytes=max(work.peak_temporary_bytes, peak))
@@ -1911,7 +1931,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     # Local completion can bind an empty role, but cannot replace a
     # source-wide, role-qualified original phase anchor. Compare that
     # immutable line with the original walls before rebuilding the rest.
-    if (texture_partition is not None and pair is None and stripe is None and not independently_restored_roles
+    if (texture_partition is not None and pair is None and stripe is None and closing is None and not independently_restored_roles
             and material_qualification_bands is None and direct_role_input_preparation is not None
             and (texture_partition.signed_strip_order is not None or texture_partition.interleaved_scene_order)
             and texture_partition.roles == ordinal_roles and phase_input.observations is direct_role_input_preparation.inputs[0]):
@@ -1975,6 +1995,10 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         local_width_interval_index_work_bound=refined.width_interval_index_work_bound,
         peak_temporary_bytes=max(work.peak_temporary_bytes, partition_bytes + refined.width_interval_peak_temporary_bytes,
                                  refined.raw_group_peak_temporary_bytes))
+    if closing is not None and not closing.confirms_local_start(local):
+        gaps.append(PhaseMemberOutputGap.PHASE_GEOMETRY_UNAVAILABLE)
+        detail = "registered stock start lacks independent local confirmation"
+        return result()
     registered_fact_bound = _registered_fact_work_bound(fit, phase_input)
     terminal_limit = None if compartment is None else compartment.terminal_grid_limit(local, phase_input.outer_material_boundaries)
     if terminal_limit is not None and (terminal_limit.direction * (local.model_role_positions_px[-1] - terminal_limit.limit_px) <= 0

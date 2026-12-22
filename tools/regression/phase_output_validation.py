@@ -692,7 +692,8 @@ def _check_strip_recovery(lane, proof, divider, edges, read_proof):
         producer = original[member.scope_id, member.record_ordinal]
         initial = member.initial_projection
         projected = producer.projected_fit if initial is None else initial.projected_fit
-        if (initial is not None and (initial.protected_pair is not None or initial.stripe_anchor is not None)
+        if (initial is not None and (initial.protected_pair is not None or initial.stripe_anchor is not None
+                                    or initial.closing_advance is not None)
                 or member.work.peak_temporary_bytes < 16384+1024*len(producer.input_fit.role_bindings)):
             raise ValueError("fixed anchor check changed its original scope or storage")
         conflicts, spent = fixed_strip_conflict(producer.input_fit, projected, divider.roles, by_id,
@@ -746,7 +747,7 @@ def _check_strip_recovery(lane, proof, divider, edges, read_proof):
 
 def _check_paired_advances(members, divider, edge_count, band_count):
     """Rebind each measured interval to the same input, projection and final member."""
-    from x5crop.detection.photo_geometry.native_paired_advance import paired_grid_advance
+    from x5crop.detection.photo_geometry.native_paired_advance import PairedAdvance, paired_grid_advance
     from x5crop.detection.photo_geometry.template_phase_output import partition_fit_cost
     from x5crop.detection.photo_geometry.template_phase_projection import candidate_projection_work_bound
 
@@ -754,6 +755,15 @@ def _check_paired_advances(members, divider, edge_count, band_count):
     for member in members:
         refit = member.adjacency_propagation
         expected = None
+        initial = member.initial_projection
+        if initial is not None and initial.closing_advance is not None and initial.projected_fit is not None:
+            if stock is None or stock.closing_advance != initial.closing_advance:
+                raise ValueError("interior displacement lost its original two measurements")
+            expected = stock.closing_advance
+            for stage in (initial.projected_fit, member.local_fit):
+                if stage is not None and (stage.calibrated_nominal_grid_fit_state is None
+                        or stage.calibrated_nominal_grid_fit_state.paired_advance != expected):
+                    raise ValueError("interior displacement changed after registration")
         if refit is not None and stock is not None and stock.paired_advance is not None:
             original = refit.input_fit
             charge = partition_fit_cost(divider, original) + candidate_projection_work_bound(
@@ -775,13 +785,14 @@ def _check_paired_advances(members, divider, edge_count, band_count):
         if association is not None:
             for fact in association.facts:
                 projection = fact.stock_projection
-                if projection is not None and projection.paired_advance != (expected if fact.relation_ordinal == 1 else None):
+                entrance = expected if fact.relation_ordinal == 1 and isinstance(expected, PairedAdvance) else None
+                if projection is not None and projection.paired_advance != entrance:
                     raise ValueError("native gap lost the registered entrance projection")
 
 
 def _check_initial_projections(lane, proof, divider, read_proof, edges):
     from x5crop.detection.photo_geometry.template_initial_projection import (
-        initial_projection_bounds, initial_mapping_allowed, material_pair_candidate, measured_stripe_anchor,
+        closing_grid_candidate, initial_projection_bounds, initial_mapping_allowed, material_pair_candidate, measured_stripe_anchor,
         original_measurement_scope, signed_strip_grid_candidate, signed_strip_grid_work,
     )
     from x5crop.detection.photo_geometry.template_material_pair import measure_material_pair, pair_check_bounds
@@ -793,6 +804,8 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
 
     optical = None if divider is None else divider.connected_optical
     raster = None if optical is None else optical.raster_texture
+    closing = getattr(getattr(optical, "tapered_stock", None), "closing_advance", None)
+    from x5crop.detection.photo_geometry.template_strip_output import closing_height
     if divider is not None and divider.stripe_width_ready:
         for member, (scope, producer) in zip(proof.members, ((s, p) for s in proof.scopes for p in s.members), strict=True):
             attempt = member.initial_projection
@@ -837,7 +850,7 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
         return cost
     signed = divider is not None and divider.signed_strip_order is not None
     measured = divider is not None and (divider.separated_size_ready or divider.transverse_size is not None
-                                        or divider.interleaved_scene_order or signed)
+                                        or divider.interleaved_scene_order or signed or closing_height(divider) is not None)
     interior = divider is not None and divider.interior_size is not None
     if not measured and not interior and (raster is None or not raster.scene_parents):
         if any(m.initial_projection is not None or m.work.material_pair_work_units for m in proof.members):
@@ -868,6 +881,15 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
         attempt = member.initial_projection
         registered = prior if initial_mapping_allowed(scope, producer, prior) else current
         expected = initial_mapping_allowed(scope, producer, registered)
+        if attempt is not None and attempt.closing_advance is not None:
+            if (attempt.closing_advance != closing or not closing_grid_candidate(scope, producer, closing)
+                    or scope.source_domain.native_ordinal_roles != divider.roles or member.work.material_pair_work_units):
+                raise ValueError("closing advance changed its measurement, scope or original roles")
+            attempt.validate_member(scope, producer, scope)
+            registered, expected = scope, True
+        elif (attempt is None and not member.gaps and member.physical_refutation is None
+              and closing_grid_candidate(scope, producer, closing)):
+            raise ValueError("closing advance lost its initial projection")
         if signed and expected:
             expected = signed_strip_grid_candidate(producer.input_fit, registered, divider, bands)
         pair = None if attempt is None else attempt.protected_pair

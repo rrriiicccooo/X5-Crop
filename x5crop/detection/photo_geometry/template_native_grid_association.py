@@ -530,7 +530,7 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
         fact = facts_by_role.get(native_index)
         native_authorized = bool(fact is not None and (fact.has_unconditional_coordinate_authority or native_index in contacts)
                                  and fact.observation_id == native.observation_id)
-        if index == 1 and nominal is not None and nominal.paired_advance is not None:
+        if index == 1 and nominal is not None and isinstance(nominal.paired_advance, PairedAdvance):
             native_authorized = native_authorized and native_index in contacts
         inferred = binding is None
         anchor_width = inferred and native_index in anchors and grid_authorized
@@ -588,7 +588,8 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
                   if direction > 0 else
                   FiniteInterval(end_offset.minimum - start_offset.maximum, end_offset.maximum - start_offset.minimum))
         bounds = None
-        paired = nominal.paired_advance if nominal is not None and ordinal == 1 else None
+        paired = (nominal.paired_advance if nominal is not None and ordinal == 1
+                  and isinstance(nominal.paired_advance, PairedAdvance) else None)
         if paired is not None:
             # The measured gap envelope is already known. Spend these
             # two solves on the entrance domain of the same convex system.

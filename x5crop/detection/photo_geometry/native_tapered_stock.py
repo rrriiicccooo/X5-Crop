@@ -19,7 +19,7 @@ from .native_film_material import _distance, _strict_interior_windows
 from .native_guarded_scene_rays import GuardedSceneRay
 from .native_material_compartments import NativeCompartmentUnassignedWitness, NativeMaterialPartition
 from .native_neighboring_stock import StockRailAnchor, independent_inner_flanks, measure_stock_chains
-from .native_paired_advance import PairedAdvance, measure_paired_advance
+from .native_paired_advance import ClosingAdvance, PairedAdvance, measure_closing_advance, measure_paired_advance
 from .native_strip_rim import measure_strip_rim
 from .native_strip_registration import paired_stock_probes
 from .native_tapered_faces import TaperedFaceRead, measure_tapered_faces
@@ -89,12 +89,19 @@ class TaperedStockRead:
     scan: TaperedScanRead | None = None
     paired_advance: PairedAdvance | None = None
     closing_rim: NativeRimHeightRead | None = None
+    closing_advance: ClosingAdvance | None = None
 
     def __post_init__(self):
         n = len(self.gap.cores)+2
         local, broad, short = self.kernels
         sites = tuple(r for row in (*self.chains, *self.flanks) for r in row)
         closing = self.gap.closing is not None
+        advance = self.closing_advance
+        if advance is not None and (not closing or not self.closing_rim or self.closing_rim.measured_height_px is None
+                or advance.slot+1 != self.gap.ordinal or advance.band_ids[1:] != self.gap.band_ids
+                or advance.band_ids[0] != self.gap.closing.reference.band_ids[advance.slot-1]
+                or self.gap.closing.missing_trace not in advance.traces):
+            raise ValueError("interior advance lost its measured stock supplier or closing component")
         if (len(self.anchors) != n-2 or len(self.chains) != 2 or len(self.original_cells) < (n if closing else 2*n)
                 or not 0 < short < local < broad
                 or any(len(a.sides) != 2 or not low-.5 <= a.support.minimum < a.support.maximum <= past-.5
@@ -435,7 +442,10 @@ def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap,
         rim = None if cells is None else measure_strip_rim(source, shape, query, template,
             cross_traces, partition, walls, planes[0], work, None if replay is None else replay.closing_rim,
             spectra=planes[1:], partial_gap=gap, closing_cells=cells)
-        return TaperedStockRead(gap, samples, chains, anchors, kernels, later, (), None, closing_rim=rim)
+        advance = None if rim is None or rim.measured_height_px is None else measure_closing_advance(
+            shape, query, gap, bands, edges, raw, work)
+        return TaperedStockRead(gap, samples, chains, anchors, kernels, later, (), None,
+                                 closing_rim=rim, closing_advance=advance)
     start = gap.cores[0][0]-width*(1+int(gap.ordinal == 1))
     stop = gap.cores[-1][1]+width*(1+int(gap.ordinal == count-1))
     step = (stop-start)/(count-1)

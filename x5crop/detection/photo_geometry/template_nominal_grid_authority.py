@@ -13,7 +13,7 @@ from ...domain import EvidenceState, FiniteInterval, ObservationId, PositiveInte
 from ...formats import APERTURE_COMPATIBILITY_SPEC, FormatSpec, FramePhysicalSpec
 from .physical_identity import physical_fact_id
 from .model import BoundaryRole
-from .native_paired_advance import PairedAdvance
+from .native_paired_advance import ClosingAdvance, PairedAdvance
 from .template_model import (
     AdjacencyRelation,
     ContactRelation,
@@ -327,7 +327,7 @@ def solve_calibrated_nominal_grid_envelope(
     terminal_limit: NativeNominalGridTerminalLimit | None = None,
     optical_compartment_limits: tuple[FiniteInterval, ...] = (),
     fit_registered_anchors: bool = False,
-    paired_advance: PairedAdvance | None = None,
+    paired_advance: PairedAdvance | ClosingAdvance | None = None,
     registered_local_targets: tuple[NominalGridRoleConstraint, ...] = (),
 ) -> tuple[CalibratedNominalGridEnvelope, CalibratedNominalGridFitState]:
     """Fit one existing discrete mapping and project its complete envelope."""
@@ -378,7 +378,19 @@ def solve_calibrated_nominal_grid_envelope(
     )
     pitch_minimum = max(prior.pitch_px.minimum, template.pitch_px.minimum)
     pitch_maximum = min(prior.pitch_px.maximum, template.pitch_px.maximum)
-    if paired_advance is not None:
+    closing = paired_advance if isinstance(paired_advance, ClosingAdvance) else None
+    if closing is not None:
+        i = 2*closing.slot-1
+        if (template.direction != 1 or terminal_limit is not None or optical_compartment_limits
+                or relation_count+1 != template.count or not closing.matches_relations(relations)
+                or not closing.admits_projection(retained_direct_constraint_rank, anchor_indices)
+                or i+1 in constraints_by_index or any(
+                    (constraints_by_index[i+j].observation_id, constraints_by_index[i+j].full_interval_px)
+                    != (closing.face_ids[j], closing.positions[j]) for j in (0, 2, 3))):
+            raise ValueError("closing advance requires the same three anchors and the original unbound role")
+        width_minimum = max(width_minimum, closing.width.minimum)
+        width_maximum = min(width_maximum, closing.width.maximum)
+    elif paired_advance is not None:
         anchors = dict(zip(anchor_indices, anchor_ids, strict=True))
         if (template.direction != 1 or terminal_limit is not None or optical_compartment_limits
                 or retained_direct_constraint_rank != 3 or relation_count < 2
@@ -656,6 +668,12 @@ def solve_calibrated_nominal_grid_envelope(
             else FiniteInterval.exact(0.0)
         )
         prefix_intervals.append(add_interval(prefix_intervals[-1], interval))
+    # The two corrections are exact opposites. Only one interior slot
+    # changes, including when one of the retained anchors belongs to it.
+    if closing is not None:
+        displaced = closing.slot
+        shift = closing.shift
+        prefix_intervals[displaced] = add_interval(prefix_intervals[displaced], shift)
     width_interval = FiniteInterval(
         width_minimum,
         width_maximum,
@@ -703,6 +721,10 @@ def solve_calibrated_nominal_grid_envelope(
                     relative_prefixes[right_role.slot_index - left_role.slot_index],
                     direction,
                 )
+                if closing is not None:
+                    change = int(right_role.slot_index == displaced)-int(left_role.slot_index == displaced)
+                    if change:
+                        local_difference = add_interval(local_difference, scale_interval(shift, change))
                 if pitch_coefficient:
                     remainder = subtract_interval(
                         subtract_interval(
@@ -800,7 +822,12 @@ def solve_calibrated_nominal_grid_envelope(
     for constraint in ordered_constraints:
         index = constraint.role_index
         role_intervals[index] = intersect_interval(role_intervals[index], constraint.full_interval_px)
-    if paired_advance is not None:
+    if closing is not None:
+        local_intervals = (*local_intervals[:displaced-1], shift, scale_interval(shift, -1.),
+                           *local_intervals[displaced+1:])
+        index = 2*displaced
+        role_intervals[index] = intersect_interval(role_intervals[index], closing.positions[1])
+    elif paired_advance is not None:
         # Neither phase anchor is on the displaced slot. Their prefix
         # difference therefore cancels exactly in the propagation above.
         shift = paired_advance.shift

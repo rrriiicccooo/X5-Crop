@@ -1,4 +1,4 @@
-"""Measure two different advances around a missing Grid slot, without binding a face."""
+"""Measure compensating changes in two adjacent advances, without binding a face."""
 
 from dataclasses import dataclass
 
@@ -9,6 +9,7 @@ from ...domain import FiniteInterval, ObservationId
 class PairedAdvance:
     """Conditional Grid limits. The aggregated read is a veto, never another anchor."""
 
+    slot = 1
     entry_id: ObservationId
     aggregate_end_id: ObservationId
     band_ids: tuple[ObservationId, ...]
@@ -86,6 +87,190 @@ class PairedAdvance:
                     and roles[i].observation_id == key for i, key in ((0, self.entry_id), (4, self.face_ids[3])))
                 and roles[4].full_position_interval_px == self.positions[3]
                 and not set(self.face_ids[:3]).intersection(fit.binding_observation_ids))
+
+
+@dataclass(frozen=True, slots=True)
+class ClosingAdvance:
+    """A conditional displacement of one interior photo. The second gap may close."""
+    slot: int
+    band_ids: tuple[ObservationId, ...]
+    face_ids: tuple[ObservationId, ...]
+    positions: tuple[FiniteInterval, ...]
+    traces: tuple[int, ...]
+    ray_differences: tuple[FiniteInterval, ...]
+    reference: float
+
+    def __post_init__(self):
+        ids = self.band_ids+self.face_ids
+        if (self.slot < 2 or len(self.band_ids) != 3 or len(self.face_ids) != 4
+                or not all(isinstance(k, ObservationId) for k in ids) or len(set(ids)) != len(ids)
+                or len(self.positions) != 4 or any(p.width <= 0 for p in self.positions)
+                or self.width.minimum <= 0 or self.second.minimum > 0 or self.second.maximum <= 0
+                or self.first.minimum <= self.second.maximum or len(self.traces) < 3
+                or self.traces != tuple(sorted(set(self.traces))) or not self.traces[0] < self.reference < self.traces[-1]
+                or len(self.ray_differences) != len(self.traces) or any(d.minimum <= 0 for d in self.ray_differences)):
+            raise ValueError("closing advance lost the wide wall, closing pair or common ray order")
+
+    def _distance(self, index):
+        a, b = self.positions[index:index+2]
+        return FiniteInterval(b.minimum-a.maximum, b.maximum-a.minimum)
+
+    @property
+    def first(self):
+        return self._distance(0)
+
+    @property
+    def width(self):
+        return self._distance(1)
+
+    @property
+    def second(self):
+        return self._distance(2)
+
+    @property
+    def shift(self):
+        # Keep the entire marginal domain, including a possible negative
+        # second gap. The common-ray comparison supplies order, never a vote.
+        first, second = self.first, self.second
+        difference = FiniteInterval(first.minimum-second.maximum, first.maximum-second.minimum)
+        extent = _hull((difference, *self.ray_differences))
+        return FiniteInterval(extent.minimum/2, extent.maximum/2)
+
+    def delta_bounds(self, bounds):
+        i = self.slot+2
+        shift = self.shift
+        return (*bounds[:i], (shift.minimum, shift.maximum), (-shift.maximum, -shift.minimum), *bounds[i+2:])
+
+    def constraints(self, roles):
+        i = 2*self.slot-1
+        yield from zip(roles[i:i+4], self.positions, strict=True)
+        row = roles[0].coefficients.copy()
+        row[:] = 0.
+        row[self.slot+2:self.slot+4] = 1.
+        yield type(roles[0])(row, 0.), FiniteInterval.exact(0.)
+
+    def permits(self, positions, width, pitch):
+        i = 2*self.slot-1
+        a, b, c, d = positions[i:i+4]
+        return (all(span.contains(point, epsilon=1e-7)
+                    for span, point in zip(self.positions, (a, b, c, d), strict=True))
+                and abs(c-b-width) <= 1e-7 and abs(d-a+width-2*pitch) <= 1e-7
+                and self.shift.contains(b-a+width-pitch, epsilon=1e-7))
+
+    def admits_projection(self, rank, retained):
+        i = 2*self.slot-1
+        return rank == 3 and {i, i+2, i+3}.issubset(retained)
+
+    def matches_relations(self, relations):
+        from .template_model import SeparatorRelation
+        return (len(relations) > self.slot and all(isinstance(r, SeparatorRelation)
+                and r.relation_ordinal == j and (not r.is_measured or j not in (self.slot, self.slot+1))
+                for j, r in enumerate(relations, 1)))
+
+    def matches(self, fit, relations, *, before_projection=False):
+        from .template_model import SequenceBindingUse
+        i = 2*self.slot-1
+        roles = fit.role_bindings
+        if (fit.template.direction != 1 or self.slot+1 >= fit.template.count
+                or not before_projection and (not self.matches_relations(relations)
+                    or len(relations)+1 != fit.template.count)):
+            return False
+        for j, key in enumerate(self.face_ids):
+            b = roles[i+j]
+            if j == 1:
+                # Local refinement keeps its own observations. Check its
+                # actual result separately before consuming this limit.
+                if b is not None and (before_projection or b.use != SequenceBindingUse.LOCAL_REFINEMENT):
+                    return False
+            elif (b is None or b.use != SequenceBindingUse.PHASE_ANCHOR or b.observation_id != key
+                  or b.full_position_interval_px != self.positions[j]):
+                return False
+        return not before_projection or not any(
+            b and b.observation_id in self.face_ids for b in (*roles[:i], *roles[i+4:]))
+
+    def confirms_local_start(self, fit):
+        from .template_model import SequenceBindingUse
+        i = 2*self.slot
+        b = fit.role_bindings[i]
+        return (b is not None and b.observation_id == self.face_ids[1]
+                and b.use == SequenceBindingUse.LOCAL_REFINEMENT
+                and b.full_position_interval_px == self.positions[1]
+                and all(j == i or other is None or other.observation_id != b.observation_id
+                        for j, other in enumerate(fit.role_bindings)))
+
+
+def measure_closing_advance(shape, query, gap, bands, edges, raw, work):
+    """Reuse the identified donor immediately before the observed interruption."""
+    from .model import BoundaryEvidenceState, BoundaryRole, SPATIAL_SUPPORT_REGION_COUNT, spatial_support_region_index
+    from .native_compartment_work import NativeCompartmentStage as Stage
+    from .native_divider_ordinal import _signed_stock_pair
+    from .native_film_material import _strict_interior_windows
+    from .observation_types import BoundaryEdgeMeasurementBasis as Edge, SeparatorBandMeasurementBasis as Band
+
+    if gap.closing is None or gap.ordinal < 3:
+        return None
+    source = gap.closing.reference
+    wall = gap.ordinal-2
+    donor_id = source.band_ids[wall]
+    if donor_id is None:
+        return None
+    traces = query.trace_positions_px
+    units = 1+len(traces)+len(bands)+sum(len(b.transition_ids) for b in bands)
+    if not work.reserve(Stage.STOCK_STRIP_PROFILE, 8192+256*units*(1+len(traces)),
+                        16384+1024*units, retain=4096+256*len(traces)):
+        return None
+    lookup = {b.observation_id: b for b in bands}
+    ids = (donor_id, *gap.band_ids)
+    if len(ids) != 3 or any(k not in lookup for k in ids):
+        return None
+    donor, closing, aggregate = (lookup[k] for k in ids)
+    if (aggregate.measurement_basis != Band.CROSS_HEIGHT_AGGREGATE
+            or not _signed_stock_pair(donor, edges, raw, query)
+            or any(b.evidence_state != BoundaryEvidenceState.SUPPORT
+                   or b.material_support_region_count != SPATIAL_SUPPORT_REGION_COUNT
+                   for b in (donor, closing, aggregate))):
+        return None
+    faces = tuple(k for b in (donor, closing) for k in (b.left_edge_observation_id, b.right_edge_observation_id))
+    reference = (shape[1]-1)*.5
+    if (len(set(faces)) != 4 or any(k not in edges for k in faces)
+            or any(b.observation_id != donor_id and (b.left_edge_observation_id in faces[:2]
+                or b.right_edge_observation_id in faces[:2]) for b in bands)
+            or edges[faces[1]].qualified_anchor_roles != (BoundaryRole.START,)):
+        return None
+    # The two closing faces must already be anchors of the *same* member.
+    # This read never dismisses a different pairing of either observation.
+    for k, sign in zip(faces, (-1, 1, -1, 1), strict=True):
+        e = edges[k]
+        if (e.measurement_basis != Edge.DIRECT_TRACE or e.polarity != sign or e.reference_trace_px != reference
+                or e.evidence_state != BoundaryEvidenceState.SUPPORT or e.raw_evidence_group_id is not None
+                or e.sequence_connection_constraint is not None or e.physical_line_region is None
+                or e.effective_full_position_interval_px != e.full_position_interval_px):
+            return None
+    if any(b.measurement_basis != Band.DIRECT_TRACE for b in (donor, closing)):
+        return None
+    pairs = tuple(_strict_interior_windows(shape, b, edges, raw, 0) for b in (donor, closing))
+    windows = {t: (a, z) for t, a, z in source.windows[wall]}
+    if (any(not rows or len(rows)*2 != len(b.transition_ids)
+            or {k for a, z, *_ in rows for k in (a, z)} != set(b.transition_ids)
+            for b, rows in zip((donor, closing), pairs, strict=True))
+            or len({raw[k].query_id for b in (donor, closing, aggregate) for k in b.transition_ids}) != 1
+            or any(t not in windows or not a <= windows[t][0] < windows[t][1] <= z
+                   for _, _, t, a, z in pairs[0])):
+        return None
+    wide, narrow = (_gaps(rows, raw) for rows in pairs)
+    compared = advance_difference(narrow, wide, reference)
+    if (not compared or tuple(sorted(wide)) != traces or len(narrow) != len(pairs[1])
+            or gap.closing.missing_trace not in narrow
+            or len({spatial_support_region_index(traces, t) for t in compared[1]}) != SPATIAL_SUPPORT_REGION_COUNT):
+        return None
+    positions = tuple(edges[k].full_position_interval_px for k in faces)
+    a, b, c, d = positions
+    if (any(p.width <= 0 for p in positions) or b.maximum >= c.minimum or d.minimum > c.maximum
+            or d.maximum <= c.minimum or b.minimum-a.maximum <= d.maximum-c.minimum):
+        return None
+    differences = tuple(FiniteInterval(wide[t].minimum-narrow[t].maximum, wide[t].maximum-narrow[t].minimum)
+                        for t in compared[1])
+    return ClosingAdvance(gap.ordinal-1, ids, faces, positions, compared[1], differences, reference)
 
 
 def paired_grid_advance(divider, fit, relations):

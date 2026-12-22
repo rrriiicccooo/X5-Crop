@@ -170,8 +170,10 @@ It also checks for continuous film base at both ends to avoid mistaking the scan
 X5 Crop can use other clear gaps on the strip to locate where a gap disappears, then check photo order
 using two separate areas of detail in each photo. Clear gaps help rule out edges assigned to the wrong photo.
 X5 Crop can measure the height of a photo with clear gaps on both sides and check every possible layout
-even when the initial review crops lack enough margin. Both crops still include any area that could belong
-to either photo. If the safe crop remains uncertain, the entire scan goes to review.
+even when the initial review crops lack enough margin. If a wide gap precedes a photo and the gap after it
+narrows and disappears, X5 Crop checks the photo's position using measurements from both sides.
+Both crops still include any area that could belong to either photo. If the safe crop remains uncertain,
+the entire scan goes to review.
 If the transition from film base to photo is gradual, the program checks both sides in the original scan
 and accounts for the range of possible edge positions when checking the gap between photos.
 If a gap is visible only in places, X5 Crop can measure photo height elsewhere on the same strip
