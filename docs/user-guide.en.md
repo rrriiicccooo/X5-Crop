@@ -839,6 +839,8 @@ remaining frame arrangement.
 After locating an edge in the scan, X5 Crop checks the area it originally searched. If it can verify that
 the area served only to find that edge, it protects the measured edge, including tilt and measurement
 uncertainty. It still protects any other possible photo edges.
+If the earlier estimate falls inside a divider, X5 Crop checks the extra area column by column.
+It keeps the full column if even one pixel is uncertain.
 X5 Crop checks the same boundary at several points to distinguish a tilted photo edge from a line inside the picture.
 If the first photo appears to start outside the scan, it checks that estimate against the scanner background
 and both measured edges of the photo.

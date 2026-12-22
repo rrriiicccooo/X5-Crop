@@ -37,6 +37,51 @@ def _column_ranges(spans, partial_ordinal, length, maximum_width):
 
 
 @dataclass(frozen=True, slots=True)
+class ThroughStockColumns:
+    """One bit per complete material column between the two measured scanner contacts."""
+    first: int
+    columns: str
+
+    def __post_init__(self):
+        if (type(self.first) is not int or self.first < 0 or not isinstance(self.columns, str)
+                or not self.columns or set(self.columns)-{"0", "1"}):
+            raise ValueError("invalid full-height stock columns")
+
+    def prediction_guard(self, x, guard, end):
+        """Keep the entire center pixel and every column with even one unexplained pixel."""
+        start, past = math.ceil(x-guard-.5), math.floor(x+guard+.5)+1
+        if start < self.first or past > self.first+len(self.columns):
+            return None
+        a, b = math.ceil(x-.5), math.floor(x+.5)+1
+        if '0' in self.columns[a-self.first:b-self.first]:
+            return None
+        field = self.columns[start-self.first:past-self.first]
+        if end:
+            last = max(b-1, start+field.rfind('0'))
+            if last+.5 < x+guard:
+                return FiniteInterval(x-guard, last+.5)
+        else:
+            missing = field.find('0')
+            first = a if missing < 0 else min(a, start+missing)
+            if first-.5 > x-guard:
+                return FiniteInterval(first-.5, x+guard)
+        return None
+
+
+def _through_stock(wall, traces):
+    # The registered wall already includes the two verified exterior contacts.
+    # Its original, unextended interior must span every measured photo trace.
+    lo, hi = getattr(wall, "original_stock_columns", (0, 0))
+    if len(traces) < 3 or not 0 <= lo <= traces[0] < traces[-1] < hi <= wall.material.shape[1]:
+        return None
+    a, b = math.ceil(wall.support.minimum+.5), math.floor(wall.support.maximum+.5)
+    if not wall.first <= a < b <= wall.first+len(wall.material):
+        return None
+    full = wall.material[a-wall.first:b-wall.first].all(axis=1)
+    return ThroughStockColumns(a, "".join("1" if value else "0" for value in full))
+
+
+@dataclass(frozen=True, slots=True)
 class TaperedScanProtection(FullScanProtection):
     source_id: str
     lane_id: str
@@ -51,9 +96,15 @@ class TaperedScanProtection(FullScanProtection):
     guard: int
     maximum_width_px: float
     column_ranges: tuple[tuple[int, int], ...]
+    through_stock: tuple[ThroughStockColumns | None, ...]
 
     def __post_init__(self):
         length, normal = self.source_shape
+        if (len(self.through_stock) != len(self.intervals)-1
+                or not 1 <= self.partial_ordinal <= len(self.through_stock)
+                or self.through_stock[self.partial_ordinal-1] is not None
+                or any(w is not None and w.first+len(w.columns) > length for w in self.through_stock)):
+            raise ValueError("full-height stock lost the original wall or partial gap")
         if (not self.source_id or not self.lane_id or self.guard <= 0 or len(self.intervals) < 4
                 or not 1 <= self.partial_ordinal < len(self.intervals)
                 or len(self.terminals) != 2 or len(self.height_ids) != 2
@@ -147,8 +198,10 @@ def measure_tapered_scan(source, shape, query, template, walls, rim, ends, parti
         return None
     prefix = sum(n*d for n, d in zip(sizes, offsets, strict=True))
     areas = tuple(n*(d-o) for n, d, o in zip(sizes, depths, offsets, strict=True))
-    keep = 32768+prefix+sum(areas)+4096*template.count
+    wall_rows = sum(len(w.material) for w in walls)
+    keep = 32768+prefix+sum(areas)+4096*template.count+8*wall_rows
     visits = (16384+12*prefix+64*sum(areas)+256*(length+normal)+template.count*(512+4*length)
+              + (normal+64)*wall_rows
               +64*sum(len(w.material)*(local+b-a) for w in walls for a, b in (s.outer_depths for s in w.sides)))
     memory = keep+65536+64*SPEC.maximum_streaming_block_pixels+32*max(areas)+256*(length+normal)
     if not work.reserve(Stage.STOCK_CONNECTED_PREFIX, visits, memory, retain=keep):
@@ -196,7 +249,9 @@ def measure_tapered_scan(source, shape, query, template, walls, rim, ends, parti
         if normal-bottom-top+2*gap < rim.measured_height_px.maximum:
             return TaperedScanRead(tuple(borders), None)
         intervals.append((span, FiniteInterval(top-.5-gap, normal-.5-bottom+gap)))
+    through = [_through_stock(w, query.trace_positions_px) for w in walls]
+    through.insert(partial.ordinal-1, None)
     scan = TaperedScanProtection(work.source_id, query.lane_id, query.boundary_axis, shape, tuple(intervals),
                                   rim.observation_ids, rim.measured_height_px, tuple(e.edge_id for e in ends),
-                                  partial.ordinal, partial.shared, local//2, width, columns)
+                                  partial.ordinal, partial.shared, local//2, width, columns, tuple(through))
     return TaperedScanRead(tuple(borders), scan)

@@ -15,7 +15,9 @@ from .template_cross_model import (
     CrossFailureKind, CrossFitStatus, CrossHeightInferenceBasis, CrossLongitudinalProjectionFailureKind,
 )
 from .template_family_membership import MembershipState
-from .template_local_protection import LocalCoordinateProof, local_coordinate_proofs, observed_extent
+from .template_local_protection import (
+    LocalCoordinateProof, local_coordinate_proofs, observed_extent, stock_prediction_guards,
+)
 from .template_model import SeparatorRelation, SequenceBindingUse, SourceFrameWidthAuthorityBasis
 from .template_photo_support import native_sequence_projection
 
@@ -140,7 +142,7 @@ def strip_work(history, context, scan):
         # including replay, even if no immutable connection is shared.
         models = 128*roles*len(history) if not isinstance(scan, ExteriorStripProtection) else 0
         if isinstance(scan, TaperedScanProtection):
-            models += 8192 + 512*roles*len(history) + 64*vertices
+            models += 8192 + 512*roles*len(history) + 64*vertices + 32*roles*(scan.guard+16)
         return (8192+models+512*roles+256*len(bound)+64*vertices+16*dense+64*len(context.membership_scope_states))
     return (4096+256*roles+48*len(bound)+8*vertices+32*len(context.membership_scope_states)
             +32*sum(len(a.supported_edges) for a in scan.apertures))
@@ -379,6 +381,8 @@ def strip_supports(scan, phase, context, width):
 def strip_history_protection(scan, history, refuted, propagation, phase, width, association):
     local = (local_coordinate_proofs(history, propagation, phase, width, association)
              if isinstance(scan, TaperedScanProtection) else ())
+    if local:
+        local = stock_prediction_guards(scan, local, propagation.input_fit, propagation.output_fit)
     return _strip_history_bounds(scan, history, refuted, local), local
 
 
@@ -391,7 +395,7 @@ def _strip_history_bounds(scan, history, refuted, local):
     # Every actual binding must either be independently refuted in its
     # original role or preserved, including its entire tilted line family.
     final = history[-1]
-    local_roles = {p.role_index for p in local}
+    local_roles = {p.role_index: p for p in local}
     retired = {(x.role_index, x.observation_id) for x in refuted}
     exterior = isinstance(scan, ExteriorStripProtection)
     tapered = isinstance(scan, TaperedScanProtection)
@@ -417,6 +421,7 @@ def _strip_history_bounds(scan, history, refuted, local):
             if len(spans) != 2*len(extents):
                 return ()
             for i, span in enumerate(spans):
+                model_guard = None
                 if tapered and fit.role_bindings[i] is None:
                     # A prediction has no measured position. Both actual
                     # projections and every earlier binding are kept below.
@@ -425,6 +430,8 @@ def _strip_history_bounds(scan, history, refuted, local):
                     # Only the independently reconstructed copy of the
                     # unbound marginal has no physical endpoint of its own.
                     span = observed_extent(fit, i)
+                    if fit.calibrated_nominal_grid_fit_state is None:
+                        model_guard = local_roles[i].stock_guard
                 if tail and not fit.role_bindings[i] and fit.calibrated_nominal_grid_fit_state is None:
                     limit = scan.intervals[i//2][0]
                     lower, upper = max(span.minimum, limit.minimum), min(span.maximum, limit.maximum)
@@ -433,7 +440,14 @@ def _strip_history_bounds(scan, history, refuted, local):
                         return ()
                     span = FiniteInterval(lower, upper)
                 low, high = extents[i//2]
-                low, high = min(low, span.minimum-guard), max(high, span.maximum+guard)
+                if model_guard is not None:
+                    # Never change the native guard, or the new Grid or output
+                    # projection. Only the old model's own pad can be stock.
+                    native = fit.role_bindings[i].full_position_interval_px
+                    low = min(low, span.minimum, native.minimum-guard, model_guard.minimum)
+                    high = max(high, span.maximum, native.maximum+guard, model_guard.maximum)
+                else:
+                    low, high = min(low, span.minimum-guard), max(high, span.maximum+guard)
                 if not -.5 < low < high < scan.source_shape[0]-.5:
                     return ()
                 extents[i//2] = [low, high]

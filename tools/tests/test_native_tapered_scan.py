@@ -10,7 +10,9 @@ from x5crop.formats import FramePhysicalSpec
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
-from x5crop.detection.photo_geometry.native_tapered_scan import _column_ranges, measure_tapered_scan
+from x5crop.detection.photo_geometry.native_tapered_scan import (
+    ThroughStockColumns, _column_ranges, _through_stock, measure_tapered_scan,
+)
 from x5crop.detection.photo_geometry.template_feasible_geometry import project_format_placement
 from x5crop.detection.photo_geometry.template_output import _output_footprint_from_geometry, joint_placement_envelope
 from x5crop.detection.photo_geometry.template_strip_output import (
@@ -143,6 +145,40 @@ class ConnectedScanTest(unittest.TestCase):
         self.assertTrue(strip_witnesses_covered(scan, divider))
         roles.original_witnesses[0] = Box(50, 175, 63, 212), 0
         self.assertFalse(strip_witnesses_covered(scan, divider))
+
+    def test_a_hole_anywhere_in_a_column_keeps_its_whole_pixel_footprint(self):
+        material = np.ones((15, 100), dtype=bool)
+        wall = Row(first=20, material=material, support=Span(19.5, 34.5), original_stock_columns=(5, 95))
+        def observe():
+            return _through_stock(wall, (10, 50, 90))
+        self.assertEqual(observe().prediction_guard(27., 4, True), Span(23., 27.5))
+        self.assertEqual(observe().prediction_guard(27.5, 4, False), Span(26.5, 31.5))
+        material[9, 88] = material[5, 1] = False
+        self.assertEqual(observe().prediction_guard(27., 4, True), Span(23., 29.5))
+        self.assertEqual(observe().prediction_guard(27., 4, False), Span(24.5, 31.))
+        material[11, 0] = False
+        self.assertIsNone(observe().prediction_guard(27., 4, True))
+        material[8, 99] = False
+        self.assertIsNone(observe().prediction_guard(27.5, 4, False))
+        self.assertIsNone(observe().prediction_guard(23., 4, True))
+        wall.original_stock_columns = (10, 90)
+        self.assertIsNone(observe())
+        with self.assertRaises(ValueError):
+            ThroughStockColumns(0, "10?")
+
+    def test_partial_gap_cannot_inherit_another_walls_stock(self):
+        for wall in self.walls:
+            wall.original_stock_columns = (35, 145)
+            wall.support = Span(wall.first-.5, wall.first+len(wall.material)-.5)
+        read, steps = self.measure()
+        columns = read.protection.through_stock
+        self.assertIsNone(columns[0])
+        self.assertEqual(columns[1].first, 290)
+        self.assertEqual(self.measure(read), (read, steps))
+        with self.assertRaises(ValueError):
+            replace(read.protection, through_stock=tuple(reversed(columns)))
+        self.walls[0].material[4, 90] = False
+        self.assertNotEqual(self.measure()[0].protection.through_stock, columns)
 
     def test_original_tilt_and_old_binding_survive_the_loss_of_a_terminal(self):
         scan = self.measure()[0].protection

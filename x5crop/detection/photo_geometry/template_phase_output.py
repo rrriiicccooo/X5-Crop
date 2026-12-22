@@ -592,7 +592,7 @@ def _member_retained_bytes(proof, role_count):
            + proof.width_before_partition.evidence_retained_byte_bound)
         + 4096 * len(proof.optical_original_outputs)
         + (0 if proof.strip_protection is None else 4096 + 1024*len(proof.guarded_optical_intervals)
-           + 512*len(proof.strip_protection.local_coordinates)
+           + 768*len(proof.strip_protection.local_coordinates)
            + 128*sum(len(p) for p in (*proof.strip_protection.alternate_mandatory,
                                       *proof.strip_protection.enclosing_mandatory)))
         + (0 if proof.raster_protection is None else 4096 + 8192 * len(proof.output_footprints)

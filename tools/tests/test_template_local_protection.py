@@ -4,8 +4,13 @@ import unittest
 
 from x5crop.domain import EvidenceState, FiniteInterval as Span, ObservationId as Id
 from x5crop.detection.photo_geometry.model import PositionSource
-from x5crop.detection.photo_geometry.template_local_protection import local_coordinate_proofs, observed_extent
-from x5crop.detection.photo_geometry.template_model import SequenceBindingUse, ordered_template_roles
+from x5crop.detection.photo_geometry.native_tapered_scan import ThroughStockColumns
+from x5crop.detection.photo_geometry.template_local_protection import (
+    LocalCoordinateProof, local_coordinate_proofs, observed_extent, stock_prediction_guards,
+)
+from x5crop.detection.photo_geometry.template_model import (
+    SeparatorRelation, SeparatorRelationKind, SequenceBindingUse, ordered_template_roles,
+)
 from x5crop.detection.photo_geometry.template_native_grid_association import NativeGridConstraintKind as Kind
 from x5crop.detection.photo_geometry.template_phase_model import PhaseCandidateProjectionBasis as Basis
 
@@ -83,6 +88,38 @@ class LocalProtectionTest(unittest.TestCase):
                 self.assertFalse(self.proofs())
                 setattr(fit, field, spans)
         self.assertEqual(len(self.proofs()), 1)
+
+    def test_stock_guard_needs_both_independent_proofs_and_the_same_registered_measured_pair(self):
+        a, b = self.key, Id("right-image-start")
+        row = SeparatorRelation(1, SeparatorRelationKind.NORMAL, Span(-1., 1.), 0.,
+                                Id("material"), a, b, Span(19., 24.), 21.)
+        grid = Row(adjacency_relations=(row,))
+        line = Row(sequence_connection_constraint=None, reference_trace_px=50.)
+        left = Row(observation_id=a, full_position_interval_px=Span(80., 85.), line_evidence=line)
+        right = Row(observation_id=b, full_position_interval_px=Span(107., 110.), line_evidence=line)
+        scan = Row(source_shape=(200, 101), intervals=((Span(4., 86.),), (Span(106., 198.),)),
+                   through_stock=(ThroughStockColumns(87, "1"*19),), guard=4)
+        local = Row(model_role_positions_px=(4., 95., 108., 198.), role_bindings=(None, left, right, None),
+                    calibrated_nominal_grid_fit_state=None)
+        proofs = tuple(LocalCoordinateProof(i, key, Span(78., 115.), Span(60., 140.))
+                       for i, key in ((1, a), (2, b)))
+        def check(items=proofs):
+            return stock_prediction_guards(scan, items, local, grid)[0].stock_guard
+        self.assertEqual(check(), Span(91., 95.5))
+        self.assertIsNone(check(proofs[:1]))
+        for item, field, value in (
+                (grid, "adjacency_relations", (replace(row, next_start_edge_observation_id=Id("alias")),)),
+                (scan, "through_stock", (None,)),
+                (scan, "intervals", ((Span(4., 91.),), (Span(106., 198.),))),
+                (right, "full_position_interval_px", Span(99., 109.)),
+                (local, "calibrated_nominal_grid_fit_state", Row()),
+                (line, "reference_trace_px", 51.),
+                (line, "sequence_connection_constraint", Row())):
+            old = getattr(item, field)
+            setattr(item, field, value)
+            self.assertIsNone(check(), field)
+            setattr(item, field, old)
+        self.assertEqual(check(), Span(91., 95.5))
 
     def test_anchor_alias_prior_binding_or_inferred_role_never_gets_local_receipt(self):
         for item, field, value in (

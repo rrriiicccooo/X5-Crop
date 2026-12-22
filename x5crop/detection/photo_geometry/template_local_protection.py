@@ -1,6 +1,6 @@
 """Separate a copied unbound search range from a directly observed photo coordinate."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from .model import PositionSource
@@ -17,12 +17,14 @@ class LocalCoordinateProof:
     observation_id: ObservationId
     original_prediction: FiniteInterval
     propagated_prediction: FiniteInterval
+    stock_guard: FiniteInterval | None = None
 
     def __post_init__(self):
         if (type(self.role_index) is not int or self.role_index < 0
                 or not isinstance(self.observation_id, ObservationId)
                 or not isinstance(self.original_prediction, FiniteInterval)
-                or not isinstance(self.propagated_prediction, FiniteInterval)):
+                or not isinstance(self.propagated_prediction, FiniteInterval)
+                or self.stock_guard is not None and not isinstance(self.stock_guard, FiniteInterval)):
             raise ValueError("invalid local coordinate identity or search range")
 
     def matches_placement(self, placement):
@@ -134,6 +136,39 @@ def local_coordinate_proofs(history, propagation, phase, width, association):
         if all(f.role_bindings[i] is None for f in other):
             proofs.append(LocalCoordinateProof(i, b.observation_id, prior, projected))
     return tuple(proofs)
+
+
+def stock_prediction_guards(scan, proofs, local, grid):
+    """Only the copied pre-registration center can have a synthetic guard inside a proven wall."""
+    from .template_model import SeparatorRelation
+
+    proved = {p.role_index: p.observation_id for p in proofs}
+    result = []
+    for proof in proofs:
+        i = proof.role_index
+        ordinal = (i+1)//2
+        if not 0 < ordinal < len(scan.intervals) or ordinal > len(grid.adjacency_relations):
+            result.append(proof)
+            continue
+        wall = scan.through_stock[ordinal-1]
+        row = grid.adjacency_relations[ordinal-1]
+        left, right = local.role_bindings[2*ordinal-1:2*ordinal+1]
+        x = local.model_role_positions_px[i]
+        if (wall is not None and local.calibrated_nominal_grid_fit_state is None
+                and isinstance(row, SeparatorRelation) and row.is_measured
+                and row.relation_ordinal == ordinal and row.signed_gap_interval_px.minimum > 0
+                and left is not None and right is not None
+                and proved.get(2*ordinal-1) == row.end_edge_observation_id == left.observation_id
+                and proved.get(2*ordinal) == row.next_start_edge_observation_id == right.observation_id
+                and all(b.line_evidence is not None and b.line_evidence.sequence_connection_constraint is None
+                        and b.line_evidence.reference_trace_px == (scan.source_shape[1]-1)*.5 for b in (left, right))
+                and max(scan.intervals[ordinal-1][0].maximum, left.full_position_interval_px.maximum) < x-scan.guard
+                and min(scan.intervals[ordinal][0].minimum, right.full_position_interval_px.minimum) > x+scan.guard):
+            guard = wall.prediction_guard(x, scan.guard, bool(i%2))
+            if guard is not None:
+                proof = replace(proof, stock_guard=guard)
+        result.append(proof)
+    return tuple(result)
 
 
 def observed_extent(fit, index):
