@@ -71,8 +71,11 @@ class CommonSourceSizeContractTest(unittest.TestCase):
         args = initial, keys, ids, phases, contexts, observations
         proof = prove_common_source_size(*args, compartment_height=height, strip_heights=(height, height))
         self.assertEqual(proof.state, EvidenceState.SUPPORTED)
+        projected = proof.source_geometry.height_state.extent_projection_px()
+        self.assertAlmostEqual(projected.minimum, 239.)
+        self.assertAlmostEqual(projected.maximum, 241.)
         self.assertEqual(proof.placement_source_extents, tuple(
-            (c.source_scan_geometry.width_state.extent_projection_px(), height.height_px) for c in contexts))
+            (c.source_scan_geometry.width_state.extent_projection_px(), projected) for c in contexts))
         with self.assertRaises(ValueError):
             prove_common_source_size(*args, compartment_height=height, strip_heights=(height,))
         with self.assertRaises(ValueError):

@@ -90,7 +90,7 @@ class WholeScanTest(unittest.TestCase):
         self.assertFalse(self.read().grid_limits)
 
     def test_unbound_prediction_keeps_walls_and_never_moves_its_representative(self):
-        grid = Row(optical_compartment_limits=(Span(30., 85.), Span(90., 135.)))
+        grid = Row(optical_compartment_limits=(Span(30., 85.), Span(90., 135.)), paired_advance=None)
         combined = Span(83., 155.)
         self.assertEqual(_unbound_grid_projection(grid, 3, combined, 125.), Span(90., 135.))
         self.assertEqual(_unbound_grid_projection(None, 3, combined, 125.), combined)
