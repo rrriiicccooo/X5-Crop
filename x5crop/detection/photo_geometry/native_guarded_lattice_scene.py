@@ -107,11 +107,13 @@ def _role_transfer(fit, anchor_index, role_index, width):
                           math.fsum((pitch_shift[1], width_shift[1], *(item[1] for item in corrections))))
 
 
-def _anchor_positions(edge, binding, raw):
-    boxes = [(edge.reference_trace_px, edge.full_position_interval_px),
-             (edge.reference_trace_px, edge.effective_full_position_interval_px),
-             (edge.reference_trace_px, binding.full_position_interval_px)]
-    boxes.extend(row for identity in edge.transition_ids if (row := raw.get(identity)) is not None)
+def _anchor_positions(edge, binding, raw, *, include_positions=True):
+    boxes = []
+    if include_positions:
+        boxes.extend(((edge.reference_trace_px, edge.full_position_interval_px),
+                      (edge.reference_trace_px, edge.effective_full_position_interval_px),
+                      (edge.reference_trace_px, binding.full_position_interval_px)))
+        boxes.extend(row for identity in edge.transition_ids if (row := raw.get(identity)) is not None)
     maximum_slope = 0.
     angles = edge.full_direction_interval_degrees
     if angles is not None:
@@ -122,15 +124,17 @@ def _anchor_positions(edge, binding, raw):
     line = binding.line_evidence
     if line is not None:
         offset = line.physical_position_offset_px
-        boxes.append((line.reference_trace_px, FiniteInterval(
-            binding.full_position_interval_px.minimum + min(0., offset.minimum),
-            binding.full_position_interval_px.maximum + max(0., offset.maximum))))
+        if include_positions:
+            boxes.append((line.reference_trace_px, FiniteInterval(
+                binding.full_position_interval_px.minimum + min(0., offset.minimum),
+                binding.full_position_interval_px.maximum + max(0., offset.maximum))))
         region = line.effective_physical_line_region
         if region is not None:
             positions, slopes = zip(*region.vertices, strict=True)
             maximum_slope = max(maximum_slope, *map(abs, slopes))
-            boxes.append((region.reference_trace_px, FiniteInterval(min(positions) + min(0., offset.minimum),
-                                                                    max(positions) + max(0., offset.maximum))))
+            if include_positions:
+                boxes.append((region.reference_trace_px, FiniteInterval(min(positions) + min(0., offset.minimum),
+                                                                        max(positions) + max(0., offset.maximum))))
     return boxes, maximum_slope
 
 

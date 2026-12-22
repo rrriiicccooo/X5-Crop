@@ -42,10 +42,10 @@ def _inside_photo(index, direction, model, contact, guard):
     return model.minimum-guard-1e-7 > contact.maximum
 
 
-def _registered(fits, raw, edges, reference, *, isolated_role=None):
+def _registered(fits, raw, edges, reference, *, isolated_role=None, position_roles=None):
     plans = []
     slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
-    for fit in fits:
+    for version, fit in enumerate(fits):
         group = []
         for index, binding in enumerate(fit.role_bindings):
             if binding is None:
@@ -64,14 +64,18 @@ def _registered(fits, raw, edges, reference, *, isolated_role=None):
                                              or edge.sequence_connection_constraint is not None
                                              or any(k not in raw for k in edge.transition_ids))):
                 return None
-            originals = _anchor_positions(edge, binding, raw)
+            # Keep every binding validation and angular veto. A transverse
+            # projection consumes positions of its own persistent role only.
+            needed = position_roles is None or index in position_roles[version]
+            originals = _anchor_positions(edge, binding, raw, include_positions=needed)
             if originals is None:
                 return None
             locations, tangent = originals
             positions, slopes = zip(*edge.physical_line_region.vertices, strict=True)
-            locations.append((reference, FiniteInterval(min(positions), max(positions))))
-            if edge.position_protection_interval_px is not None:
-                locations.append((reference, edge.position_protection_interval_px))
+            if needed:
+                locations.append((reference, FiniteInterval(min(positions), max(positions))))
+                if edge.position_protection_interval_px is not None:
+                    locations.append((reference, edge.position_protection_interval_px))
             offset_lo = offset_hi = 0.
             line = binding.line_evidence
             if line is not None:
@@ -284,7 +288,7 @@ def _wall_witnesses(group, edge, roles):
     return tuple(r for r in group if r.verified and r.trace in edge.trace_coordinates_px)
 
 
-def _may_miss_projected_cell(edge, fits, index, ray, raw, direction, reach, guard):
+def _original_envelope(edge, fits, index, raw):
     # These same unshifted peaks and model ranges occur in every successful
     # registration below. Offsets include zero and the final slope can only
     # grow. A single possible overlap is enough to skip the full rebuild.
@@ -297,7 +301,12 @@ def _may_miss_projected_cell(edge, fits, index, ray, raw, direction, reach, guar
         for fit in fits:
             yield reference, fit.model_full_role_intervals_px[index]
     slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
-    projection = project_cell_box(_angular_envelope(positions(), slope), slope, ray.cell)
+    return _angular_envelope(positions(), slope), slope
+
+
+def _may_miss_projected_cell(edge, fits, index, ray, raw, direction, reach, guard, *, prepared=None):
+    bounds, slope = prepared if prepared is not None else _original_envelope(edge, fits, index, raw)
+    projection = project_cell_box(bounds, slope, ray.cell)
     return _misses_cell(index, direction, ray.cell, projection, reach, guard)
 
 
@@ -334,6 +343,7 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
     reach = width/math.cos(math.radians(SPEC.maximum_measurable_line_angle_degrees))
     texture = getattr(optical, 'paired_texture', None) if projected and chains is projected else None
     measured = getattr(texture, 'projected_width', None)
+    scene = getattr(texture, 'connected_scene', None)
     ends = {}
     if (direction == 1 and measured is not None and measured.evidence is not None
             and measured.evidence.source_id == divider.source_id and measured.evidence.lane_id == divider.lane_id):
@@ -366,6 +376,13 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
             extra += _wall_witnesses(extensions[ordinal], edges.get(binding.observation_id), divider.roles)
         if index in ends:
             extra += ends[index][1]
+        if scene is not None and direction == 1 and index == (2*count-1 if scene.high else 0):
+            charge = 64*len(scene.sites)*(1+len(fits))
+            if work+charge > limit:
+                return None, work
+            work += charge
+            extra += scene.sites
+        prepared = None
         for ray in (chains[0][ordinal], chains[1][ordinal], *extra):
             if all(_misses_cell(index, direction, ray.cell, f.model_full_role_intervals_px[index],
                                 reach, guard) for f in fits):
@@ -373,12 +390,15 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
                     edge = edges.get(binding.observation_id)
                     if edge is None:
                         continue
-                    charge = 64*(1+len(edge.transition_ids)+len(fits))
+                    charge = 64*(1+len(edge.transition_ids)+len(fits)) if prepared is None else 64
                     if work+charge > limit:
                         return None, work
                     work += charge
-                    if not _may_miss_projected_cell(edge, fits, index, ray, divider.roles.positions_by_transition,
-                                                    direction, reach, guard):
+                    raw = divider.roles.positions_by_transition
+                    if prepared is None:
+                        prepared = _original_envelope(edge, fits, index, raw)
+                    if not _may_miss_projected_cell(edge, fits, index, ray, raw, direction, reach, guard,
+                                                    prepared=prepared):
                         continue
                 candidates.append((index, binding.observation_id, ray))
     if not candidates:
@@ -389,13 +409,21 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
         return None, work
     # Register and enclose each anchor once, even when several original
     # cells challenge the same role. Project the entire envelope at each cell.
-    cost = 256*sites+128*len(candidates)
+    roles = frozenset(i for i, _, _ in candidates)
+    # An unchanged binding has identical native positions and offsets.
+    # Each version still contributes its own model interval and slope.
+    needed = (roles, *(frozenset(i for i in roles if f.role_bindings[i] != fits[0].role_bindings[i])
+                       for f in fits[1:]))
+    located = _registration_sites(tuple(f.role_bindings[i] for f, group in zip(fits, needed, strict=True)
+                                        for i in group), edges)
+    cost = 32*(sites-located)+256*located+128*len(candidates)
     if work+cost > limit:
         return None, work
     work += cost
     reference = (divider.source_shape[1]-1)*.5
     isolated = _single_wall_anchor(fits, candidates, extensions)
-    registered = _registered(fits, divider.roles.positions_by_transition, edges, reference, isolated_role=isolated)
+    registered = _registered(fits, divider.roles.positions_by_transition, edges, reference,
+                             isolated_role=isolated, position_roles=needed)
     if registered is None:
         return None, work
     plans, slope = registered

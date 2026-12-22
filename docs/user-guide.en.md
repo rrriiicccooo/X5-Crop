@@ -152,6 +152,8 @@ near the gaps to avoid assigning part of the first or last photo to its neighbor
 If a wide stretch of unexposed film precedes the first photo, X5 Crop checks whether it spans the strip
 and verifies photo order to distinguish marks on the leader from the first image. Your count and blank
 frames stay unchanged.
+For a tilted photo at either end, X5 Crop can follow continuous image detail across the strip to check
+whether a proposed edge would cut off a corner.
 When a gap narrows and disappears, X5 Crop checks the film base and both photos where the gap is still
 visible. It can then rule out layouts that swap the end of one photo with the start of the next.
 It also checks for continuous film base at both ends to avoid mistaking the scanner background for a photo edge.

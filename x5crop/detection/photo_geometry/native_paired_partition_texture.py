@@ -23,6 +23,7 @@ from .native_paired_terminal import PairedTerminalRead, measure_paired_terminals
 from .native_projected_band import ProjectedBandRead, measure_projected_band
 from .native_projected_ends import ProjectedEndRead, measure_projected_ends
 from .native_projected_height import ProjectedHeightRead, measure_projected_height
+from .native_projected_scene import ConnectedSceneRead, measure_connected_scene
 from .native_projected_width import ProjectedWidthRead, measure_projected_width
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
 
@@ -125,9 +126,20 @@ class PairedPartitionTexture:
     projected_height: ProjectedHeightRead | None = None
     projected_band: ProjectedBandRead | None = None
     projected_width: ProjectedWidthRead | None = None
+    connected_scene: ConnectedSceneRead | None = None
 
     def __post_init__(self):
         additional = self.projected_ends
+        if self.connected_scene is not None:
+            read = self.connected_scene
+            if (additional is None or not additional.chains or additional.high != read.high
+                    or self.projected_band is None or self.projected_band.columns is None):
+                raise ValueError("a transverse scene requires both end orders and a continuous field")
+            anchor = additional.chains[1][-1 if read.high else 0]
+            if (any(r.scene_parent_id != anchor.scene_parent_id for r in read.sites)
+                    or read.field.top != anchor.cell.top or read.field.bottom != anchor.cell.bottom
+                    or not read.field.left <= anchor.cell.left < anchor.cell.right <= read.field.right):
+                raise ValueError("a transverse scene cannot move the measured cell or change its parent")
         if self.projected_width is not None:
             band = self.projected_band
             if (band is None or band.columns is None
@@ -573,6 +585,9 @@ def measure_paired_partition_texture(source, shape, query, occupancy, inventory,
                         width = measure_projected_width(source, shape, query, template, result, walls, blocks,
                             planes, stock_limit, limits, work, None if replay is None else replay.projected_width)
                         result = replace(result, projected_width=width)
+                        scene = measure_connected_scene(source, query, result, planes, stock_limit, limits, work,
+                            None if replay is None else replay.connected_scene)
+                        result = replace(result, connected_scene=scene)
         if source is None and result != replay:
             raise ValueError("original strip lost a regional scene or separation chain")
         return result
