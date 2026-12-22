@@ -12,6 +12,8 @@ from .model import (
 from .native_aperture_raster import _material_bands
 from .native_aperture_rim import NativeRimHeightRead
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
+from .native_closing_scenes import measure_closing_scenes
+from .native_closing_stock import ClosingStockContact, closing_contact
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_film_material import _distance, _strict_interior_windows
 from .native_guarded_scene_rays import GuardedSceneRay
@@ -38,8 +40,12 @@ class TaperedGap:
     paired_bounds: tuple[tuple[int, FiniteInterval], ...]
     line_bounds: tuple[tuple[float, FiniteInterval], ...]
     shared: FiniteInterval
+    closing: ClosingStockContact | None = None
 
     def __post_init__(self):
+        if (self.closing is not None and (len(self.closing.reference.windows) != len(self.cores)
+                or self.closing.missing_trace not in {t for t, _ in self.paired_bounds})):
+            raise ValueError("closing component lost its paired stock walls or open end")
         if (not 1 <= self.ordinal <= len(self.cores)+1 or len(self.cores) < 2
                 or len(self.band_ids) != 2 or len(set(self.band_ids)) != 2 or not self.original_rgb_hex
                 or any(a >= b for a, b in self.cores)
@@ -60,6 +66,8 @@ class TaperedGap:
         return len(self.paired_bounds)+len(self.line_bounds)
 
     def extent(self, transverse, first, last):
+        if self.closing is not None:
+            return self.shared
         return _shared_extent(self.paired_bounds, self.line_bounds, transverse, first, last)
 
     def at_trace(self, trace):
@@ -85,12 +93,13 @@ class TaperedStockRead:
         n = len(self.gap.cores)+2
         local, broad, short = self.kernels
         sites = tuple(r for row in (*self.chains, *self.flanks) for r in row)
-        if (len(self.anchors) != n-2 or len(self.chains) != 2 or len(self.original_cells) < 2*n
+        closing = self.gap.closing is not None
+        if (len(self.anchors) != n-2 or len(self.chains) != 2 or len(self.original_cells) < (n if closing else 2*n)
                 or not 0 < short < local < broad
                 or any(len(a.sides) != 2 or not low-.5 <= a.support.minimum < a.support.maximum <= past-.5
                        for a, (low, past) in zip(self.anchors, self.gap.cores, strict=True))
-                or len(self.flanks) != n or self.flanks[0] or self.flanks[-1]
-                or any(len(group) > 2 for group in self.flanks)
+                or len(self.flanks) != n or not closing and (self.flanks[0] or self.flanks[-1])
+                or any(len(group) > (1 if closing else 2) for group in self.flanks)
                 or any(r.ordinal != i or not r.separate_from_stock
                        for i, group in enumerate(self.flanks, 1) for r in group)
                 or any(tuple(r.ordinal for r in row) != tuple(range(1, n+1)) for row in self.chains)
@@ -103,6 +112,8 @@ class TaperedStockRead:
                        or any(item.origin.ordinal != i for item in group)
                        for i, group in enumerate(self.wall_scenes, 1))):
             raise ValueError("wall texture needs two actual neighboring separators")
+        if closing and (self.faces is not None or self.wall_scenes):
+            raise ValueError("a closing component cannot assign a face or a wall tip")
         if self.faces is not None and self.faces.traces != tuple(t for t, _ in self.gap.paired_bounds):
             raise ValueError("partial divider color check must include every measured pair")
         advance = self.paired_advance
@@ -251,7 +262,7 @@ def _original_bounds(records, edges, raw, domain):
 
 
 def measure_tapered_gap(source, shape, query, template, runs, windows, stock, bands, edges, raw,
-                        local, short, maximum_gap, work, replay):
+                        local, short, maximum_gap, work, replay, *, paired=None):
     """Only one longer interval may remain, with one direct pair and its aggregate measurement."""
     n = template.count
     if n < 4 or len(runs) != n-2 or template.direction != 1:
@@ -288,13 +299,21 @@ def measure_tapered_gap(source, shape, query, template, runs, windows, stock, ba
         values = _read_rgb(replay.gap.original_rgb_hex, (size,))
     else:
         values = np.concatenate([source[a:z, t] for _, _, t, a, z in rows])
+    closing = None
+    if paired is not None:
+        broad = SPEC.broad_material_window_px(query.boundary_axis_scale_px_per_mm.maximum)
+        if max(z for _, _, _, _, z in rows)+broad > shape[0]:
+            return None
+        closing = closing_contact(source, query, rows, records, values, paired, broad, work, replay)
+        if closing is None:
+            return None
     hull = np.asarray(stock.planes)
     limits, seen = {}, {}
     offset = 0
     for left, right, t, a, z in rows:
         patch = values[offset:offset+z-a]
         offset += z-a
-        if (_distance(np.median(patch, axis=0)[None], hull)[0] != 0
+        if closing is None and (_distance(np.median(patch, axis=0)[None], hull)[0] != 0
                 or not np.any(_distance(patch, hull) == 0)):
             return None
         if t in seen:
@@ -316,9 +335,15 @@ def measure_tapered_gap(source, shape, query, template, runs, windows, stock, ba
         return None
     original = tuple((t, _original_bounds(records, edges, raw, FiniteInterval.exact(t))) for t in traces)
     shared = _shared_extent(bounds, original, shape[1])
+    if closing is not None:
+        # A raw peak at the open end cannot shorten the projection of the last intact pair.
+        intact = tuple(row for row in bounds if row[0] != closing.missing_trace)
+        extended = _shared_extent(intact, original, shape[1])
+        shared = FiniteInterval(min(shared.minimum, extended.minimum), max(shared.maximum, extended.maximum))
     if not start < shared.minimum < shared.maximum < stop or shared.maximum-shared.minimum > maximum_gap:
         return None
-    return TaperedGap(ordinal, cores, tuple(b.observation_id for b in records), _rgb_bytes(values), bounds, original, shared)
+    return TaperedGap(ordinal, cores, tuple(b.observation_id for b in records), _rgb_bytes(values), bounds,
+                      original, shared, closing)
 
 
 def split_tapered_interval(geometry, gap, cells, transverse, work):
@@ -391,9 +416,17 @@ def _separate_from_neighbor(ray, chains, ordinal, width, guard, transverse):
 
 def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap, walls, blocks,
                            inventory, kernels, maximum_gap, work, replay, *, bands, edges, raw, measurements,
-                           cross_traces, partition):
+                           cross_traces, partition, all_colors=None):
     """Spread the search across the strip. Neither search centers nor a chain alone can assign an edge."""
     count, width = template.count, template.frame_width_px.minimum
+    if gap.closing is not None:
+        measured = measure_closing_scenes(source, shape, query, occupancy, template, gap, walls, blocks,
+                                          stock, all_colors, kernels, maximum_gap, work, replay, inventory.original_medians)
+        if measured is None:
+            return None
+        samples, chains, later = measured
+        anchors = tuple(StockRailAnchor(w.support, w.sides) for w in walls)
+        return TaperedStockRead(gap, samples, chains, anchors, kernels, later, (), None)
     start = gap.cores[0][0]-width*(1+int(gap.ordinal == 1))
     stop = gap.cores[-1][1]+width*(1+int(gap.ordinal == count-1))
     step = (stop-start)/(count-1)
