@@ -53,6 +53,7 @@ from .native_partition_anchor import (
 from .native_terminal_content import NativeSceneRoleRefutation, NativeTerminalRoleRefutation
 from .native_paired_roles import (
     DividerSpanConflict, OriginalTraceWidthCrossing, PairedExteriorConflict, PairedInteriorWidthConflict,
+    projected_end_span_conflict,
 )
 from .native_signed_stock_crossing import RegisteredWallCrossing, SignedStockCrossing
 from .native_terminal_stock_protection import TerminalStockRoleRefutation, terminal_stock_role_conflicts
@@ -623,6 +624,7 @@ def _member_retained_bytes(proof, role_count):
               and isinstance(item.crossing, OriginalTraceWidthCrossing)
               else 4096 if isinstance(item, PairedInteriorWidthConflict)
               and isinstance(item.crossing, (SignedStockCrossing, RegisteredWallCrossing))
+              else 4096 if isinstance(item, DividerSpanConflict) and item.wall_neighbors
               else 1024 for item in proof.compartment_role_conflicts
               if isinstance(item, (PairedExteriorConflict, PairedInteriorWidthConflict, DividerSpanConflict)))
         + (0 if proof.native_photo_output is None else proof.native_photo_output.work.retained_byte_bound))
@@ -1591,6 +1593,10 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                     return conflicts, spent
             contradiction, charge = refute_guarded_bound_roles(bound_partition, variants, raw_edges,
                 transition_guard_px=transition_guard, work_limit=work_limit - spent, baseline=baseline)
+            if contradiction is None and connected is not None and connected.paired_texture is not None:
+                spent += charge
+                contradiction, charge = projected_end_span_conflict(bound_partition, variants, raw_edges,
+                                                                    transition_guard, work_limit-spent)
             if (contradiction is None and departure_partition is bound_partition
                     and (maximum_photo_support_temporary_bytes is None
                          or pair_scratch(bound_partition) <= maximum_photo_support_temporary_bytes)):

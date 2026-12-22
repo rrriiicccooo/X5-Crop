@@ -120,7 +120,8 @@ fixed crop preserves the entire photo. If you request fewer frames than the hold
 margin may include part of an earlier exposure. X5 Crop checks each detail crossing the leading crop edge.
 If any of it could belong to the first requested photo, the whole scan goes to review.
 If there is a long stretch of spare film at either end, the program checks photo order using image detail on both
-sides of the dividers and the distance between those details. It can rule out an edge that leaves too little room
+sides of the dividers and the distance between those details. It can rule out a proposed edge if even the widest
+photo at the maximum tilt would miss detail next to the divider. It can also rule out an edge that leaves too little room
 for a complete interior photo. It can also check dimensions against complete photos, trace the visible area
 column by column, and verify a slanted cut in the spare film. Even when a local edge is unclear, automatic
 output is possible if the same fixed-size crops preserve every photo under all remaining alignments and

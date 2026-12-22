@@ -1,6 +1,6 @@
 """Test registered photo roles against stock walls independently located in the original raster."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 from ...domain import Box, FiniteInterval, ObservationId
@@ -513,6 +513,7 @@ class DividerSpanConflict:
     opposite_extent_px: FiniteInterval
     guard_px: int
     witnesses: tuple[tuple[Box, ObservationId], ...]
+    wall_neighbors: tuple[tuple[Box, ObservationId], ...] = ()
 
     def __post_init__(self):
         if (self.role_index < 0 or not isinstance(self.observation_id, ObservationId) or self.guard_px <= 0
@@ -522,6 +523,13 @@ class DividerSpanConflict:
                            if self.increasing else self.opposite_extent_px.minimum - self.guard_px - 1e-7 > box.bottom - .5
                            for box, _ in self.witnesses)):
             raise ValueError("all three scenes must be beyond the entire opposing photo edge")
+        if self.wall_neighbors:
+            left, right = ((self.witnesses, self.wall_neighbors) if self.increasing else
+                           (self.wall_neighbors, self.witnesses))
+            if (len(right) != len(left)
+                    or len({key for _, key in (*left, *right)}) != 2*len(left)
+                    or max(b.bottom for b, _ in left) >= min(b.top for b, _ in right)):
+                raise ValueError("a projected end needs separate original patches on both sides of its wall")
 
 
 def divider_span_conflict(roles, variants, edges, edge, index, witnesses, guard, work_limit):
@@ -612,3 +620,85 @@ def divider_span_conflict(roles, variants, edges, edge, index, witnesses, guard,
                extent.minimum - guard - 1e-7 > box.bottom - .5 for box, _ in witnesses):
         return None, cost
     return DividerSpanConflict(index, identity, increasing, extent, guard, witnesses), cost
+
+
+def _wall_scene_rows(parts, rays, high, transverse, minimum_width, guard):
+    """Keep whole patches inside the near-photo band, on both sides of every measured ray."""
+    left, right = parts[-2:] if high else parts[:2]
+    traces = tuple(t for t, _ in left.original_trace_bounds)
+    if (not traces or traces != tuple(t for t, _ in right.original_trace_bounds)
+            or any(t >= u for t, u in zip(traces, traces[1:]))):
+        return ()
+    ends = [left.source_normal_extent_px.maximum, *(b.maximum for _, b in left.original_trace_bounds)]
+    starts = [right.source_normal_extent_px.minimum, *(b.minimum for _, b in right.original_trace_bounds)]
+    if max(ends) >= min(starts):
+        return ()
+    reach = minimum_width - transverse * math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees)) - guard
+    windows = ((max(ends)-reach, min(ends)-guard), (max(starts)+guard, min(starts)+reach))
+    rows = ({}, {})
+    registered = set(traces)
+    for ray in rays:
+        side = ray.ordinal-left.ordinal
+        if side not in (0, 1) or not ray.separate_from_stock or ray.trace not in registered:
+            continue
+        box = ray.cell
+        a, b = windows[side]
+        if not (a < box.top-.5 < box.bottom-.5 < b
+                and traces[0] <= box.left <= ray.trace < box.right <= traces[-1]+1
+                and ray.region == spatial_support_region_index((traces[0], traces[-1]), ray.trace)):
+            continue
+        # Nearest complete cell to the wall. Never search by candidate position.
+        previous = rows[side].get(ray.region)
+        if previous is None or (box.bottom < previous[0].bottom if side else box.top > previous[0].top):
+            rows[side][ray.region] = (box, ray.scene_parent_id)
+    n = SPATIAL_SUPPORT_REGION_COUNT
+    if any(len(row) != n for row in rows) or len({k for row in rows for _, k in row.values()}) != 2*n:
+        return ()
+    return tuple(tuple(row[i] for i in range(n)) for row in rows)
+
+
+def projected_end_span_conflict(divider, variants, edges, guard, work_limit):
+    """Even the widest photo from this persistent anchor must reach the wall-side image."""
+    optical = divider.connected_optical
+    texture = None if optical is None else optical.paired_texture
+    if texture is None or not texture.projected_chain or not variants or guard <= 0:
+        return None, 0
+    roles = divider.roles
+    parts = roles.compartments
+    count = len(parts)
+    spent = 64 + 16*len(variants)
+    if spent > work_limit:
+        return None, 0
+    if (count < 3 or len(texture.projected_chain) != count or not optical.paired_origins
+            or not roles.paired_scene_parents or roles.divider_scene_pairs or divider.partition.unassigned
+            or any(f.template.direction != roles.direction or f.template.count != count
+                   or f.adjacency_relations for f in variants)):
+        return None, spent
+    minimum = min(f.template.frame_width_px.minimum for f in variants)
+    for index in (0, 2*count-1):
+        b = variants[0].role_bindings[index]
+        if b is None or b.use != SequenceBindingUse.PHASE_ANCHOR:
+            continue
+        edge = edges.get(b.observation_id)
+        if edge is None or edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE:
+            continue
+        high = bool(index) == (roles.direction > 0)
+        part = parts[-1 if high else 0]
+        # Cheap necessary condition. Only the complete envelope below can reject a member.
+        width = variants[0].template.frame_width_px.maximum
+        if (edge.full_position_interval_px.minimum-width-guard <= part.source_normal_extent_px.minimum if high
+                else edge.full_position_interval_px.maximum+width+guard >= part.source_normal_extent_px.maximum):
+            continue
+        pair = parts[-2:] if high else parts[:2]
+        charge = 512 + 48*(len(texture.confirmed)+sum(len(p.original_trace_bounds) for p in pair))
+        if charge > work_limit-spent:
+            return None, spent
+        spent += charge
+        rows = _wall_scene_rows(parts, texture.confirmed, high, divider.source_shape[1], minimum, guard)
+        if rows:
+            fact, cost = divider_span_conflict(roles, variants, edges, edge, index, rows[int(high)], guard,
+                                               work_limit-spent)
+            spent += cost
+            if fact is not None:
+                return replace(fact, wall_neighbors=rows[int(not high)]), spent
+    return None, spent

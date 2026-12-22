@@ -14,6 +14,7 @@ from x5crop.detection.photo_geometry.native_partition_anchor import refute_parti
 from x5crop.detection.photo_geometry.native_paired_roles import (
     DividerScenePair, DividerSpanConflict, InteriorSceneSideRead,
     PairedExteriorConflict, PairedInteriorWidthConflict, PairedScannerBoundary, paired_scene_parents,
+    projected_end_span_conflict,
 )
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
 from x5crop.detection.photo_geometry.template_model import ContactRelation, SequenceBindingUse
@@ -203,6 +204,83 @@ class PairedRoleTest(unittest.TestCase):
             self.assertFalse(self.check(fit, enlarged, roles=roles)[0])
             fit.pitch_fit.frame_width_px = PositiveInterval(100., 168.)
             self.assertFalse(self.check(fit, roles=roles)[0])
+
+    def projected_end(self, direction=1, high=False):
+        def part(i, span):
+            value = FiniteInterval(*span)
+            return NativeMaterialCompartment(i, value, tuple((t, value) for t in self.traces), ())
+
+        bounds = ((0., 365.), (385., 490.), (510., 660.)) if not high else (
+            (0., 110.), (130., 300.), (320., 660.))
+        parts = tuple(part(i, span) for i, span in enumerate(bounds, 1))
+        rows = (350, 400, 550) if not high else (80, 280, 340)
+        rays = tuple(Record(**vars(r), cell=Box(r.trace, rows[r.ordinal-1], r.trace+1, rows[r.ordinal-1]+3))
+                     for r in self.rays)
+        texture = Record(confirmed=rays, projected_chain=tuple(r.scene_parent_id for r in rays[::3]))
+        span = FiniteInterval(515., 525.) if high else self.extent
+        positions = tuple((key, t, span) for key, t, _ in self.positions)
+        owner = Record(roles=replace(self.roles, direction=direction, compartments=parts, raw_position_records=positions),
+                       source_shape=(700, 40), edge=self.edge,
+                       connected_optical=Record(paired_texture=texture, paired_origins=(ObservationId("stock"),)),
+                       partition=Record(unassigned=()))
+        fit = self.fit(direction=direction, index=5 if high else 0)
+        if high:
+            owner.edge = Record(**vars(self.edge))
+            binding = next(b for b in fit.role_bindings if b is not None)
+            binding.line_evidence = Record(**vars(self.line))
+            binding.line_evidence.physical_line_region = PhysicalLineRegion(20., ((520., 0.),))
+            owner.edge.physical_line_region = binding.line_evidence.physical_line_region
+            owner.edge.full_position_interval_px = owner.edge.effective_full_position_interval_px = span
+            owner.edge.canonical_position_px = 520.
+            binding.full_position_interval_px = span
+        fit.model_full_role_intervals_px = (span,)*6
+        fit.pitch_fit = Record(frame_width_px=fit.template.frame_width_px)
+        return owner, fit
+
+    def projected_check(self, owner, *fits, limit=100000):
+        return projected_end_span_conflict(owner, fits, {self.key: owner.edge}, 5, limit)
+
+    def test_end_span_uses_both_wall_sides_in_either_direction_and_has_a_hard_work_limit(self):
+        for sign in (1, -1):
+            for high in (False, True):
+                owner, fit = self.projected_end(sign, high)
+                fact, spent = self.projected_check(owner, fit, fit)
+                self.assertIsInstance(fact, DividerSpanConflict)
+                self.assertEqual(fact.increasing, not high)
+                self.assertEqual(len(fact.wall_neighbors), 3)
+                with self.assertRaises(ValueError):
+                    replace(fact, wall_neighbors=fact.witnesses)
+                self.assertFalse(self.projected_check(owner, fit, fit, limit=spent-1)[0])
+                changed = Record(**vars(fit))
+                changed.model_full_role_intervals_px = (FiniteInterval(0., 350.),)*6
+                self.assertFalse(self.projected_check(owner, fit, changed)[0])
+                changed = Record(**vars(fit))
+                changed.adjacency_relations = (object(),)
+                self.assertFalse(self.projected_check(owner, fit, changed)[0])
+
+    def test_projected_order_alone_never_proves_the_outward_anchor_wrong(self):
+        owner, fit = self.projected_end()
+        texture = owner.connected_optical.paired_texture
+        rays = texture.confirmed
+        for skip in range(6):
+            texture.confirmed = rays[:skip]+rays[skip+1:]
+            self.assertFalse(self.projected_check(owner, fit)[0])
+        texture.confirmed = rays
+        owner.partition.unassigned = (object(),)
+        self.assertFalse(self.projected_check(owner, fit)[0])
+        owner.partition.unassigned = ()
+        owner.roles = replace(owner.roles, raw_position_records=self.positions[:-1])
+        self.assertFalse(self.projected_check(owner, fit)[0])
+        owner.roles = replace(owner.roles, raw_position_records=self.positions)
+        self.assertTrue(self.projected_check(owner, fit)[0])
+        rays[0].cell = Box(10, 359, 11, 362)
+        self.assertFalse(self.projected_check(owner, fit)[0])
+        rays[0].cell = Box(10, 350, 11, 353)
+        rays[0].scene_parent_id = rays[3].scene_parent_id
+        self.assertFalse(self.projected_check(owner, fit)[0])
+        rays[0].scene_parent_id = self.rays[0].scene_parent_id
+        texture.projected_chain = ()
+        self.assertFalse(self.projected_check(owner, fit)[0])
 
     def test_complete_interiors_only_in_both_source_directions(self):
         for sign, expected in ((1, 3), (-1, 2)):

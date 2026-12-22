@@ -217,16 +217,19 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
     from x5crop.detection.photo_geometry.native_stripe_width import StripeSceneConflict, refute_stripe_start
     from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
     from x5crop.detection.photo_geometry.native_paired_roles import (
+        DividerSpanConflict, projected_end_span_conflict,
         PairedExteriorConflict, PairedInteriorWidthConflict, interior_width_conflict,
         paired_scanner_boundaries, registered_exterior_conflict,
     )
 
-    claims = [(member, item) for member in proof.members for item in member.compartment_role_conflicts
-              if isinstance(item, (PairedExteriorConflict, PairedInteriorWidthConflict, StripeSceneConflict))]
-    if not claims:
-        return
     optical = None if divider is None else divider.connected_optical
     texture = None if optical is None else optical.paired_texture
+    claims = [(member, item) for member in proof.members for item in member.compartment_role_conflicts
+              if isinstance(item, (PairedExteriorConflict, PairedInteriorWidthConflict, StripeSceneConflict))
+              or isinstance(item, DividerSpanConflict) and (item.wall_neighbors or
+                  texture is not None and texture.projected_chain and not divider.roles.divider_scene_pairs)]
+    if not claims:
+        return
     registered = getattr(divider, "registered_texture", None)
     if texture is not None:
         reads = texture.terminal_reads
@@ -244,12 +247,26 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
         reads = ()
     sources = {(scope.scope_id, row.record_ordinal): row for scope in proof.scopes for row in scope.members}
     wanted = {item.observation_id for _, item in claims}
+    for member, item in claims:
+        if isinstance(item, DividerSpanConflict):
+            if width_scale is None or texture is None or not texture.projected_chain or not item.wall_neighbors:
+                raise ValueError("end span lost its projected order, original patches or physical scale")
+            # The other side may have been removed later. Replay both ends
+            # in source order with every actual binding, including retirees.
+            fits = _recorded_role_variants(sources[member.scope_id, member.record_ordinal], member)
+            wanted.update(b.observation_id for fit in fits
+                          for b in (*fit.role_bindings[:2], *fit.role_bindings[-2:]) if b is not None)
     edges = {row["observation_id"]: read_proof(row, BoundaryEdgeObservation)
              for row in original_edges if row["observation_id"] in wanted}
     for member, claim in claims:
         parent = sources[member.scope_id, member.record_ordinal]
         fits = _recorded_role_variants(parent, member)
         limit = member.work.native_compartment_check_work_units
+        if isinstance(claim, DividerSpanConflict):
+            expected, _ = projected_end_span_conflict(divider, fits, edges, spec.local_window_px(width_scale)//2, limit)
+            if claim != expected:
+                raise ValueError("end span changed the maximum physical reach or either side of the wall")
+            continue
         if isinstance(claim, StripeSceneConflict):
             if width_scale is None or texture is None:
                 raise ValueError("leading edge lost its native scale or scene")
