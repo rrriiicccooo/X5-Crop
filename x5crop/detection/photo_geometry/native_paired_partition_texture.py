@@ -20,6 +20,7 @@ from .native_guarded_scene_rays import GuardedSceneRay, _interior_scene_plan, _r
 from .native_optical_compartments import optical_compartment_kernels
 from .native_paired_exterior import projected_texture
 from .native_paired_terminal import PairedTerminalRead, measure_paired_terminals
+from .native_projected_ends import ProjectedEndRead, measure_projected_ends
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
 
 
@@ -117,8 +118,14 @@ class PairedPartitionTexture:
     strip_samples: tuple[str, ...] = ()
     strip_chains: tuple[tuple[ObservationId, ...], ...] = ()
     strip_chain_sites: tuple[tuple[int, ...], ...] = ()
+    projected_ends: ProjectedEndRead | None = None
 
     def __post_init__(self):
+        additional = self.projected_ends
+        if additional is not None and (not self.projected_chain or len(self.ends) != 2
+                or self.ends[int(additional.high)].exterior_edge is not None
+                or self.ends[int(not additional.high)].exterior_edge is None):
+            raise ValueError("a follow-up read needs exactly one unregistered scanner end")
         if (len(self.ends) not in (0, 2) or not (self.original_cells or self.ends)
                 or len(self.confirmed) > len(self.original_cells) + len(self.strip_samples)
                 or len(self.links) > len(self.original_cells)
@@ -161,6 +168,14 @@ class PairedPartitionTexture:
                     or any(by_parent.get(key) != i for i, key in enumerate(self.projected_chain, 1))
                     or not _parents(self.confirmed, count)):
                 raise ValueError("projected photo order lost separate scenes or acquired scanner authority")
+            if additional is not None and additional.chains:
+                first, second = additional.chains
+                original = {r.scene_parent_id: r for r in self.confirmed}
+                if (first != tuple(original[key] for key in self.projected_chain)
+                        or any(r != original.get(r.scene_parent_id) for r in second[1:-1])
+                        or any(r.scene_parent_id in original for r in (second[0], second[-1]))
+                        or additional.exterior_id == self.ends[int(not additional.high)].exterior_edge):
+                    raise ValueError("independent order changed an original cell or reused an endpoint")
         if self.regional_chains:
             count = len(self.regional_chains[0])
             if (count < 3 or len(self.ends) != 2 or all(end.exterior_edge is not None for end in self.ends)
@@ -493,8 +508,14 @@ def measure_paired_partition_texture(source, shape, query, occupancy, inventory,
             sequence = projected_texture(query, shape, walls, blocks, inner+outer, samples, planes,
                                          stock_limit, template.frame_width_px, work, scratch)
             if sequence:
-                selected, chain, _ = sequence
+                selected, chain, _, limits = sequence
                 result = PairedPartitionTexture(ends, samples, selected, projected_chain=chain)
+                extended = measure_projected_ends(source, shape, query, lattice, result, inner+outer, cells,
+                    inventory, (scanner_limit, upper), optical_compartment_kernels(query), template.frame_width_px,
+                    edges, raw, planes, stock_limit, limits, work, scratch,
+                    None if replay is None else replay.projected_ends)
+                if extended is not None:
+                    result = replace(result, projected_ends=extended)
         if source is None and result != replay:
             raise ValueError("original strip lost a regional scene or separation chain")
         return result

@@ -12,6 +12,8 @@ from x5crop.detection.photo_geometry.native_paired_exterior import (
     _outside_rails, _rail_limits, _rail_prefix, projected_texture, rail_read_visits,
 )
 from x5crop.detection.photo_geometry.native_paired_roles import paired_scene_parents
+from x5crop.detection.photo_geometry.native_projected_ends import ProjectedEndRead, _extend, _needed_depth
+from x5crop.detection.photo_geometry.native_interior_pair_conflict import _may_miss_projected_cell
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import GuardedSceneRay
 from x5crop.detection.photo_geometry.native_paired_partition_texture import (
     PairedPartitionTexture, PairedScanEnd, _linked_texture, _regional_chains, _scan_end, _texture_plan,
@@ -77,7 +79,7 @@ class PairedPartitionTextureTest(unittest.TestCase):
         def read(rows=plan, values=samples, visits=10**8, width=100.):
             return projected_texture(query, (500, 160), (wall, wall), (_rgb_bytes(rail),)*2,
                 rows, values, (hull,)*3, np.full(3, 357), FiniteInterval.exact(width), budget(visits), 0)
-        selected, chain, parents = read()
+        selected, chain, parents, _ = read()
         ends = (PairedScanEnd("ff", None, ()),)*2
         proof = PairedPartitionTexture(ends, samples, selected, projected_chain=chain)
         self.assertEqual(proof.chain_length, 3)
@@ -160,6 +162,74 @@ class PairedPartitionTextureTest(unittest.TestCase):
             point.polarity = 1
             point.physical_position_interval_px = FiniteInterval(87., 88.)
         self.assertEqual(read(high=True), (edge.observation_id, ((12, 12),)*5))
+
+    def test_only_the_missing_flank_is_read_and_every_original_departure_is_required(self):
+        lattice = (3, 6, 9, 12, 15)
+        profiles = np.full((5, 14, 3), 700, dtype=np.uint16)
+        profiles[:, :12] = 62000
+        outside = np.full(3, 61000), np.full(3, 63000)
+        kernels = (3, 5, 1)
+        self.assertEqual(_needed_depth(profiles, outside, kernels), 19)
+        missing = profiles.copy()
+        missing[1] = 62000
+        self.assertIsNone(_needed_depth(missing, outside, kernels))
+        self.assertIsNone(_needed_depth(np.pad(profiles, ((0, 0), (0, 5), (0, 0))), outside, kernels))
+        ids = tuple(ObservationId(f"peak:{t}") for t in lattice[::2])
+        source = np.full((100, 20, 3), 700, dtype=np.uint16)
+        for high in (False, True):
+            sign = 1 if high else -1
+            span = FiniteInterval(87., 88.) if high else FiniteInterval(11., 12.)
+            raw = {key: Record(trace_coordinate_px=t, polarity=sign, transition_id=key,
+                               physical_position_interval_px=span)
+                   for key, t in zip(ids, lattice[::2], strict=True)}
+            edge = Record(observation_id=ObservationId("edge"), polarity=sign, measurement_basis=Basis.DIRECT_TRACE,
+                          transition_ids=ids, trace_coordinates_px=lattice[::2], physical_line_region=object(),
+                          sequence_connection_constraint=None)
+            end = PairedScanEnd(_rgb_bytes(profiles), None, ())
+            other = PairedScanEnd("ff", ObservationId("other"), ((4, 5),)*len(lattice))
+            texture = Record(ends=(other, end) if high else (end, other))
+            def read(image, work, saved=None, width=30., edges=(edge,)):
+                return _extend(image, source.shape[:2], lattice, texture, outside, kernels,
+                               FiniteInterval.exact(width), edges, raw, work, 0, saved)
+            charged = budget()
+            result = read(source, charged)
+            self.assertEqual(result.high, high)
+            self.assertEqual(result.exterior_id, edge.observation_id)
+            self.assertEqual(result.signed_depths, ((12, 12),)*5)
+            self.assertEqual(result.extra_profiles, _rgb_bytes(np.full((5, 5, 3), 700, dtype=np.uint16)))
+            self.assertEqual(result, read(None, budget(), result))
+            self.assertIsNone(read(source, budget(), width=19.))
+            self.assertIsNone(read(source, budget(sum(s.value_visit_bound for s in charged.steps)-1)))
+            self.assertIsNone(read(source, budget(), edges=(edge, edge)).exterior_id)
+            self.assertIsNone(end.exterior_edge)
+            with self.assertRaises(ValueError):
+                read(None, budget(), replace(result, high=not high))
+
+    def test_second_chain_cannot_reuse_a_parent_trace_or_patch(self):
+        def chain(column):
+            return tuple(GuardedSceneRay(i, column, ObservationId(f"cell:{i}:{column}"),
+                         Box(column-2, 50*i, column+3, 50*i+5), 0, "ab", True) for i in range(1, 4))
+        first, second = chain(10), chain(30)
+        proof = ProjectedEndRead(True, "ab", ObservationId("edge"), ((12, 12),), ("ab", "cd"), (first, second))
+        for row in (replace(second[0], scene_parent_id=first[-1].scene_parent_id),
+                    replace(second[0], cell=Box(12, 50, 33, 55)), replace(second[0], trace=10),
+                    replace(second[0], separate_from_stock=False)):
+            with self.assertRaises(ValueError):
+                replace(proof, chains=(first, (row, *second[1:])))
+
+    def test_possible_overlap_with_any_raw_peak_or_model_keeps_a_projected_role(self):
+        edge = Record(reference_trace_px=30., full_position_interval_px=FiniteInterval(160., 170.),
+                      transition_ids=("parent",))
+        ray = Record(cell=Box(25, 75, 36, 90))
+        def check(trace=30., low=160., fit=160.):
+            raw = {"parent": (trace, FiniteInterval(low, 170.))}
+            fits = (Record(model_full_role_intervals_px=(edge.full_position_interval_px,)),
+                    Record(model_full_role_intervals_px=(FiniteInterval(fit, 170.),)))
+            return _may_miss_projected_cell(edge, fits, 0, ray, raw, 1, 100., 2)
+        self.assertTrue(check())
+        self.assertFalse(check(low=90.))
+        self.assertFalse(check(fit=90.))
+        self.assertFalse(check(trace=1200.))
 
     def test_full_patch_needs_two_dimensional_texture_and_all_pixels_off_stock_and_scanner(self):
         hull = np.array(paired_stock_color_planes(np.full((3, 3), 100.)))

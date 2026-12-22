@@ -124,4 +124,5 @@ def projected_texture(query, shape, walls, blocks, plan, samples, planes, stock,
         column = patch[:, trace-box.left]
         if _separated_texture(patch, column, planes, limits[3], gap, guard):
             rays.append(GuardedSceneRay(ordinal, trace, parent, box, region, _rgb_bytes(column), True))
-    return projected_scene_sequence(rays, count, width, transverse, guard)
+    sequence = projected_scene_sequence(rays, count, width, transverse, guard)
+    return (*sequence, limits) if sequence else ()

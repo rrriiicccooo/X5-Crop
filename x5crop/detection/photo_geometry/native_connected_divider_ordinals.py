@@ -168,6 +168,11 @@ class ConnectedDividerOrdinalRead:
             return ()
         return tuple(tuple(texture.confirmed[i] for i in row) for row in texture.strip_chain_sites)
 
+    @property
+    def projected_end_chains(self):
+        texture = self.paired_texture
+        return () if texture is None or texture.projected_ends is None else texture.projected_ends.chains
+
     def __post_init__(self):
         closing = None if self.tapered_stock is None else self.tapered_stock.gap.closing
         if closing is not None and (len(self.paired_origins) < 2

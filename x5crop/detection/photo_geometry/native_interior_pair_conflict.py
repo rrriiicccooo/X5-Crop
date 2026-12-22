@@ -283,6 +283,23 @@ def _wall_witnesses(group, edge, roles):
     return tuple(r for r in group if r.verified and r.trace in edge.trace_coordinates_px)
 
 
+def _may_miss_projected_cell(edge, fits, index, ray, raw, direction, reach, guard):
+    # These same unshifted peaks and model ranges occur in every successful
+    # registration below. Offsets include zero and the final slope can only
+    # grow. A single possible overlap is enough to skip the full rebuild.
+    reference = edge.reference_trace_px
+    def positions():
+        yield reference, edge.full_position_interval_px
+        for key in edge.transition_ids:
+            if key in raw:
+                yield raw[key]
+        for fit in fits:
+            yield reference, fit.model_full_role_intervals_px[index]
+    slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    projection = project_cell_box(_angular_envelope(positions(), slope), slope, ray.cell)
+    return _misses_cell(index, direction, ray.cell, projection, reach, guard)
+
+
 def refute_transverse_cell(divider, fits, edges, guard, limit):
     """Use the independent ordered chains only against a persistent measured edge."""
     optical = divider.connected_optical
@@ -290,9 +307,11 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
         return None, 0
     taper = getattr(optical, 'tapered_stock', None)
     profile = getattr(optical, 'profile_stock', None)
+    projected = getattr(optical, 'projected_end_chains', ())
     chains = (taper.chains if taper is not None
               else profile.chains if profile is not None
               else optical.sustained_stock.chains if optical.transverse_shoulders and optical.sustained_stock
+              else projected if projected
               else optical.interleaved_chains)
     if not chains:
         return None, 0
@@ -329,6 +348,17 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
         for ray in (chains[0][ordinal], chains[1][ordinal], *extra):
             if all(_misses_cell(index, direction, ray.cell, f.model_full_role_intervals_px[index],
                                 reach, guard) for f in fits):
+                if projected:
+                    edge = edges.get(binding.observation_id)
+                    if edge is None:
+                        continue
+                    charge = 64*(1+len(edge.transition_ids)+len(fits))
+                    if work+charge > limit:
+                        return None, work
+                    work += charge
+                    if not _may_miss_projected_cell(edge, fits, index, ray, divider.roles.positions_by_transition,
+                                                    direction, reach, guard):
+                        continue
                 candidates.append((index, binding.observation_id, ray))
     if not candidates:
         return None, work

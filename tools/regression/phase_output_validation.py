@@ -140,6 +140,7 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     pair = None if divider is None or divider.connected_optical is None else divider.connected_optical.interior_pair
     transverse = (divider is not None and divider.connected_optical is not None
                   and (divider.connected_optical.transverse_shoulders or divider.connected_optical.interleaved_chains
+                       or divider.connected_optical.projected_end_chains
                        or divider.connected_optical.tapered_stock is not None
                        or divider.connected_optical.profile_stock is not None))
     departures = (divider is not None and divider.connected_optical is not None

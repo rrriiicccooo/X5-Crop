@@ -1417,6 +1417,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     scene_partition = None
     pair_partition = None
     transverse_partition = None
+    projected_partition = None
     departure_partition = None
     confirmed_divider_faces = guarded.confirmed_divider_faces if guarded is not None and compartment is None else None
     scene_apertures = ()
@@ -1435,6 +1436,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 pair = getattr(optical, 'interior_pair', None)
                 if pair is not None and pair.evidence is not None and divider.roles == ordinal_roles:
                     pair_partition = divider
+                if getattr(optical, 'projected_end_chains', ()) and divider.roles == ordinal_roles:
+                    projected_partition = divider
                 if (getattr(optical, 'transverse_shoulders', ()) or getattr(divider, 'interleaved_scene_order', False)
                         or getattr(optical, 'tapered_stock', None) is not None
                         or getattr(optical, 'profile_stock', None) is not None) and (
@@ -1613,6 +1616,14 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 spent += charge
                 contradiction, charge = registered_entry_conflict(registered_partition, variants,
                     transition_guard, work_limit-spent)
+            # The second order supplements the original partition. Never
+            # rebuild all anchor envelopes when earlier facts suffice.
+            if (contradiction is None and projected_partition is bound_partition
+                    and (maximum_photo_support_temporary_bytes is None
+                         or pair_scratch(bound_partition) <= maximum_photo_support_temporary_bytes)):
+                spent += charge
+                contradiction, charge = refute_transverse_cell(bound_partition, variants, raw_edges,
+                                                               transition_guard, work_limit-spent)
             return (() if contradiction is None else (contradiction,)), spent + charge
         if conflicts or guarded is None:
             return conflicts, spent
@@ -1669,6 +1680,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             peak_temporary_bytes=max(work.peak_temporary_bytes,
             0 if pair_partition is None else pair_scratch(pair_partition),
             0 if transverse_partition is None else pair_scratch(transverse_partition),
+            0 if projected_partition is None else pair_scratch(projected_partition),
             0 if departure_partition is None else pair_scratch(departure_partition),
             0 if scene_partition is None else partition_anchor_bytes(
                 lane.phase_input.sequence_measurement_sets, fit.template.count),
