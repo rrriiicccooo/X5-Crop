@@ -85,8 +85,21 @@ class NativeOrdinalRoleEvidence:
     partial_stock_ordinal: int | None = None
     tapered_face_order: tuple[int, ObservationId, ObservationId] | None = None
     stock_end_faces: tuple[StockEndFace, ...] = ()
+    clear_wall_traces: tuple[tuple[int, int, FiniteInterval], ...] = ()
 
     def __post_init__(self):
+        if self.clear_wall_traces:
+            keys = tuple((index, t) for index, t, _ in self.clear_wall_traces)
+            if (self.direction != 1 or self.allow_scene_role_refutation or len(self.compartments) < 4
+                    or keys != tuple(sorted(set(keys))) or keys[0][0] < 1
+                    or keys[-1][0] >= 2*len(self.compartments)-1):
+                raise ValueError("a clear trace requires an ordered interior material wall")
+            original = tuple(dict(p.original_trace_bounds) for p in self.compartments)
+            for index, t, span in self.clear_wall_traces:
+                full = original[index//2].get(t)
+                if (full is None or not full.minimum <= span.minimum < span.maximum <= full.maximum
+                        or (span.minimum != full.minimum if index % 2 else span.maximum != full.maximum)):
+                    raise ValueError("a local wall can only distinguish its own side on an original trace")
         if self.stock_end_faces and (self.tapered_face_order is None
                 or len(set(r.high for r in self.stock_end_faces)) != len(self.stock_end_faces)):
             raise ValueError("each original scanner end requires the verified photo order")
@@ -167,6 +180,13 @@ class NativeOrdinalRoleEvidence:
     def scene_ray_frontiers(self):
         return self._scene_ray_index[1]
 
+    @cached_property
+    def _wall_limits(self):
+        limits = {}
+        for role, trace, span in self.clear_wall_traces:
+            limits.setdefault(role, {})[trace] = span
+        return limits
+
     def raw_positions_for(self, edge):
         return {trace: position for identity in edge.transition_ids
                 if (row := self.positions_by_transition.get(identity)) is not None
@@ -225,6 +245,7 @@ class NativeOrdinalRoleEvidence:
         return refute_material_compartment_role(
             self.compartments, self.direction, index, edge, self.raw_positions_for(edge), (binding,),
             native_transition_guard_px=guard, certified_material_edge_ids=self.certified_material_edge_ids,
+            wall_limits=self._wall_limits.get(index) if self.clear_wall_traces else None,
         ) is not None
 
     @cached_property
@@ -456,19 +477,26 @@ class NativeOrdinalRoleEvidence:
                         return (observed_texture,), spent
             if inside and not check_measured_trace_domains:
                 continue
+            limits = self._wall_limits.get(index) if self.clear_wall_traces else None
+            if limits:
+                from .template_model import SequenceBindingUse
+
+                if any(b.use != SequenceBindingUse.PHASE_ANCHOR for b in shapes):
+                    limits = None
             traces = self.raw_positions_for(edge)
             if not traces:
                 continue
             # Each role compares the full native state at each of its raw
             # trace coordinates, including all recorded geometry variants.
-            per_trace = 12 * (2 + len(shapes))
+            per_trace = (24 if limits else 12) * (2 + len(shapes))
             cost = len(traces) * per_trace
             if cost > work_limit - spent:
                 break
             spent += cost
             fact = refute_material_compartment_role(self.compartments, self.direction, index, edge, traces,
                 shapes, native_transition_guard_px=transition_guard_px,
-                certified_material_edge_ids=self.certified_material_edge_ids)
+                certified_material_edge_ids=self.certified_material_edge_ids, wall_limits=limits,
+                model_positions=tuple(f.model_full_role_intervals_px[index] for f in variants) if limits else ())
             if fact is not None:
                 return (fact,), spent
         # Check additional stock evidence only with the remaining budget.

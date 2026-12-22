@@ -62,6 +62,7 @@ def _connection_measurements_at_trace(connection, trace) -> tuple[FiniteInterval
 def refute_material_compartment_role(
     compartments, direction, role_index, original_edge, original_direct_positions_by_trace,
     binding_variants, *, native_transition_guard_px, certified_material_edge_ids=(), confirmed_face=None,
+    wall_limits=None, model_positions=(),
 ) -> NativeCompartmentRoleRefutation | None:
     """Compare a complete raw bound role with its proved photo's reachable domain."""
     if (direction not in (-1, 1) or not 0 <= role_index < 2 * len(compartments)
@@ -86,6 +87,17 @@ def refute_material_compartment_role(
     angle = max(SPEC.maximum_measurable_line_angle_degrees,
                 abs(direction_interval.minimum), abs(direction_interval.maximum))
     connection = original_edge.sequence_connection_constraint
+    if wall_limits and (confirmed_face is not None
+            or original_edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+            or original_edge.raw_evidence_group_id is not None or connection is not None
+            or original_edge.physical_line_region is None
+            or len(original_direct_positions_by_trace) != len(original_edge.transition_ids)
+            or set(original_direct_positions_by_trace) != set(original_edge.trace_coordinates_px)
+            or any((line := item.line_evidence) is None or line.observation_id != identity
+                   or line.physical_line_region != original_edge.physical_line_region
+                   or line.physical_position_offset_px != FiniteInterval.exact(0.)
+                   or line.sequence_connection_constraint is not None for item in binding_variants)):
+        wall_limits = None
     for trace, possible in component.original_trace_bounds:
         raw_point = original_direct_positions_by_trace.get(trace)
         if raw_point is None or trace not in original_edge.trace_coordinates_px:
@@ -96,6 +108,9 @@ def refute_material_compartment_role(
             if trace not in face_traces or face_id == identity:
                 continue
             possible = face_bounds
+        local = None if not wall_limits else wall_limits.get(trace)
+        if local is not None:
+            possible = local
         guarded = FiniteInterval(possible.minimum - native_transition_guard_px,
                                  possible.maximum + native_transition_guard_px)
         if raw_point.minimum <= guarded.maximum and guarded.minimum <= raw_point.maximum:
@@ -109,12 +124,15 @@ def refute_material_compartment_role(
             intervals.append(native_sequence_projection(connection.position_protection_interval_px, broad_direction,
                 original_edge.reference_trace_px, connection.physical_line_region, trace_domain))
             intervals.extend(_connection_measurements_at_trace(connection, trace))
-        for item in binding_variants:
+        for version, item in enumerate(binding_variants):
             evidence = item.line_evidence
             if evidence is None or evidence.reference_trace_px != original_edge.reference_trace_px:
                 break
             fit_direction = evidence.fit_direction_interval_degrees
             fit_angle = max(angle, abs(fit_direction.minimum), abs(fit_direction.maximum))
+            if local is not None and model_positions:
+                intervals.append(native_sequence_projection(model_positions[version],
+                    FiniteInterval(-fit_angle, fit_angle), evidence.reference_trace_px, None, trace_domain))
             intervals.append(native_sequence_projection(item.full_position_interval_px,
                 FiniteInterval(-fit_angle, fit_angle), evidence.reference_trace_px,
                 evidence.physical_line_region, trace_domain))

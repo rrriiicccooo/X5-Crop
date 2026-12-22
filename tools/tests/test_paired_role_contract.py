@@ -56,6 +56,41 @@ class PairedRoleTest(unittest.TestCase):
         return (roles or self.roles).role_conflicts(fits, {self.key: self.edge},
             transition_guard_px=5, work_limit=limit, **options)
 
+    def test_local_wall_needs_the_same_anchor_and_every_original_and_model_position_outside(self):
+        angle = FiniteInterval(-1., 1.)
+        self.edge = replace(phase_edge(str(self.key), 180.), reference_trace_px=20.,
+            transition_ids=self.ids, trace_coordinates_px=self.traces, canonical_direction_degrees=0.,
+            full_direction_interval_degrees=angle, fit_direction_interval_degrees=angle,
+            physical_line_region=self.line.physical_line_region)
+        limit = (3, 20, FiniteInterval(100., 160.))
+        parts = (*self.parts, replace(self.parts[-1], ordinal=4))
+        owner = NativeOrdinalRoleEvidence(1, parts, (), (), self.positions, allow_scene_role_refutation=False,
+                                          clear_wall_traces=(limit,))
+        fit = self.fit()
+        fit.template.count = 4
+        fit.role_bindings += (None, None)
+        fit.model_full_role_intervals_px = (self.extent,)*8
+        binding = fit.role_bindings[3]
+        self.assertTrue(owner.contradicts_local_binding(fit.template, 3, self.edge, binding, 5))
+        self.assertFalse(replace(owner, clear_wall_traces=()).contradicts_local_binding(
+            fit.template, 3, self.edge, binding, 5))
+        # Force the measured-trace check even though the global cover still includes the edge.
+        def check(*versions, roles=owner):
+            return self.check(*versions, roles=roles, check_measured_trace_domains=True)[0]
+        self.assertEqual(check(fit)[0].trace, 20)
+        other = self.fit()
+        other.template.count = 4
+        other.role_bindings = fit.role_bindings
+        other.model_full_role_intervals_px = (FiniteInterval(164., 185.),)*8
+        self.assertFalse(check(fit, other))
+        other.role_bindings = (None,)*8
+        self.assertFalse(check(fit, other))
+        self.assertFalse(check(fit, roles=replace(owner, raw_position_records=self.positions[1:])))
+        wider = (*self.positions[:1], (*self.positions[1][:2], FiniteInterval(165., 185.)), self.positions[2])
+        self.assertFalse(check(fit, roles=replace(owner, raw_position_records=wider)))
+        with self.assertRaises(ValueError):
+            replace(owner, clear_wall_traces=((3, 20, FiniteInterval(110., 160.)),))
+
     def test_profile_front_vetoes_only_the_local_line_and_checks_each_historical_peak(self):
         self.edge.raw_evidence_group_id = None
         parts = (*self.parts, replace(self.parts[-1], ordinal=4))

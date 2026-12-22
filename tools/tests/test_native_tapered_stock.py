@@ -13,6 +13,7 @@ from x5crop.detection.photo_geometry.native_compartment_work import NativeCompar
 from x5crop.detection.photo_geometry.native_material_compartments import (
     NativeCompartmentUnassignedWitness, NativeMaterialCompartment, NativeMaterialPartition,
 )
+from x5crop.detection.photo_geometry.native_partition_scene_inventory import clear_wall_traces
 from x5crop.detection.photo_geometry.native_tapered_stock import (
     _separate_from_neighbor, _shared_extent, measure_tapered_gap, split_tapered_interval,
 )
@@ -33,6 +34,28 @@ def budget(visits=10**8):
 
 
 class TaperedStockTest(unittest.TestCase):
+    def test_wall_contact_protects_both_photos_but_does_not_move_other_measured_traces(self):
+        def part(i, lo, hi):
+            span = Span(lo, hi)
+            return NativeMaterialCompartment(i, span, tuple((t, span) for t in (10, 20, 30)), ())
+
+        original = (part(1, 0, 90), part(2, 110, 190), part(3, 200, 320), part(4, 280, 400))
+        broad = (part(1, 0, 115), part(2, 85, 190), part(3, 200, 330), part(4, 270, 400))
+        cells = ((Box(8, 85, 10, 115), 0), (Box(22, 85, 23, 115), 1), (Box(9, 270, 12, 330), 0))
+        shared = ((42, 1), (77, 1), (81, 3))
+        pending = tuple(NativeCompartmentUnassignedWitness(i, sides)
+                        for i, sides in enumerate(((1,), (2,), (3, 4))))
+        read = Row(geometry=NativeMaterialPartition(original, ()), shared_wall_cells=shared)
+        full = NativeMaterialPartition(broad, pending)
+        # The first two traces touch a shared cell within the guard (including equality).
+        # The interrupted third seam never supplies a clear trace.
+        self.assertEqual(clear_wall_traces(read, full, cells, Row(ordinal=3), 2),
+                         ((1, 30, Span(0, 90)), (2, 30, Span(110, 190))))
+        self.assertEqual(full, NativeMaterialPartition(broad, pending))
+        self.assertFalse(clear_wall_traces(read, full, cells, Row(ordinal=3), 8))
+        with self.assertRaises(ValueError):
+            clear_wall_traces(read, replace(full, unassigned=pending[:-1]), cells, Row(ordinal=3), 2)
+
     def setUp(self):
         self.source = np.full((500, 101, 3), 1000, dtype=np.uint16)
         self.traces = (10, 30, 50, 70, 90)

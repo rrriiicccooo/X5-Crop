@@ -74,6 +74,40 @@ def _shared_wall_cells(geometry, cells, verified, barriers, work, partial=None):
     return tuple(shared)
 
 
+def clear_wall_traces(read, partition, witnesses, gap, guard):
+    """Local counterevidence only. Keep every shared cell in both output obligations."""
+    if not read.shared_wall_cells:
+        return ()
+    neighbors = {}
+    for (_, wall), pending in zip(read.shared_wall_cells, partition.unassigned, strict=True):
+        if wall == gap.ordinal:
+            continue
+        if (len(pending.intersected_ordinals) != 1
+                or pending.intersected_ordinals[0] not in (wall, wall+1)):
+            raise ValueError("a wall contact must retain its original component")
+        neighbors.setdefault(wall, []).append(witnesses[pending.witness_index][0])
+    limits = []
+    for wall, boxes in sorted(neighbors.items()):
+        for ordinal in (wall, wall+1):
+            if ordinal in (gap.ordinal, gap.ordinal+1):
+                continue
+            original = read.geometry.compartments[ordinal-1]
+            protected = partition.compartments[ordinal-1]
+            for (t, raw), (trace, full) in zip(
+                    original.original_trace_bounds, protected.original_trace_bounds, strict=True):
+                if (t != trace or not full.minimum <= raw.minimum <= raw.maximum <= full.maximum
+                        or original.ordinal != ordinal or protected.ordinal != ordinal):
+                    raise ValueError("a shared wall lost its original trace or protection")
+                if any(box.left <= t+guard and t-guard < box.right for box in boxes):
+                    continue
+                # Keep the opposite side unchanged, including unrelated contacts.
+                bound = (FiniteInterval(full.minimum, raw.maximum) if ordinal == wall
+                         else FiniteInterval(raw.minimum, full.maximum))
+                if bound != full:
+                    limits.append((2*wall-1 if ordinal == wall else 2*wall, t, bound))
+    return tuple(limits)
+
+
 def _retain_measured_scenes(geometry, cells, indices, observed, work, shared=()):
     """Restrict scene witnesses in the already classified original components."""
     visits = 8192 + 96 * len(cells)

@@ -999,11 +999,22 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                 partition=partition, all_colors=stock_colors)
             if measured is None:
                 return None
+            from .native_partition_scene_inventory import clear_wall_traces
+
+            witnesses = tuple((box, region) for box, region, _ in cells)
+            contacts = len(scene_read.shared_wall_cells)
+            if contacts:
+                traces = sum(len(p.original_trace_bounds) for p in partition.compartments)
+                keep = 4096+512*traces
+                if not additional.reserve(NativeCompartmentStage.APERTURE_COMPONENTS,
+                        8192+128*(1+contacts)*(1+traces), 2*keep+512*contacts, retain=keep):
+                    return None
+            local_limits = clear_wall_traces(scene_read, partition, witnesses, partial, kernels[0]//2)
             roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
-                tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
+                witnesses, tuple(parent for _, _, parent in cells), positions,
                 allow_scene_role_refutation=False, tapered_face_order=measured.face_order,
                 profile_scene_faces=measured.scene_tips(partition, scene_read.shared_wall_cells),
-                stock_end_faces=measured.end_faces)
+                stock_end_faces=measured.end_faces, clear_wall_traces=local_limits)
             read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
                 bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, paired_origins=paired_origins,
                 tapered_stock=measured)

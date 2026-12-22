@@ -397,7 +397,8 @@ class DividerOrdinalMeasurement:
         literal = None if self.connected_optical is None else self.connected_optical.literal_coverage
         reserved = None if literal is None else literal.reserved
         tapered = None if self.connected_optical is None else self.connected_optical.tapered_stock
-        if (self.roles.tapered_face_order != (None if tapered is None else tapered.face_order)
+        if (tapered is None and self.roles.clear_wall_traces
+                or self.roles.tapered_face_order != (None if tapered is None else tapered.face_order)
                 or self.roles.stock_end_faces != (() if tapered is None else tapered.end_faces)):
             raise ValueError("partial divider lost its original local face order")
         segment = getattr(getattr(self.connected_optical, "profile_stock", None), "segment", None)
@@ -411,6 +412,8 @@ class DividerOrdinalMeasurement:
                     or self.partition.compartments[n].source_normal_extent_px.minimum > segment.shared.minimum):
                 raise ValueError("partial stock must preserve both photos and the original optical partition")
         if tapered is not None:
+            from .native_partition_scene_inventory import clear_wall_traces
+
             i = tapered.gap.ordinal
             if len(self.partition.compartments) != len(tapered.gap.cores)+2:
                 raise ValueError("partial gap lost its two measured photos")
@@ -427,7 +430,9 @@ class DividerOrdinalMeasurement:
                     self.roles.original_witnesses, self.roles.original_scene_parents, self.roles.raw_position_records,
                     allow_scene_role_refutation=False, tapered_face_order=tapered.face_order,
                     profile_scene_faces=tapered.scene_tips(self.partition, self.connected_optical.bounded_scene_read.shared_wall_cells),
-                    stock_end_faces=tapered.end_faces)
+                    stock_end_faces=tapered.end_faces,
+                    clear_wall_traces=clear_wall_traces(self.connected_optical.bounded_scene_read, self.partition,
+                        self.roles.original_witnesses, tapered.gap, tapered.kernels[0]//2))
                     or a.source_normal_extent_px.maximum < tapered.gap.shared.maximum
                     or b.source_normal_extent_px.minimum > tapered.gap.shared.minimum):
                 raise ValueError("a partial measurement cannot remove either side of the shared area")

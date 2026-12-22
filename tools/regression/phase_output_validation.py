@@ -127,7 +127,8 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     from .native_compartment_validation import _registered_raster_inputs
 
     reserved = divider is not None and divider.roles.reserved_prefix
-    tapered = divider is not None and divider.roles.tapered_face_order is not None
+    tapered = divider is not None and (divider.roles.tapered_face_order is not None
+                                       or bool(divider.roles.clear_wall_traces))
     claims = [(m, c) for m in proof.members for c in m.compartment_role_conflicts
               if isinstance(c, (PartitionAnchorConflict, PartitionReferenceConflict, ReservedRoleConflict,
                                 InteriorPairConflict, InteriorGapConflict, TransverseCellConflict, TransverseContactConflict,
