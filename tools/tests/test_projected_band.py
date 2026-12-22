@@ -106,6 +106,8 @@ class ProjectedBandTest(unittest.TestCase):
         self.assertIsNone(_band(((10, 20, 120), (11, 30, 120)), 1400, 2, Span(1080, 1170)))
 
     def test_leading_cut_needs_both_original_contacts_in_verified_columns(self):
+        self.query.boundary_axis_scale_px_per_mm = Span(39., 40.)
+        self.query.trace_positions_px = tuple(range(180, 1250, 50))
         orders = tuple(tuple(ObservationId(f"cell:{i}:{k}") for k in range(3)) for i in range(2))
         head = ProjectedHeadRead((5, 50), (26, 50), "0000", (0,), orders)
         wall = Row(first=26, support=Span(25.5, 49.5), material=np.ones((24, 1400), dtype=bool),

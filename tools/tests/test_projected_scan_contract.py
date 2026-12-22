@@ -46,6 +46,7 @@ class ProjectedScanTest(unittest.TestCase):
         original[6, 31:49] = True
         extended = path()
         self.assertLess(extended.exterior(FiniteInterval(0., 418.)).minimum, crossing.field.minimum)
+        original[:] = True
         original[7:9, 3:417] = False
         self.assertIsNone(path())
         original[:] = True
