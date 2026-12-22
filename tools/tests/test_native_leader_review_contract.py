@@ -169,9 +169,13 @@ class GuardedLeaderTest(unittest.TestCase):
         self.assertIsNone(protect_guarded_leader(parent, (object(),), leader, 'other'))
 
     def test_complete_phase_replay_only_charges_already_retained_parents(self):
-        receipt = Record(leader_review=None, long_window_review=None, work=Record(retained_byte_bound=4096))
+        receipt = Record(inferred_rim_review=None, leader_review=None, long_window_review=None,
+                         work=Record(retained_byte_bound=4096))
         before = CurrentOutputQualification.pre_complete_phase_retained_byte_bound.fget
         self.assertEqual(before(receipt), 4096)
+        receipt.inferred_rim_review = object()
+        self.assertEqual(before(receipt), 0)
+        receipt.inferred_rim_review = None
         receipt.leader_review = object()
         self.assertEqual(before(receipt), 0)
         receipt.leader_review = None

@@ -9,13 +9,80 @@ import numpy as np
 from x5crop.domain import Box, FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.model import BoundaryEvidenceState, BoundaryRole
 from x5crop.detection.photo_geometry.native_partition_anchor import (
-    BracketedSceneSide, PartitionReferenceConflict, refute_partition_anchor,
+    BracketedSceneSide, PartitionReferenceConflict, refute_aggregate_wall, refute_partition_anchor,
 )
+from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.native_partition_width import (
     PartitionFaceRead, PartitionWidthRead, _face_plan, _position, _signed_rows, _width_pairs,
 )
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
 from x5crop.detection.photo_geometry.template_model import SequenceBindingUse
+
+
+class RegionalWallConflictTest(unittest.TestCase):
+    def setUp(self):
+        traces = (5, 15, 25, 35, 45, 55)
+        query = Record(query_id="rays", trace_positions_px=traces)
+        peaks = tuple(Record(transition_id=ObservationId(f"region:{i}"), spatial_region_index=i,
+            trace_coordinate_px=10+20*i, contributing_trace_coordinates_px=traces[i*2:i*2+2],
+            contributing_trace_ordinals=(i*2, i*2+1), polarity=1, polarity_support_count=2,
+            query_id=query.query_id, physical_position_interval_px=FiniteInterval(143., 155.)) for i in range(3))
+        self.measurement = Record(query=query, cross_height_transitions=peaks)
+        self.line = line = Record(observation_id=ObservationId("edge"), reference_trace_px=30.,
+            physical_line_region=PhysicalLineRegion(30., ((150., .01),)), sequence_connection_constraint=None,
+            physical_position_offset_px=FiniteInterval.exact(0.), fit_direction_interval_degrees=FiniteInterval(-1., 1.))
+        interval = FiniteInterval(141., 156.)
+        self.edge = Record(**vars(line), measurement_basis=BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE,
+            native_broad_supports=(), added_regional_tone_role=None, raw_evidence_group_id=None,
+            polarity=1, transition_ids=tuple(p.transition_id for p in peaks), trace_coordinates_px=(10, 30, 50),
+            evidence_state=BoundaryEvidenceState.SUPPORT, full_position_interval_px=interval,
+            effective_full_position_interval_px=interval, position_protection_interval_px=None,
+            full_direction_interval_degrees=FiniteInterval(-2., 2.))
+        binding = Record(observation_id=line.observation_id, line_evidence=line, use=SequenceBindingUse.PHASE_ANCHOR,
+                         full_position_interval_px=interval, fit_position_interval_px=interval)
+        self.fit = Record(role_bindings=(None, binding)+(None,)*6, model_full_role_intervals_px=(interval,)*8,
+                          template=Record(count=4, direction=1), adjacency_relations=())
+        parts = tuple(Record(ordinal=i+1, witness_indices=(i,),
+            original_trace_bounds=tuple((t, FiniteInterval(a, b)) for t in traces))
+            for i, (a, b) in enumerate(((0, 108), (120, 230), (240, 330), (335, 420))))
+        self.gap = Record(ordinal=3, cores=((100, 121), (230, 241)), closing=object())
+        self.divider = Record(roles=Record(compartments=parts, direction=1),
+            partition=Record(compartments=parts, unassigned=()),
+            connected_optical=Record(tapered_stock=Record(gap=self.gap)))
+
+    def check(self, other=None, limit=100000):
+        return refute_aggregate_wall(self.divider, (self.fit, other or self.fit),
+            {self.edge.observation_id: self.edge}, (self.measurement,), 11, limit)
+
+    def test_every_ray_and_every_projection_must_miss_the_same_through_wall(self):
+        proof, cost = self.check()
+        self.assertEqual((proof.divider_ordinal, proof.trace), (1, 25))
+        self.assertEqual(self.check(limit=cost), (proof, cost))
+        self.assertIsNone(self.check(limit=cost-1)[0])
+        changed = Record(**vars(self.fit))
+        changed.model_full_role_intervals_px = (FiniteInterval(131., 151.),)*8
+        self.assertIsNone(self.check(changed)[0])
+        with self.assertRaises(ValueError):
+            replace(proof, original=FiniteInterval(131.5, 150.))
+        self.edge.position_protection_interval_px = FiniteInterval(131.6, 160.)
+        self.assertIsNone(self.check()[0])
+        self.edge.position_protection_interval_px = None
+        self.measurement.cross_height_transitions[0].physical_position_interval_px = FiniteInterval(111., 155.)
+        self.assertIsNone(self.check()[0])
+
+    def test_interruption_shared_texture_or_missing_contributor_cannot_disprove_an_edge(self):
+        self.gap.ordinal = 1
+        self.assertIsNone(self.check()[0])
+        self.gap.ordinal = 3
+        self.divider.partition.unassigned = (Record(intersected_ordinals=(1, 2)),)
+        self.assertIsNone(self.check()[0])
+        self.divider.partition.unassigned = ()
+        peak = self.measurement.cross_height_transitions[2]
+        peak.polarity_support_count = 1
+        self.assertIsNone(self.check()[0])
+        peak.polarity_support_count = 2
+        peak.contributing_trace_coordinates_px = (45, 54)
+        self.assertIsNone(self.check()[0])
 
 
 class BracketedReferenceTest(unittest.TestCase):

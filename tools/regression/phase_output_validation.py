@@ -122,7 +122,8 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     from x5crop.detection.photo_geometry.native_reserved_role import ReservedRoleConflict, refute_reserved_role
     from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
     from x5crop.detection.photo_geometry.native_partition_anchor import (
-        PartitionAnchorConflict, PartitionReferenceConflict, partition_anchor_bytes, refute_partition_anchor,
+        AggregateStockConflict, PartitionAnchorConflict, PartitionReferenceConflict, partition_anchor_bytes,
+        refute_aggregate_wall, refute_partition_anchor,
     )
     from .native_compartment_validation import _registered_raster_inputs
 
@@ -132,7 +133,7 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     claims = [(m, c) for m in proof.members for c in m.compartment_role_conflicts
               if isinstance(c, (PartitionAnchorConflict, PartitionReferenceConflict, ReservedRoleConflict,
                                 InteriorPairConflict, InteriorGapConflict, TransverseCellConflict, TransverseContactConflict,
-                                ReversedFaceConflict))
+                                ReversedFaceConflict, AggregateStockConflict))
               or reserved and isinstance(c, (NativeCompartmentRoleRefutation, GuardedBoundRoleRefutation))
               or tapered and isinstance(c, (NativeCompartmentRoleRefutation, NativeSceneRoleRefutation))]
     if not claims:
@@ -156,6 +157,14 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     sources = {(scope.scope_id, row.record_ordinal): row for scope in proof.scopes for row in scope.members}
     for member, claim in claims:
         variants = _recorded_role_variants(sources[member.scope_id, member.record_ordinal], member)
+        if isinstance(claim, AggregateStockConflict):
+            if not transverse or divider.connected_optical.tapered_stock is None:
+                raise ValueError("aggregate anchor lost its original through stock wall")
+            expected, _ = refute_aggregate_wall(divider, variants, data.source_edges,
+                data.polarity_source.measurements, guard, member.work.native_compartment_check_work_units)
+            if expected != claim or member.work.peak_temporary_bytes < pair_scratch(divider):
+                raise ValueError("aggregate anchor changed a region, full wall, projection or charge")
+            continue
         if isinstance(claim, ReversedFaceConflict):
             if not transverse or divider.connected_optical.tapered_stock is None:
                 raise ValueError("reversed face lost the original signed strips")
@@ -600,7 +609,7 @@ def _check_partition_sizes(proof, divider, edges):
     )
     from x5crop.detection.photo_geometry.template_phase_output import measured_strip_heights, raster_original_widths
     from x5crop.detection.photo_geometry.template_output import common_member_budget_assessment
-    from x5crop.detection.photo_geometry.template_strip_output import ProjectedScanProtection, strip_scan
+    from x5crop.detection.photo_geometry.template_strip_output import ProjectedScanProtection, closing_height, strip_scan
 
     optical = divider.connected_optical
     texture = None if optical is None else optical.raster_texture
@@ -618,6 +627,8 @@ def _check_partition_sizes(proof, divider, edges):
         strip = tapered.rim
     if isinstance(scan := strip_scan(divider), ProjectedScanProtection):
         strip = scan
+    if strip is None:
+        strip = closing_height(divider)
     if (proof.guarded_enclosing is not None or registered is None and transverse is None and interior is None
             and bracketed is None and not measured and not divider.partition_width_ready
             and divider.short_end_domain is None and strip is None
@@ -894,12 +905,14 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
 
 
 def _phase_available(lane, divider, read_proof):
-    from x5crop.detection.photo_geometry.template_strip_output import has_projected_scan, strip_review_only, strip_scan
+    from x5crop.detection.photo_geometry.template_strip_output import (
+        closing_height, has_projected_scan, strip_review_only, strip_scan,
+    )
     from x5crop.detection.photo_geometry.template_common_output import CommonHOutput, CommonHOutputAuthority
 
     if lane["common_h_output"] is None:
         return True
-    if strip_scan(divider) is None and not has_projected_scan(divider):
+    if strip_scan(divider) is None and not has_projected_scan(divider) and closing_height(divider) is None:
         return False
     with source_identity_scope():
         return strip_review_only(divider, read_proof(lane["common_h_output"], CommonHOutput),
@@ -936,9 +949,9 @@ def read_common_phase_selection(lane, *, read_proof):
     compartments = phase_output_ordinal_source(compartments, divider, guarded)
     placement_edges = ()
     optical = None if divider is None else divider.connected_optical
-    from x5crop.detection.photo_geometry.template_strip_output import ProjectedScanProtection, strip_scan
+    from x5crop.detection.photo_geometry.template_strip_output import ProjectedScanProtection, closing_height, strip_scan
     measured = (divider is not None and (divider.interior_size is not None or divider.transverse_size is not None
-                or isinstance(strip_scan(divider), ProjectedScanProtection)
+                or isinstance(strip_scan(divider), ProjectedScanProtection) or closing_height(divider) is not None
                 or getattr(optical, "profile_stock", None) is not None and optical.profile_stock.height is not None
                 or getattr(optical, "tapered_stock", None) is not None and optical.tapered_stock.scan is not None
                     and optical.tapered_stock.scan.protection is not None

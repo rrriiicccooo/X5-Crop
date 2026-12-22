@@ -98,6 +98,16 @@ def has_projected_scan(divider):
             and len(scan.intervals) == len(divider.roles.compartments) and divider.direction == 1)
 
 
+def closing_height(divider):
+    """Independent size only. An interrupted wall cannot supply an output interval."""
+    stock = getattr(getattr(divider, 'connected_optical', None), 'tapered_stock', None)
+    rim = getattr(stock, 'closing_rim', None)
+    if (rim is None or rim.measured_height_px is None or stock.gap.closing is None
+            or divider.direction != 1 or len(stock.gap.cores)+2 != len(divider.roles.compartments)):
+        return None
+    return rim
+
+
 def strip_review_only(divider, common, authority):
     from .template_photo_frame_collection import PhotoFrameInterpretationScope
 
@@ -107,7 +117,8 @@ def strip_review_only(divider, common, authority):
             and common.photo_frame_cross.interpretation_scope == PhotoFrameInterpretationScope.RETAINED_BEST_REVIEW
             and authority is not None and common.placement_id == authority.placement_id and not common.budget_supported
             and (authority.state == EvidenceState.UNAVAILABLE and isinstance(strip_scan(divider), StripScanProtection)
-                 or authority.state == EvidenceState.SUPPORTED and has_projected_scan(divider)))
+                 or authority.state == EvidenceState.SUPPORTED and (
+                     has_projected_scan(divider) or closing_height(divider) is not None)))
 
 
 def strip_witnesses_covered(scan, divider):

@@ -1018,7 +1018,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             measured = measure_tapered_stock(source, shape, query, occupancy, template, stock, partial, walls,
                 divider_rgbs, scene_read, kernels, maximum_gap, additional, None if replay is None else replay.tapered_stock,
                 bands=bands, edges=all_edges, raw=raw, measurements=measurements, cross_traces=cross_traces,
-                partition=partition, all_colors=stock_colors)
+                partition=partition, all_colors=stock_colors, cells=cells)
             if measured is None:
                 return None
             from .native_partition_scene_inventory import clear_wall_traces

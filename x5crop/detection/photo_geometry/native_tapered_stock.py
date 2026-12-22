@@ -88,6 +88,7 @@ class TaperedStockRead:
     rim: NativeRimHeightRead | None = None
     scan: TaperedScanRead | None = None
     paired_advance: PairedAdvance | None = None
+    closing_rim: NativeRimHeightRead | None = None
 
     def __post_init__(self):
         n = len(self.gap.cores)+2
@@ -114,6 +115,11 @@ class TaperedStockRead:
             raise ValueError("wall texture needs two actual neighboring separators")
         if closing and (self.faces is not None or self.wall_scenes):
             raise ValueError("a closing component cannot assign a face or a wall tip")
+        if self.closing_rim is not None and (not closing or self.rim is not None or self.terminals or self.scan is not None
+                or self.paired_advance is not None
+                or any(not 1 < a.physical_ordinal < n or a.physical_ordinal in (self.gap.ordinal, self.gap.ordinal+1)
+                       for a in self.closing_rim.attempts)):
+            raise ValueError("a closing height requires two independent complete walls")
         if self.faces is not None and self.faces.traces != tuple(t for t, _ in self.gap.paired_bounds):
             raise ValueError("partial divider color check must include every measured pair")
         advance = self.paired_advance
@@ -416,7 +422,7 @@ def _separate_from_neighbor(ray, chains, ordinal, width, guard, transverse):
 
 def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap, walls, blocks,
                            inventory, kernels, maximum_gap, work, replay, *, bands, edges, raw, measurements,
-                           cross_traces, partition, all_colors=None):
+                           cross_traces, partition, all_colors=None, cells=None):
     """Spread the search across the strip. Neither search centers nor a chain alone can assign an edge."""
     count, width = template.count, template.frame_width_px.minimum
     if gap.closing is not None:
@@ -424,9 +430,12 @@ def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap,
                                           stock, all_colors, kernels, maximum_gap, work, replay, inventory.original_medians)
         if measured is None:
             return None
-        samples, chains, later = measured
+        samples, chains, later, planes = measured
         anchors = tuple(StockRailAnchor(w.support, w.sides) for w in walls)
-        return TaperedStockRead(gap, samples, chains, anchors, kernels, later, (), None)
+        rim = None if cells is None else measure_strip_rim(source, shape, query, template,
+            cross_traces, partition, walls, planes[0], work, None if replay is None else replay.closing_rim,
+            spectra=planes[1:], partial_gap=gap, closing_cells=cells)
+        return TaperedStockRead(gap, samples, chains, anchors, kernels, later, (), None, closing_rim=rim)
     start = gap.cores[0][0]-width*(1+int(gap.ordinal == 1))
     stop = gap.cores[-1][1]+width*(1+int(gap.ordinal == count-1))
     step = (stop-start)/(count-1)

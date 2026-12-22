@@ -253,4 +253,4 @@ def measure_closing_scenes(source, shape, query, occupancy, template, gap, walls
         return None
     if source is None and len(saved) != len(replay.original_cells):
         raise ValueError("unexpected sliding scene samples")
-    return tuple(saved), complete, later
+    return tuple(saved), complete, later, planes

@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import FiniteInterval as Span, ObservationId
+from x5crop.domain import Box, FiniteInterval as Span, ObservationId
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.native_separated_rim import consistent_rim_height
 from x5crop.detection.photo_geometry.native_strip_end import measure_strip_end
@@ -120,6 +120,55 @@ class OrderedStripRimTests(unittest.TestCase):
         altered = replace(attempt, original_rays=(replace(ray, top=changed), *attempt.original_rays[1:]))
         with self.assertRaises(ValueError):
             self.measure(replace(read, attempts=(altered,)))
+
+    def test_height_beside_a_closing_gap_needs_two_other_walls_and_original_texture(self):
+        gap = Row(ordinal=3, closing=object(), cores=((0, 10), (190, 200)))
+        walls = tuple(Row(sides=wall.sides, first=a, material=range(a, b))
+                      for (a, b), wall in zip(gap.cores, self.walls, strict=True))
+        field = Row(ordinal=2, source_normal_extent_px=Span(9.5, 189.5), witness_indices=(0, 1))
+        partition = Row(compartments=(None, field, Row(ordinal=3), None), unassigned=())
+        witnesses = [(Box(50, 46, 60, 57), 1, None), (Box(50, 144, 60, 155), 1, None)]
+
+        def read(saved=None):
+            self.bill = []
+            def reserve(*args, **kwargs):
+                self.bill.append((args, kwargs))
+                return True
+            return measure_strip_rim(self.source if saved is None else None, self.source.shape[:2], self.query,
+                self.template, self.traces, partition, walls, self.hull, Row(reserve=reserve), saved,
+                spectra=(self.hull, self.hull), partial_gap=gap, closing_cells=witnesses)
+
+        proof = read()
+        self.assertTrue(proof.measured_height_px.contains(210.))
+        self.assertEqual([a.physical_ordinal for a in proof.attempts], [2])
+        paid = self.bill
+        self.assertEqual(read(proof), proof)
+        self.assertEqual(self.bill, paid)
+        partition.unassigned = (Row(intersected_ordinals=(1, 2)),)
+        self.assertIsNone(read().measured_height_px)
+        partition.unassigned = ()
+        witnesses[1] = (witnesses[1][0], 2, None)
+        self.assertIsNone(read().measured_height_px)
+        witnesses[1] = (Box(50, 118, 60, 155), 1, None)
+        self.assertIsNone(read().measured_height_px)
+        gap.ordinal = 2
+        self.assertIsNone(read().measured_height_px)
+
+    def test_extra_chords_cannot_replace_all_the_original_pairs_on_one_side(self):
+        from x5crop.detection.photo_geometry.native_strip_rim import _measure_cell, _Rim, SPEC
+        scale = self.query.trace_axis_scale_px_per_mm.maximum
+        plan = _Rim((SPEC.local_window_px(scale), SPEC.broad_material_window_px(scale),
+                    SPEC.transition_gap_px(scale)), 112, 300, (64000,)*3)
+        rays = tuple(range(50, 160, 20))
+        def attempt():
+            return _measure_cell(self.source, 2, self.traces, rays, plan, np.array([46000]*3), self.hull,
+                self.template, Row(reserve=lambda *a, **kw: True), (), (), inner_only=False, bracketed=True)
+        self.assertTrue(attempt().measured_height_px.contains(210.))
+        for trace in self.traces[:3]:
+            self.source[trace, :60] = 60000
+        result = attempt()
+        self.assertEqual(len(result.supplemental_rays), len(rays))
+        self.assertIsNone(result.measured_height_px)
 
     def test_no_skipping_an_earlier_run_or_using_scanner_as_the_photo(self):
         for start, end, value in ((30,45,60000), (45,255,60000), (10,15,5000), (47,50,5000)):

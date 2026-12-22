@@ -5,7 +5,9 @@ from itertools import combinations, product
 import math
 
 from ...domain import Box, FiniteInterval, ObservationId
-from .model import BoundaryEvidenceState, BoundaryRole, SPATIAL_SUPPORT_REGION_COUNT
+from .model import (
+    BoundaryEvidenceState, BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT,
+)
 from .native_guarded_lattice_scene import _registered_direct_parent, bound_role_envelope, project_cell_box
 from .native_terminal_content import NativeSceneRoleRefutation
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
@@ -248,6 +250,122 @@ def _aggregate_positions(edge, measurements):
 def partition_anchor_bytes(measurements, count):
     traces = max((len(m.query.trace_positions_px) for m in measurements), default=0)
     return 16384 + 512 * (count + traces)
+
+
+@dataclass(frozen=True, slots=True)
+class AggregateStockConflict:
+    """The full regional measurement is beyond a different, through-going wall."""
+    role_index: int
+    observation_id: ObservationId
+    transition_ids: tuple[ObservationId, ...]
+    divider_ordinal: int
+    wall: FiniteInterval
+    original: FiniteInterval
+    projected: FiniteInterval
+    trace: int
+    guard_px: int
+
+    def __post_init__(self):
+        if (self.divider_ordinal <= 0 or self.role_index not in (2*self.divider_ordinal-1, 2*self.divider_ordinal)
+                or not self.observation_id or self.guard_px <= 0 or self.trace < 0
+                or len(self.transition_ids) != SPATIAL_SUPPORT_REGION_COUNT
+                or len(set(self.transition_ids)) != len(self.transition_ids)
+                or not all(_beyond_wall(self.role_index, span, self.wall, self.guard_px)
+                           for span in (self.original, self.projected))):
+            raise ValueError("aggregate conflict requires all original regions beyond the complete wall")
+
+
+def _beyond_wall(index, span, wall, guard):
+    return (span.minimum > wall.maximum+guard+1e-7 if index % 2 else
+            span.maximum < wall.minimum-guard-1e-7)
+
+
+def _aggregate_wall_position(index, edge, fits, rows, before, after, wall, guard):
+    from .template_photo_support import native_sequence_projection
+
+    # The regional transition can be anywhere on its contributing rays.
+    # It is one observation. Do not treat the midpoint as a direct peak.
+    if not rows or tuple(t for t, _ in rows) != tuple(t for t, _ in before.original_trace_bounds):
+        return None
+    if (tuple(t for t, _ in rows) != tuple(t for t, _ in after.original_trace_bounds)
+            or any(pos.maximum > wall.maximum for _, pos in before.original_trace_bounds)
+            or any(pos.minimum < wall.minimum for _, pos in after.original_trace_bounds)):
+        return None
+    original = FiniteInterval(min(b.minimum for _, b in rows), max(b.maximum for _, b in rows))
+    if not _beyond_wall(index, original, wall, guard):
+        return None
+    ref = edge.reference_trace_px
+    trace = min((t for t, _ in rows), key=lambda t: (abs(t-ref), t))
+    positions = [edge.full_position_interval_px, edge.effective_full_position_interval_px]
+    if edge.position_protection_interval_px is not None:
+        positions.append(edge.position_protection_interval_px)
+    directions = [edge.full_direction_interval_degrees, edge.fit_direction_interval_degrees]
+    for fit in fits:
+        b = fit.role_bindings[index]
+        line = b.line_evidence
+        if (not line or line.observation_id != edge.observation_id or line.reference_trace_px != ref
+                or line.sequence_connection_constraint is not None or line.physical_position_offset_px != FiniteInterval.exact(0.)
+                or line.physical_line_region != edge.physical_line_region):
+            return None
+        positions.extend((fit.model_full_role_intervals_px[index], b.full_position_interval_px, b.fit_position_interval_px))
+        directions.append(line.fit_direction_interval_degrees)
+    angle = max(SPEC.maximum_measurable_line_angle_degrees,
+                *(max(abs(d.minimum), abs(d.maximum)) for d in directions))
+    span = native_sequence_projection(FiniteInterval(min(p.minimum for p in positions), max(p.maximum for p in positions)),
+        FiniteInterval(-angle, angle), ref, edge.physical_line_region, FiniteInterval(trace-.5, trace+.5))
+    if not _beyond_wall(index, span, wall, guard):
+        return None
+    return AggregateStockConflict(index, edge.observation_id, edge.transition_ids, (index+1)//2,
+                                  wall, original, span, trace, guard)
+
+
+def refute_aggregate_wall(divider, fits, edges, measurements, guard, limit):
+    """A partial gap confers no face authority. Only other complete walls are eligible."""
+    tapered = divider.connected_optical.tapered_stock
+    if (not fits or getattr(getattr(tapered, 'gap', None), 'closing', None) is None
+            or guard <= 0 or divider.roles.direction != 1):
+        return None, 0
+    parts = divider.roles.compartments
+    gap = tapered.gap
+    n = len(parts)
+    spent = 64*(1+n*len(fits)+len(measurements))
+    if spent > limit:
+        return None, 0
+    if (len(gap.cores)+2 != n or parts != divider.partition.compartments
+            or not all(p.ordinal == i and p.witness_indices for i, p in enumerate(parts, 1))
+            or any(f.template.count != n or f.template.direction != 1 or f.adjacency_relations for f in fits)):
+        return None, spent
+    for index in range(1, 2*n-1):
+        b = fits[0].role_bindings[index]
+        ordinal = (index+1)//2
+        if not b or ordinal == gap.ordinal:
+            continue
+        edge = edges.get(b.observation_id)
+        if (edge is None or edge.measurement_basis != Basis.CROSS_HEIGHT_AGGREGATE
+                or edge.observation_id != b.observation_id or edge.physical_line_region is None
+                or edge.physical_line_region.reference_trace_px != edge.reference_trace_px
+                or edge.native_broad_supports or edge.added_regional_tone_role is not None
+                or edge.evidence_state != BoundaryEvidenceState.SUPPORT or edge.sequence_connection_constraint is not None
+                or edge.raw_evidence_group_id is not None or edge.full_direction_interval_degrees is None
+                or any(not (item := f.role_bindings[index]) or item.use != SequenceBindingUse.PHASE_ANCHOR
+                       or item.observation_id != b.observation_id for f in fits)):
+            continue
+        before, after = parts[ordinal-1:ordinal+1]
+        cost = (32*sum(len(m.cross_height_transitions)+len(m.query.trace_positions_px) for m in measurements)
+                + 128*((1+len(edge.physical_line_region.vertices))*(1+len(fits))+len(before.original_trace_bounds)
+                       +len(after.original_trace_bounds)+len(divider.partition.unassigned)))
+        if spent+cost > limit:
+            return None, spent
+        spent += cost
+        if any(ordinal in u.intersected_ordinals and ordinal+1 in u.intersected_ordinals
+               for u in divider.partition.unassigned):
+            continue
+        left, past = gap.cores[ordinal-1-int(ordinal > gap.ordinal)]
+        conflict = _aggregate_wall_position(index, edge, fits, _aggregate_positions(edge, measurements),
+            before, after, FiniteInterval(left-.5, past-.5), guard)
+        if conflict is not None:
+            return conflict, spent
+    return None, spent
 
 
 def refute_partition_anchor(divider, variants, edges, baseline, measurements, *, guard, work_limit):

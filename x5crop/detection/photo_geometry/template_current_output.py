@@ -261,8 +261,10 @@ class CurrentOutputQualification:
 
     @property
     def pre_complete_phase_retained_byte_bound(self):
-        # Long-axis Review runs only after the common-output attempt.
-        if self.leader_review is not None or self.long_window_review is not None:
+        # The three Review paths allocate their retained bodies after the
+        # common-output attempt. None can replace a pre-existing retained body.
+        if (self.inferred_rim_review is not None or self.leader_review is not None
+                or self.long_window_review is not None):
             return 0
         return self.work.retained_byte_bound
 

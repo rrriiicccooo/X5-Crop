@@ -237,7 +237,26 @@ def _read_side(source, x, high, plan, floor, hull, work, saved, spectra, evidenc
     return NativeRimRead(encoded, _rgb_bytes(patch), contact)
 
 
-def _measure_cell(source, ordinal, group, extra, plan, floor, hull, template, work, saved, spectra, *, inner_only):
+def _bracketed_field(group, witnesses):
+    """Require original texture in both outer thirds, in the same transverse region."""
+    from .model import spatial_support_region_index
+
+    sides = [set(), set()]
+    for box, region, _ in witnesses:
+        if not group[0] <= box.top-.5 < box.bottom-.5 <= group[-1]:
+            continue
+        sector = spatial_support_region_index((group[0], group[-1]), box.top-.5)
+        if sector != spatial_support_region_index((group[0], group[-1]), box.bottom-.5):
+            continue
+        if sector == 0:
+            sides[0].add(region)
+        elif sector == SPATIAL_SUPPORT_REGION_COUNT-1:
+            sides[1].add(region)
+    return not sides[0].isdisjoint(sides[1])
+
+
+def _measure_cell(source, ordinal, group, extra, plan, floor, hull, template, work, saved, spectra, *,
+                  inner_only, bracketed=False):
     rays = []
     evidence = []
     for i, x in enumerate(group+extra):
@@ -249,7 +268,7 @@ def _measure_cell(source, ordinal, group, extra, plan, floor, hull, template, wo
         rays.append(NativeRimRayPair(x, top, bottom))
         if top.budget_limited or bottom.budget_limited:
             break
-        if not inner_only and i < len(group) and (top.contact is None or bottom.contact is None):
+        if not inner_only and not bracketed and i < len(group) and (top.contact is None or bottom.contact is None):
             # Neither end can be extrapolated, nor can denser sampling
             # replace failed original observations.
             if (i in (0, len(group)-1)
@@ -261,13 +280,18 @@ def _measure_cell(source, ordinal, group, extra, plan, floor, hull, template, wo
     if not inner_only and len(supplemental) == len(extra) and extra and not any(item.conflict for item in evidence):
         positions = tuple(sorted(group+extra))
         paired = tuple(r.trace for r in rays if r.top.contact and r.bottom.contact)
-        if broad_material_trace_support_qualified(positions, paired):
+        # A bracketed field can measure H without locating the two ends.
+        # Supplemental readings cannot replace the original pair on either side.
+        mid = (group[0]+group[-1])*.5
+        both = not bracketed or all(any(r.top.contact and r.bottom.contact
+            and sign*(r.trace-mid) > plan.kernels[2]+.5 for r in original) for sign in (-1, 1))
+        if both and broad_material_trace_support_qualified(positions, paired):
             height = _transverse_chord_height(original, supplemental, template, plan)
     return NativeRimHeightAttempt(ordinal, original, height, supplemental, tuple(evidence))
 
 
 def measure_strip_rim(source, shape, query, template, traces, partition, walls, hull, work, saved, *, spectra=(),
-                      partial_gap=None, inner_only=False):
+                      partial_gap=None, inner_only=False, closing_cells=None):
     """All independently enclosed interiors are considered. No template position is a measurement."""
     if (not traces or template.frame_height_px is None
             or len(walls)+1+int(partial_gap is not None) != len(partition.compartments)
@@ -276,6 +300,9 @@ def measure_strip_rim(source, shape, query, template, traces, partition, walls, 
     if partial_gap is not None and (
             not 1 <= partial_gap.ordinal < len(partition.compartments)
             or tuple((w.first, w.first+len(w.material)) for w in walls) != partial_gap.cores):
+        return None
+    if closing_cells is not None and (not closing_cells or inner_only or not partial_gap
+            or partial_gap.closing is None or len(spectra) != 2):
         return None
     scale = query.trace_axis_scale_px_per_mm.maximum
     local, broad, gap = SPEC.local_window_px(scale), SPEC.broad_material_window_px(scale), SPEC.transition_gap_px(scale)
@@ -297,9 +324,22 @@ def measure_strip_rim(source, shape, query, template, traces, partition, walls, 
         if partial_gap is not None and part.ordinal in (partial_gap.ordinal, partial_gap.ordinal+1):
             continue
         span = part.source_normal_extent_px
+        if closing_cells is not None:
+            # Include both *whole* registered wall fields. A wall or a
+            # shared scene cell at the interrupted gap cannot furnish H.
+            j = part.ordinal-2-int(part.ordinal > partial_gap.ordinal)
+            left, right = partial_gap.cores[j:j+2]
+            span = FiniteInterval(min(left[0]-.5, span.minimum), max(right[1]-.5, span.maximum))
         group = tuple(x for x in traces if span.maximum-width+guard < x < span.minimum+width-guard)
         if len(group) < 2*SPATIAL_SUPPORT_REGION_COUNT or group[0] < radius or group[-1]+radius >= shape[0]:
             continue
+        if closing_cells is not None:
+            checks = 1024+64*(1+len(group))*(1+len(part.witness_indices)+len(partition.unassigned))
+            if not work.reserve(Stage.STOCK_OPTICAL_RIM_PLAN, checks, 8192+512*len(part.witness_indices)):
+                return NativeRimHeightRead(tuple(attempts), (), None)
+            if (any(part.ordinal in u.intersected_ordinals for u in partition.unassigned)
+                    or not _bracketed_field(group, (closing_cells[i] for i in part.witness_indices))):
+                continue
         size = 2*radius+1
         limit = 1+(group[-1]-group[0])//size
         if limit < len(group) or not work.reserve(Stage.STOCK_OPTICAL_RIM_PLAN,
@@ -311,9 +351,9 @@ def measure_strip_rim(source, shape, query, template, traces, partition, walls, 
         earlier = saved.attempts[len(attempts)] if saved and len(saved.attempts) > len(attempts) else None
         recorded = () if earlier is None else earlier.original_rays+earlier.supplemental_rays
         attempt = _measure_cell(source, part.ordinal, group, extra, plan, floor, hull, template, work, recorded, spectra,
-                                inner_only=inner_only)
+                                inner_only=inner_only, bracketed=closing_cells is not None)
         attempts.append(attempt)
         if (any(r.top.budget_limited or r.bottom.budget_limited for r in attempt.original_rays+attempt.supplemental_rays)
                 or any(item.conflict for item in attempt.spectra)):
             return NativeRimHeightRead(tuple(attempts), (), None)
-    return consistent_rim_height(query, attempts, "strip-rim")
+    return consistent_rim_height(query, attempts, "closing-rim" if closing_cells is not None else "strip-rim")

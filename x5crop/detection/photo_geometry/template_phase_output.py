@@ -30,7 +30,7 @@ from .native_projected_scan import ProjectedScanProtection
 from .template_projected_output import projected_transverse
 from .template_strip_output import (
     StripMemberProtection, TailWidth, alternative_obligations, has_projected_scan,
-    covered_strip_rows, strip_prior_supported,
+    closing_height, covered_strip_rows, strip_prior_supported,
     strip_history_protection, strip_scan, strip_supports, strip_work,
     enclosing_obligations, is_enclosing_strip, measured_strip_windows, strip_history, strip_witnesses_covered,
 )
@@ -53,7 +53,8 @@ from .native_material_compartments import NativeCompartmentRoleRefutation
 from .native_registered_contacts import RegisteredEntryConflict, registered_entry_conflict
 from .native_ordinal_role_evidence import local_binding_partition, ordinal_role_check_work
 from .native_partition_anchor import (
-    PartitionAnchorConflict, PartitionReferenceConflict, partition_anchor_bytes, refute_partition_anchor,
+    AggregateStockConflict, PartitionAnchorConflict, PartitionReferenceConflict, partition_anchor_bytes,
+    refute_aggregate_wall, refute_partition_anchor,
 )
 from .native_terminal_content import NativeSceneRoleRefutation, NativeTerminalRoleRefutation
 from .native_paired_roles import (
@@ -620,7 +621,7 @@ def _member_retained_bytes(proof, role_count):
               if isinstance(item, (InteriorGapConflict, TransverseCellConflict, TransverseContactConflict,
                                    RegisteredEntryConflict, ReversedFaceConflict)))
         + sum(1024 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
-              if isinstance(item, (GuardedBoundRoleRefutation, PartitionAnchorConflict)))
+              if isinstance(item, (GuardedBoundRoleRefutation, PartitionAnchorConflict, AggregateStockConflict)))
         + sum(1024 for item in proof.compartment_role_conflicts
               if isinstance(item, GuardedBoundRoleRefutation) and item.joint_witnesses)
         + sum(3072 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
@@ -1079,7 +1080,7 @@ class PhaseMemberOutputProof:
                                       | DividerSpanConflict | PartitionAnchorConflict | PartitionReferenceConflict
                                       | StripeSceneConflict | ReservedRoleConflict | InteriorPairConflict | RegisteredEntryConflict
                                       | InteriorGapConflict | TransverseCellConflict | TransverseContactConflict
-                                      | ReversedFaceConflict, ...] = ()
+                                      | ReversedFaceConflict | AggregateStockConflict, ...] = ()
     refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                 | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation | RetiredSceneEnd, ...] = ()
     restored_native_roles: tuple[tuple[int, ObservationId], ...] = ()
@@ -1566,6 +1567,10 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             if contradiction is None and getattr(transverse_partition.connected_optical, 'tapered_stock', None):
                 contradiction, charge = refute_reversed_face(transverse_partition, variants, raw_edges, work_limit-spent)
                 spent += charge
+                if contradiction is None:
+                    contradiction, charge = refute_aggregate_wall(transverse_partition, variants, raw_edges,
+                        lane.phase_input.sequence_measurement_sets, transition_guard, work_limit-spent)
+                    spent += charge
             if contradiction is not None or pair_partition is None and texture_partition is None:
                 return (() if contradiction is None else (contradiction,)), spent
         if (not conflicts and pair_partition is not None and (maximum_photo_support_temporary_bytes is None
@@ -3125,7 +3130,8 @@ class CommonPhaseOutput:
 
 
 def _contained_ordinal_witness_counts(proof, evidence):
-    if any(isinstance(c, ReversedFaceConflict) for m in proof.members for c in m.compartment_role_conflicts):
+    if any(isinstance(c, (ReversedFaceConflict, AggregateStockConflict))
+           for m in proof.members for c in m.compartment_role_conflicts):
         if (not isinstance(evidence, DividerOrdinalMeasurement) or evidence.connected_optical is None
                 or evidence.connected_optical.tapered_stock is None):
             return None
@@ -3441,7 +3447,7 @@ def phase_output_ordinal_source(compartments, divider, guarded=None):
     if divider is not None and (divider.guarded_aperture_ready or divider.terminal_aperture_ready or divider.partition_width_ready
                                                         or divider.short_end_domain is not None
                                 or guarded is None and (_coverage_stock(divider) is not None or strip_scan(divider) is not None
-                                                        or has_projected_scan(divider)
+                                                        or has_projected_scan(divider) or closing_height(divider) is not None
                                                         or divider.separated_size_ready or divider.bracketed_size is not None
                                                         or InteriorScanProtection.from_divider(divider) is not None
                                                         or divider.transverse_size is not None)):
@@ -3626,6 +3632,8 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         rim = optical.tapered_stock.rim
     if isinstance(strip_scan(divider), ProjectedScanProtection):
         rim = strip_scan(divider)
+    if rim is None:
+        rim = closing_height(divider)
     if divider is not None and divider.separated_scenes is not None:
         rim = divider.separated_scenes.rim
     if divider is not None and divider.bracketed_size is not None:
