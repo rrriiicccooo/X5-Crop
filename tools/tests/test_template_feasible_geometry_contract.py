@@ -10,7 +10,7 @@ from scipy.optimize import linprog
 from x5crop.domain import FiniteInterval, ObservationId, PositiveInterval
 from x5crop.detection.photo_geometry.template_feasible_geometry import (
     _FeasibleSystem, _LinearExpression, _aperture_cross_vertices,
-    _interval_pair_vertices, _project_pair_vertices, project_format_placement,
+    _interval_pair_vertices, _known_support, _project_pair_vertices, project_format_placement,
 )
 from x5crop.detection.photo_geometry.template_lattice_authority import (
     assess_global_lattice_authority,
@@ -44,7 +44,7 @@ from tools.tests.template_test_support import (
 
 
 class TemplateFeasibleGeometryContractTest(unittest.TestCase):
-    def test_shared_width_solution_is_reprojected_per_slot_and_scoped_to_placement(self) -> None:
+    def test_point_projections_pay_four_extrema_per_slot_and_placement(self) -> None:
         template = _template(5)
         placement = _compose(template, _sequence(template, missing=(2, 3, 4, 5, 6, 7)),
                              _cross(template, direction=_direction()))
@@ -53,7 +53,7 @@ class TemplateFeasibleGeometryContractTest(unittest.TestCase):
             with patch("x5crop.detection.photo_geometry.template_feasible_geometry.linprog",
                        wraps=linprog) as solve:
                 projection = project_format_placement(placement)
-            self.assertEqual(solve.call_count, 3 * 8 - 2 * 2)
+            self.assertEqual(solve.call_count, 3 * 4)
             self.assertEqual(projection.extreme_evaluation_count, solve.call_count + 3 * 12)
             for index, states in enumerate(projection.frame_states):
                 self.assertEqual({(s.sequence_start_px, s.sequence_end_px) for s in states},
@@ -75,7 +75,40 @@ class TemplateFeasibleGeometryContractTest(unittest.TestCase):
                 (offset, 3.0), (offset + 2.0, 3.0), (offset + 2.0, 4.0), (offset, 4.0),
             })
             self.assertEqual(evaluations, solve.call_count)
-            self.assertEqual(evaluations, 8)
+            self.assertLess(evaluations, 8)
+            self.assertGreaterEqual(evaluations, 4)
+
+    def test_full_vertex_required_for_combined_directions(self) -> None:
+        same = (4., 7.)
+        supports = {(1., 0.): same, (0., 1.): same}
+        self.assertIs(_known_support(supports, (1., 1.)), same)
+        supports[(0., 1.)] = (np.nextafter(4., 3.), 7.)
+        self.assertIsNone(_known_support(supports, (1., 1.)))
+        supports[(0., 1.)] = (0., 8.)
+        supports[(1., 1.)] = same
+        self.assertIs(_known_support(supports, (.5, .5)), same)
+        self.assertIs(_known_support(supports, (.75, .25)), same)
+        self.assertIsNone(_known_support(supports, (.25, .75)))
+        self.assertIsNone(_known_support(supports, (1., -1.)))
+
+    def test_oblique_edges_and_reused_width_still_match_full_direction_solves(self) -> None:
+        # A sloped face prevents simultaneous coordinate extrema. Each frame
+        # has its own origin but the same width objective and constraints.
+        system = _FeasibleSystem(((0., 10.), (1., 5.)),
+            (np.array(((2., 1.), (-1., -1.))), np.array((15., -4.))))
+        memo = {}
+        for origin in (0., 20.):
+            a = _LinearExpression(np.array((1., 0.)), origin)
+            b = _LinearExpression(np.array((1., 1.)), origin)
+            with patch("x5crop.detection.photo_geometry.template_feasible_geometry._known_support", return_value=None):
+                expected, original_count = _project_pair_vertices(system, a, b)
+            with patch("x5crop.detection.photo_geometry.template_feasible_geometry.linprog",
+                       wraps=linprog) as solve:
+                actual, calls = _project_pair_vertices(system, a, b, width_solutions=memo)
+            self.assertEqual(actual, expected)
+            self.assertEqual(calls, solve.call_count)
+            self.assertLess(calls, original_count)
+        self.assertTrue(memo)
 
     def test_native_interval_pair_matches_joint_linear_constraints(self) -> None:
         for first, second, span in (

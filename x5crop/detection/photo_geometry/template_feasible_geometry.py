@@ -237,6 +237,32 @@ def _support_point(
     return (first.value(solution), second.value(solution)), 1
 
 
+def _known_support(supports, direction):
+    """Reuse a measured extremum only when it maximizes every term of the new objective."""
+    x, y = direction
+    if not x or not y:
+        return None
+    a, b = math.copysign(1., x), math.copysign(1., y)
+    horizontal = supports.get((a, 0.))
+    vertical = supports.get((0., b))
+    if horizontal is None or vertical is None:
+        return None
+    # Keep one actual projected state. Combining coordinates from different
+    # vertices of the bounding box would invent an infeasible corner.
+    if horizontal == vertical:
+        return horizontal
+    diagonal = supports.get((a, b))
+    if diagonal is None:
+        return None
+    if abs(x) == abs(y):
+        return diagonal
+    # A positive multiple of the diagonal plus a positive multiple
+    # of the larger axis. The very same vertex must attain both.
+    axis = 0 if abs(x) > abs(y) else 1
+    extreme = horizontal if axis == 0 else vertical
+    return diagonal if diagonal == extreme else None
+
+
 def _project_pair_vertices(
     system: _FeasibleSystem,
     first: _LinearExpression,
@@ -254,9 +280,11 @@ def _project_pair_vertices(
             return supports[direction]
         if len(supports) >= _MAX_SUPPORT_EVALUATIONS:
             raise ValueError("joint feasible projection exceeded its work bound")
-        point, solved = _support_point(system, first, second, direction, width_solutions)
+        point = _known_support(supports, direction)
+        if point is None:
+            point, solved = _support_point(system, first, second, direction, width_solutions)
+            evaluations += solved
         supports[direction] = point
-        evaluations += solved
         return point
 
     for direction in _INITIAL_SUPPORT_DIRECTIONS:
