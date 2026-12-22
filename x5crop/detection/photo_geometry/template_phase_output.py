@@ -1586,14 +1586,16 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             connected = bound_partition.connected_optical
             raster_read = None if connected is None else connected.raster_texture
             strip_order = bound_partition.strip_width_order
+            projected = getattr(getattr(connected, 'projected_scan', None), 'protection', None)
             if (bound_partition is registered_partition
-                    or strip_order is not None
+                    or strip_order is not None or projected is not None
                     or connected is not None and (raster_read is not None or connected.terminal_texture is not None)):
                 stock = _raster_stock(bound_partition)
                 conflicts, charge = bound_partition.bound_scene_roles.interior_width_conflicts(
                     variants, raw_edges, transition_guard_px=transition_guard, work_limit=work_limit-spent,
                     raster_height=bound_partition.source_shape[1],
                     strip_order=strip_order, entry=getattr(connected, 'strip_entry', None),
+                    projected=projected,
                     separate_raster_cells=stock is not None and not stock.ends.shared_contacts,
                     stock_flanks=() if raster_read is None else raster_read.stock_flanks)
                 spent += charge

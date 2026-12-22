@@ -9,7 +9,9 @@ from .model import (
     MINIMUM_INDEPENDENT_SUPPORT_REGIONS, independent_spatial_support_count, spatial_support_region_index,
 )
 from .observation_types import BoundaryEdgeMeasurementBasis
-from .native_signed_stock_crossing import RegisteredWallCrossing, SignedStockCrossing, signed_flank_conflict
+from .native_signed_stock_crossing import (
+    RegisteredWallCrossing, SignedStockCrossing, registered_peak_slope, signed_flank_conflict,
+)
 from .template_model import ContactRelation, OverlapRelation, SequenceBindingUse
 
 
@@ -212,12 +214,17 @@ def _opposite_wall(roles, part, high, opposite, guard):
     return proof if proof.beyond(high, guard) else None
 
 
-def _trace_width_conflict(roles, part, variants, edge, index, high, guard, reference_boxes, minimum, *, entry=None):
+def _trace_width_conflict(roles, part, variants, edge, index, high, guard, reference_boxes, minimum, *,
+                          entry=None, enclosure=None):
     # Distinct tests: every reference-coordinate box must fail even against
     # the full raster extent, and every raw peak against its actual local wall.
     boxes = (*reference_boxes, *(fit.model_full_role_intervals_px[index] for fit in variants))
     reference = FiniteInterval(min(x.minimum for x in boxes), max(x.maximum for x in boxes))
     extent = part.source_normal_extent_px
+    if enclosure is not None:
+        if entry is not None or not enclosure.minimum <= extent.minimum < extent.maximum <= enclosure.maximum:
+            return None
+        extent = enclosure
     if entry is not None:
         # The barrier only limits a specific attempted complete first
         # photo. Do not move the partition or discard any earlier content.
@@ -305,7 +312,7 @@ def _interleaved_width(roles, variants, edge, index, part, high, guard, height, 
 
 
 def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit, raster_height=None, stock_flanks=(),
-                            separate_raster_cells=False, strip_order=None, entry=None):
+                            separate_raster_cells=False, strip_order=None, entry=None, projected=None):
     """A one-sided direct anchor has to leave room for the other face inside both measured walls."""
     count = len(roles.compartments)
     leading = (index == 1 and entry is not None and entry.barrier is not None
@@ -396,6 +403,40 @@ def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit, 
                                      (native,), width.minimum, entry=entry.barrier), visits+cost
     high = bool(index % 2) == (direction > 0)
     span = native.maximum-extent.minimum if high else extent.maximum-native.minimum
+    if projected is not None and needs_opposite_wall:
+        # A partial line alone cannot rule out an exposure. Both the entire
+        # translated family and each actual opposite endpoint must fall on
+        # the far side of the complete stock wall, at every visible height.
+        n = len(edge.transition_ids)
+        cost = 64*(1+len(traces)+len(variants)*(count+1)+n*(4+len(region.vertices)+n))
+        if (visits+cost > work_limit or direction != 1 or strip_order is not None or entry is not None
+                or projected.source_shape[1] != raster_height or reference != (raster_height-1)*.5
+                or len(projected.intervals) != count or guard != projected.guard
+                or len(edge.transition_ids) < SPATIAL_SUPPORT_REGION_COUNT):
+            return None, visits
+        visits += cost
+        enclosure, band = projected.intervals[part.ordinal-1]
+        if not band.minimum <= min(traces) <= max(traces) <= band.maximum:
+            return None, visits
+        # Propagate each entire raw peak to the reference on its registered
+        # line. From there allow the full device tilt again, on both faces.
+        peaks = tuple(roles.positions_by_transition[key] for key in edge.transition_ids)
+        measured = registered_peak_slope(region, peaks, directions, raster_height)
+        if measured is None:
+            return None, visits
+        reach = max(reference-band.minimum, band.maximum-reference)*slope
+        near = [*positions[:original_count], *(f.model_full_role_intervals_px[index] for f in variants)]
+        for t, box in peaks:
+            margin = (abs(t-reference)+.5)*measured
+            near.append(FiniteInterval(box.minimum-margin, box.maximum+margin))
+        near = FiniteInterval(min(x.minimum for x in near)-reach, max(x.maximum for x in near)+reach)
+        for fit in variants:
+            far = fit.model_full_role_intervals_px[index ^ 1]
+            if (far.maximum+reach+guard+1e-7 >= enclosure.minimum if high else
+                    far.minimum-reach-guard-1e-7 <= enclosure.maximum):
+                return None, visits
+        return _trace_width_conflict(roles, part, variants, edge, index, high, guard,
+                                     (near,), width.minimum, enclosure=enclosure), visits
     if strip_order is not None:
         interleaved = bool(getattr(strip_order, 'strip_chain_sites', ()))
         # The two chains only establish order. A signed strip needs

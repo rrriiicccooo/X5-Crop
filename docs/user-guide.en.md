@@ -154,6 +154,9 @@ and verifies photo order to distinguish marks on the leader from the first image
 frames stay unchanged.
 For a tilted photo at either end, X5 Crop can follow continuous image detail across the strip to check
 whether a proposed edge would cut off a corner.
+When only part of an edge is visible, X5 Crop checks the scan extent at the end of the strip and the gaps
+on both sides of the photo to see whether the whole image could fit. It keeps the uncertain part of each
+gap in both neighboring frames.
 When a gap narrows and disappears, X5 Crop checks the film base and both photos where the gap is still
 visible. It can then rule out layouts that swap the end of one photo with the start of the next.
 It also checks for continuous film base at both ends to avoid mistaking the scanner background for a photo edge.

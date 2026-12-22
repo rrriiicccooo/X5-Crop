@@ -117,21 +117,10 @@ def _signed_contacts(roles, part, high, guard, band):
     return True
 
 
-def signed_flank_conflict(roles, part, variants, index, edge, guard, positions, angles, band, height):
-    """Reproduce the physical single-anchor translation, including every possible original peak."""
-    from .native_paired_roles import PairedInteriorWidthConflict
-
-    reference = edge.reference_trace_px
-    high = bool(index % 2) == (roles.direction > 0)
-    if reference != (height - 1) * .5 or any(fit.adjacency_relations for fit in variants):
-        return None
-    if band.ordinal != part.ordinal or band.high == high:
-        return None
-
+def registered_peak_slope(region, peaks, angles, height):
+    """Enclose the slope of a persistent direct line, retaining every angular measurement."""
     # A single registered line must satisfy each pair of raw bands. Give
     # both traces half a pixel and keep the full measured angular envelope.
-    region = edge.physical_line_region
-    peaks = tuple(roles.positions_by_transition[key] for key in edge.transition_ids)
     lower, upper = -math.inf, math.inf
     for i, (t, pos) in enumerate(peaks):
         at = region.project(t)
@@ -151,6 +140,23 @@ def signed_flank_conflict(roles, part, variants, index, edge, guard, positions, 
         return None
     slope = max(abs(lower), abs(upper), math.tan(math.radians(angle)), *(abs(s) for _, s in region.vertices))
     if slope >= math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees)):
+        return None
+    return slope
+
+
+def signed_flank_conflict(roles, part, variants, index, edge, guard, positions, angles, band, height):
+    """Reproduce the physical single-anchor translation, including every possible original peak."""
+    from .native_paired_roles import PairedInteriorWidthConflict
+
+    reference = edge.reference_trace_px
+    high = bool(index % 2) == (roles.direction > 0)
+    if reference != (height - 1) * .5 or any(fit.adjacency_relations for fit in variants):
+        return None
+    if band.ordinal != part.ordinal or band.high == high:
+        return None
+    peaks = tuple(roles.positions_by_transition[key] for key in edge.transition_ids)
+    slope = registered_peak_slope(edge.physical_line_region, peaks, angles, height)
+    if slope is None:
         return None
 
     widths = (variants[0].template.frame_width_px, *(f.pitch_fit.frame_width_px for f in variants))

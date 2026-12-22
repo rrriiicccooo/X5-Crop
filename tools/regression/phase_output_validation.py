@@ -281,7 +281,8 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
             if edge is None or width_scale is None:
                 raise ValueError("interior width requires the original native anchor and source scale")
             strip_order = divider.strip_width_order
-            roles = (divider.bound_scene_roles if registered or strip_order is not None
+            projected = getattr(getattr(optical, 'projected_scan', None), 'protection', None)
+            roles = (divider.bound_scene_roles if registered or strip_order is not None or projected is not None
                      or optical is not None and texture is None else divider.roles)
             raster = None if optical is None else optical.raster_texture
             expected, _ = interior_width_conflict(roles, fits, edge, claim.role_index,
@@ -289,7 +290,8 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
                 separate_raster_cells=bool(raster is not None and raster.scene_parents
                     and not divider.partition.unassigned and not raster.ends.shared_contacts),
                 strip_order=strip_order, entry=getattr(optical, 'strip_entry', None),
-                raster_height=None if raster is None and not registered and strip_order is None
+                projected=projected,
+                raster_height=None if raster is None and not registered and strip_order is None and projected is None
                     and (optical is None or optical.terminal_texture is None)
                     else divider.source_shape[1],
                 stock_flanks=() if raster is None else raster.stock_flanks)
@@ -297,7 +299,8 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
             expected, _ = registered_exterior_conflict(paired_scanner_boundaries(reads), fits, edges, work_limit=limit)
         if (expected != claim or claim.direction != divider.roles.direction
                 or fits[0].template.count != len(divider.partition.compartments)):
-            raise ValueError("paired stock conflict changed its registered photo, direction or original binding")
+            raise ValueError("paired stock conflict changed its registered photo, direction or original binding "
+                             f"for member {member.record_ordinal}, edge {claim.observation_id}")
 
 
 def _validate_original_protection(proof, guarded, divider):

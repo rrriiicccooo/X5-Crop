@@ -60,6 +60,7 @@ from .template_strip_end import NestedStripEnd, register_nested_ends
 from .native_stripe_width import StripeWidthRead
 from .native_paired_partition_texture import PairedPartitionTexture, measure_paired_partition_texture
 from .native_projected_head import measure_projected_head
+from .native_projected_scan import ProjectedScanRead, measure_projected_scan
 from .native_paired_roles import paired_scanner_boundaries, paired_scene_parents
 from .native_neighboring_stock import NeighboringStockRead, measure_neighboring_stock, neighboring_stock_plan
 from .native_profile_stock import ProfileStockRead, measure_profile_stock
@@ -162,6 +163,7 @@ class ConnectedDividerOrdinalRead:
     neighboring_stock: NeighboringStockRead | None = None
     tapered_stock: TaperedStockRead | None = None
     profile_stock: ProfileStockRead | None = None
+    projected_scan: ProjectedScanRead | None = None
 
     @property
     def interleaved_chains(self):
@@ -177,6 +179,19 @@ class ConnectedDividerOrdinalRead:
 
     def __post_init__(self):
         closing = None if self.tapered_stock is None else self.tapered_stock.gap.closing
+        if self.projected_scan is not None:
+            texture = self.paired_texture
+            scan = self.projected_scan.protection
+            if (texture is None or texture.projected_band is None or texture.projected_band.head is None
+                    or not texture.projected_band.head.cut_indices or texture.connected_scene is None
+                    or not texture.connected_scene.sites or not texture.connected_scene.high
+                    or texture.projected_width is None or texture.projected_width.evidence is None
+                    or scan is not None and (scan.cut_indices != texture.projected_band.head.cut_indices
+                        or scan.height != texture.projected_height.measured_height_px
+                        or scan.height_ids != texture.projected_height.observation_ids
+                        or scan.measured != texture.projected_width.evidence
+                        or scan.scanner_edge != texture.projected_ends.exterior_id)):
+                raise ValueError("terminal scan lost the original leading cut, end detail, or dimensions")
         if closing is not None and (len(self.paired_origins) < 2
                 or len(set(self.paired_origins)) != len(self.paired_origins)
                 or set(self.paired_origins) != {k for k in closing.reference.band_ids if k is not None}
@@ -1179,6 +1194,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         stripe_faces, stripe_width = measure_stripe_partition(query, shape, template, walls, stripe_intervals,
             stripe_medians, stock, texture, edges, raw, measurements, additional,
             source=source, replay=None if replay is None else replay.stripe_width)
+        projected_scan = measure_projected_scan(source, shape, query, template, walls, roles, texture, kernels,
+            additional, None if replay is None else replay.projected_scan)
         read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
             bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, paired_origins=paired_origins,
             terminal_width=end_width, terminal_height=end_height, raster_contacts=raster_contacts,
@@ -1186,7 +1203,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             terminal_coverage=coverage, paired_texture=texture, terminal_strip_spans=end_spans, literal_coverage=literal,
             raster_texture=raster_texture, stripe_faces=stripe_faces, stripe_width=stripe_width,
             terminal_texture=terminal_texture, regional_faces=regional, short_end=short_end,
-            neighboring_stock=neighboring_stock)
+            neighboring_stock=neighboring_stock, projected_scan=projected_scan)
         return read, (), partition, roles
 
     rail_plan = optical_compartment_rail_plan(shape, query.boundary_axis, work.source_id, query.lane_id,
