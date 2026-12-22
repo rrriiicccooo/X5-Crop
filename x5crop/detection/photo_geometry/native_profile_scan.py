@@ -54,7 +54,7 @@ class ProfileScanRead:
     tail: TailWallRead | None = None
 
 
-def _border(field, length, offset, depth, floor, ceiling, local, saved, *, starts=None):
+def _border(field, length, offset, depth, floor, ceiling, local, saved, *, starts=None, signed_sum=None):
     """Every original pixel counts for coverage, even a single bright fringe defect."""
     stride = max(1, SPEC.maximum_streaming_block_pixels//depth)
     if field is None and (saved is None or len(saved.exterior) != math.ceil(length/stride)
@@ -73,7 +73,16 @@ def _border(field, length, offset, depth, floor, ceiling, local, saved, *, start
         else:
             pixels = np.ascontiguousarray(field[start:stop, :depth])
             outside = cv2.inRange(pixels, floor, ceiling)
-            ink = cv2.inRange(pixels[:, offset:], (0, 0, 0), dark)
+            if signed_sum is None:
+                ink = cv2.inRange(pixels[:, offset:], (0, 0, 0), dark)
+            else:
+                # A joint luminance test also requires separation from
+                # the full scanner palette on this very source pixel.
+                rgb = pixels[:, offset:]
+                total = rgb[..., 0].astype(np.int32)+rgb[..., 1]+rgb[..., 2]
+                ink = ((total < signed_sum) & (outside[:, offset:] == 0)).astype(np.uint8)
+        if signed_sum is not None and np.any(ink & outside[:, offset:]):
+            raise ValueError("a signed interior cannot overlap scanner background")
         background.append(_pack(outside))
         material.append(_pack(ink))
         first[start:stop] = np.where(outside.all(axis=1), depth, outside.argmin(axis=1))

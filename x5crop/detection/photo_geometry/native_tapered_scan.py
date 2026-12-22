@@ -142,10 +142,15 @@ def _connected_contact(first, starts, offset, broad, gap):
     if (len(first) < 2 or first.min() < offset
             or first.max()+broad+gap > offset+starts.shape[1]):
         return None
+    return _spanning_contact(first, starts, offset, broad, gap, 0, len(first))
+
+
+def _spanning_contact(first, starts, offset, broad, gap, begin, past):
+    """The unique original component reaching both ends of a required field."""
     x = np.arange(starts.shape[1])+offset
     starts &= (x >= first[:, None]) & (x <= first[:, None]+broad)
     ids, _ = label(starts)
-    through = np.intersect1d(ids[0], ids[-1])
+    through = np.intersect1d(ids[begin], ids[past-1])
     through = through[through != 0]
     if len(through) != 1:
         return None

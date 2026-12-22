@@ -237,7 +237,7 @@ def _read_side(source, x, high, plan, floor, hull, work, saved, spectra, evidenc
     return NativeRimRead(encoded, _rgb_bytes(patch), contact)
 
 
-def _measure_cell(source, ordinal, group, extra, plan, floor, hull, template, work, saved, spectra):
+def _measure_cell(source, ordinal, group, extra, plan, floor, hull, template, work, saved, spectra, *, inner_only):
     rays = []
     evidence = []
     for i, x in enumerate(group+extra):
@@ -249,7 +249,7 @@ def _measure_cell(source, ordinal, group, extra, plan, floor, hull, template, wo
         rays.append(NativeRimRayPair(x, top, bottom))
         if top.budget_limited or bottom.budget_limited:
             break
-        if i < len(group) and (top.contact is None or bottom.contact is None):
+        if not inner_only and i < len(group) and (top.contact is None or bottom.contact is None):
             # Neither end can be extrapolated, nor can denser sampling
             # replace failed original observations.
             if (i in (0, len(group)-1)
@@ -258,7 +258,7 @@ def _measure_cell(source, ordinal, group, extra, plan, floor, hull, template, wo
                 break
     original, supplemental = tuple(rays[:len(group)]), tuple(rays[len(group):])
     height = None
-    if len(supplemental) == len(extra) and extra and not any(item.conflict for item in evidence):
+    if not inner_only and len(supplemental) == len(extra) and extra and not any(item.conflict for item in evidence):
         positions = tuple(sorted(group+extra))
         paired = tuple(r.trace for r in rays if r.top.contact and r.bottom.contact)
         if broad_material_trace_support_qualified(positions, paired):
@@ -267,7 +267,7 @@ def _measure_cell(source, ordinal, group, extra, plan, floor, hull, template, wo
 
 
 def measure_strip_rim(source, shape, query, template, traces, partition, walls, hull, work, saved, *, spectra=(),
-                      partial_gap=None):
+                      partial_gap=None, inner_only=False):
     """All independently enclosed interiors are considered. No template position is a measurement."""
     if (not traces or template.frame_height_px is None
             or len(walls)+1+int(partial_gap is not None) != len(partition.compartments)
@@ -310,7 +310,8 @@ def measure_strip_rim(source, shape, query, template, traces, partition, walls, 
             continue
         earlier = saved.attempts[len(attempts)] if saved and len(saved.attempts) > len(attempts) else None
         recorded = () if earlier is None else earlier.original_rays+earlier.supplemental_rays
-        attempt = _measure_cell(source, part.ordinal, group, extra, plan, floor, hull, template, work, recorded, spectra)
+        attempt = _measure_cell(source, part.ordinal, group, extra, plan, floor, hull, template, work, recorded, spectra,
+                                inner_only=inner_only)
         attempts.append(attempt)
         if (any(r.top.budget_limited or r.bottom.budget_limited for r in attempt.original_rays+attempt.supplemental_rays)
                 or any(item.conflict for item in attempt.spectra)):

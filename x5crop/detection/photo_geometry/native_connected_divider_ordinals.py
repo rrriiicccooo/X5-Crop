@@ -1146,7 +1146,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         if paired_origins and not raster_contacts and not rays and not roles.verified_terminal_scenes:
             texture = measure_paired_partition_texture(source, shape, query, occupancy, scene_read, walls, cores,
                 divider_rgbs, stock, additional, template=template, edges=edges, raw=raw, all_edges=all_edges, bands=bands,
-                replay=None if replay is None else replay.paired_texture)
+                cross_traces=cross_traces, replay=None if replay is None else replay.paired_texture)
             if texture is not None:
                 roles = replace(roles, paired_scanner_boundaries=paired_scanner_boundaries(texture.terminal_reads),
                     paired_scene_parents=paired_scene_parents(texture, partition.compartments))

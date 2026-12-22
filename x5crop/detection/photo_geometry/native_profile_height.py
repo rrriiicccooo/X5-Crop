@@ -94,17 +94,21 @@ def _positive_depth(patch, limit, local, wide):
     return start+local
 
 
+def inner_height_limits(chords, normal, radius):
+    # The footprints share the same columns but their extremal pixels
+    # can be at opposite sides of the full measured strip.
+    angle = math.radians(SPEC.maximum_measurable_line_angle_degrees+1e-9)
+    return tuple((normal-r.top_depth-r.bottom_depth)*math.cos(angle)-(2*radius+1)*math.sin(angle)
+                 for r in chords if r.top_depth and r.bottom_depth)
+
+
 def _inner_height(chords, normal, prior, radius):
     mid = (chords[0].trace+chords[-1].trace)*.5
     pairs = tuple(r for r in chords if r.top_depth and r.bottom_depth)
     if (any(sum(sign*(r.trace-mid) > radius+.5 for r in pairs) < 2 for sign in (-1, 1))
             or 2*(pairs[-1].trace-pairs[0].trace) < chords[-1].trace-chords[0].trace):
         return None
-    # Both patches cover the very same columns. Include the full tilt
-    # uncertainty even if the two inner witnesses differ in longitude.
-    angle = math.radians(SPEC.maximum_measurable_line_angle_degrees+1e-9)
-    lows = [(normal-r.top_depth-r.bottom_depth)*math.cos(angle)-(2*radius+1)*math.sin(angle)
-            for r in pairs]
+    lows = inner_height_limits(pairs, normal, radius)
     if not prior.minimum < min(lows) < prior.maximum or max(lows) > prior.maximum:
         return None
     return FiniteInterval(min(lows), prior.maximum)

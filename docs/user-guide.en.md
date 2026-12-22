@@ -144,6 +144,9 @@ If a thin bright line interrupts the gap near the scan edge, it can trace the fi
 rows and check photo order using two independent sets of image details. Uncertain scans still go to review.
 If the scanner background ends near the limit of the initial measurement, X5 Crop can read farther along
 the same lines and check photo order against details at both ends. Photo edges still need separate confirmation.
+When the top or bottom edge is unclear, X5 Crop can measure a minimum photo height from visible image details
+and check the scanner background column by column. The margin check applies only within the verified area.
+Uncertain strip ends still require review.
 When a gap narrows and disappears, X5 Crop checks the film base and both photos where the gap is still
 visible. It can then rule out layouts that swap the end of one photo with the start of the next.
 It also checks for continuous film base at both ends to avoid mistaking the scanner background for a photo edge.

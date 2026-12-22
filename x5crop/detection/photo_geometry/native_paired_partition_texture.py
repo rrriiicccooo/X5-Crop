@@ -20,7 +20,9 @@ from .native_guarded_scene_rays import GuardedSceneRay, _interior_scene_plan, _r
 from .native_optical_compartments import optical_compartment_kernels
 from .native_paired_exterior import projected_texture
 from .native_paired_terminal import PairedTerminalRead, measure_paired_terminals
+from .native_projected_band import ProjectedBandRead, measure_projected_band
 from .native_projected_ends import ProjectedEndRead, measure_projected_ends
+from .native_projected_height import ProjectedHeightRead, measure_projected_height
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
 
 
@@ -119,9 +121,20 @@ class PairedPartitionTexture:
     strip_chains: tuple[tuple[ObservationId, ...], ...] = ()
     strip_chain_sites: tuple[tuple[int, ...], ...] = ()
     projected_ends: ProjectedEndRead | None = None
+    projected_height: ProjectedHeightRead | None = None
+    projected_band: ProjectedBandRead | None = None
 
     def __post_init__(self):
         additional = self.projected_ends
+        if self.projected_band is not None and (
+                self.projected_height is None or self.projected_height.measured_height_px is None):
+            raise ValueError("a projected band needs an independent inner height")
+        if self.projected_height is not None and (additional is None or not additional.chains or any(
+                not 1 < a.physical_ordinal < len(self.projected_chain) for a in self.projected_height.rim.attempts)):
+            raise ValueError("inner height requires both projected orders and enclosed photos")
+        if self.projected_band is not None and self.projected_band.columns is not None and not (
+                self.projected_band.covers(additional.chains, self.projected_height.measured_height_px)):
+            raise ValueError("the measured transverse band must cover both full photo orders")
         if additional is not None and (not self.projected_chain or len(self.ends) != 2
                 or self.ends[int(additional.high)].exterior_edge is not None
                 or self.ends[int(not additional.high)].exterior_edge is None):
@@ -450,7 +463,8 @@ def _texture_cells(source, query, inventory, inner, outer, planes, stock_limit, 
 
 
 def measure_paired_partition_texture(source, shape, query, occupancy, inventory, walls, cores,
-                                     blocks, stock, work, *, template, edges, raw, all_edges, bands, replay=None):
+                                     blocks, stock, work, *, template, edges, raw, all_edges, bands, cross_traces=(),
+                                     replay=None):
     """Read and replay independent positive texture. Never infer a boundary from an empty cell."""
     parts = inventory.geometry.compartments
     if (len(parts) < 3 or len(walls) != len(parts)-1 or any(len(w.sides) != 2 for w in walls)):
@@ -516,6 +530,13 @@ def measure_paired_partition_texture(source, shape, query, occupancy, inventory,
                     None if replay is None else replay.projected_ends)
                 if extended is not None:
                     result = replace(result, projected_ends=extended)
+                    if extended.chains:
+                        height = measure_projected_height(source, shape, query, template, cross_traces,
+                            inventory.geometry, walls, planes, stock_limit, limits, work, scratch,
+                            None if replay is None else replay.projected_height)
+                        band = measure_projected_band(source, shape, query, walls, extended.chains, height, work,
+                            None if replay is None else replay.projected_band)
+                        result = replace(result, projected_height=height, projected_band=band)
         if source is None and result != replay:
             raise ValueError("original strip lost a regional scene or separation chain")
         return result
