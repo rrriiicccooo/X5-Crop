@@ -138,11 +138,14 @@ def strip_work(history, context, scan):
     if is_enclosing_strip(scan) or isinstance(scan, (TailScanProtection, SurroundProtection, TaperedScanProtection)):
         dense = sum(len(b.line_evidence.sequence_connection_constraint.trace_coordinates_px)
                     for b in bound if b.line_evidence and b.line_evidence.sequence_connection_constraint)
-        # Only the raw min and max are needed here. Allow both passes,
-        # including replay, even if no immutable connection is shared.
+        # Include both passes even if no immutable connection is shared.
         models = 128*roles*len(history) if not isinstance(scan, ExteriorStripProtection) else 0
         if isinstance(scan, TaperedScanProtection):
             models += 8192 + 512*roles*len(history) + 64*vertices + 32*roles*(scan.guard+16)
+            # The connection producer already verified the joint physical
+            # region. Visit its actual vertices and every localization tail.
+            models += 16*dense + 64*sum(len(b.line_evidence.effective_physical_line_region.vertices)
+                for b in bound if b.line_evidence and b.line_evidence.sequence_connection_constraint)
         return (8192+models+512*roles+256*len(bound)+64*vertices+16*dense+64*len(context.membership_scope_states))
     return (4096+256*roles+48*len(bound)+8*vertices+32*len(context.membership_scope_states)
             +32*sum(len(a.supported_edges) for a in scan.apertures))
@@ -501,6 +504,17 @@ def _strip_history_bounds(scan, history, refuted, local):
                 p = line.fit_position_interval_px
             q = native_sequence_projection(p, line.fit_direction_interval_degrees, line.reference_trace_px,
                                            line.physical_line_region, t)
+            if tapered and connection is not None:
+                # Keep the entire parent projection. Center the additional
+                # kernel on every still possible line across the full TIFF,
+                # including the dense raw and localization envelopes.
+                low, high = min(low, q.minimum), max(high, q.maximum)
+                dense = connection.localization_enclosure_intervals_px or connection.trace_position_intervals_px
+                protected = connection.position_protection_interval_px
+                low = min(low, min(protected.minimum, min(span.minimum for span in dense))-guard)
+                high = max(high, max(protected.maximum, max(span.maximum for span in dense))+guard)
+                q = native_sequence_projection(p, line.fit_direction_interval_degrees, line.reference_trace_px,
+                                               line.effective_physical_line_region, t)
             low, high = min(low, min(p.minimum, q.minimum)-guard), max(high, max(p.maximum, q.maximum)+guard)
             if not -.5 < low < high < scan.source_shape[0]-.5:
                 return ()

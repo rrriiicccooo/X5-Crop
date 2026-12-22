@@ -8,11 +8,11 @@ from tools.tests.template_test_support import (
     phase_edge, phase_sequence_measurement, placement_compose, placement_cross, placement_direction,
     placement_sequence, placement_template,
 )
-from x5crop.domain import EvidenceState, FiniteInterval
+from x5crop.domain import EvidenceState, FiniteInterval, ObservationId
 from x5crop.formats import FramePhysicalSpec
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_common_source_size import (
-    CommonSourceSizeGap, prove_common_source_size,
+    CommonSourceSizeGap, DirectFrameHeightObservation, prove_common_source_size,
 )
 from x5crop.detection.photo_geometry.template_cross import calibrate_source_frame_height
 from x5crop.detection.photo_geometry.template_cross_model import CrossFitStatus
@@ -60,6 +60,24 @@ class CommonSourceSizeContractTest(unittest.TestCase):
                 membership_state=MembershipState.COMPLETE, membership_scope_states=(MembershipState.COMPLETE,)))
         keys = (("scope", 0), ("scope", 1))
         return initial, keys, tuple(p.placement_id for p in placements), (phase, phase), tuple(contexts), observations, tuple(placements)
+
+    def test_scan_height_is_consumed_once_by_each_conditional_source(self):
+        initial, keys, ids, phases, contexts, observations, _ = self._problem()
+        height = DirectFrameHeightObservation((ObservationId("upper"), ObservationId("lower")), FiniteInterval(239., 241.))
+        for context in contexts:
+            context.competition.status = CrossFitStatus.UNRESOLVED
+            context.source_scan_geometry = SourceScanGeometry.from_axis_states(initial.frame_spec,
+                context.source_scan_geometry.width_state, initial.height_state, scale_authority=initial.scale_authority)
+        args = initial, keys, ids, phases, contexts, observations
+        proof = prove_common_source_size(*args, compartment_height=height, strip_heights=(height, height))
+        self.assertEqual(proof.state, EvidenceState.SUPPORTED)
+        self.assertEqual(proof.placement_source_extents, tuple(
+            (c.source_scan_geometry.width_state.extent_projection_px(), height.height_px) for c in contexts))
+        with self.assertRaises(ValueError):
+            prove_common_source_size(*args, compartment_height=height, strip_heights=(height,))
+        with self.assertRaises(ValueError):
+            prove_common_source_size(*args, compartment_height=height,
+                strip_heights=(height, replace(height, height_px=FiniteInterval(238., 242.))))
 
     def test_common_measurement_keeps_different_conditional_states_and_native_outputs(self):
         initial, keys, ids, phases, contexts, observations, placements = self._problem()

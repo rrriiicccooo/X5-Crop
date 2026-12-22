@@ -1518,6 +1518,11 @@ class SequenceFit:
             raise ValueError("one physical edge cannot prove two contacts")
         nominal_state = self.calibrated_nominal_grid_fit_state
         if nominal_state is not None:
+            paired = nominal_state.paired_advance
+            if paired is not None and (not paired.matches(self, self.adjacency_relations)
+                    or not paired.permits(self.model_role_positions_px, self.pitch_fit.canonical_frame_width_px,
+                                          self.pitch_fit.canonical_pitch_px)):
+                raise ValueError("nominal Grid changed a paired advance or its two anchors")
             limits = nominal_state.optical_compartment_limits
             ordered_limits = limits[::self.template.direction]
             if limits and (len(limits) != self.template.count or any(

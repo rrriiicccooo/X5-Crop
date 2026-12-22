@@ -13,6 +13,7 @@ from ...domain import EvidenceState, FiniteInterval, ObservationId, PositiveInte
 from ...formats import APERTURE_COMPATIBILITY_SPEC, FormatSpec, FramePhysicalSpec
 from .physical_identity import physical_fact_id
 from .model import BoundaryRole
+from .native_paired_advance import PairedAdvance
 from .template_model import (
     AdjacencyRelation,
     ContactRelation,
@@ -326,6 +327,8 @@ def solve_calibrated_nominal_grid_envelope(
     terminal_limit: NativeNominalGridTerminalLimit | None = None,
     optical_compartment_limits: tuple[FiniteInterval, ...] = (),
     fit_registered_anchors: bool = False,
+    paired_advance: PairedAdvance | None = None,
+    registered_local_targets: tuple[NominalGridRoleConstraint, ...] = (),
 ) -> tuple[CalibratedNominalGridEnvelope, CalibratedNominalGridFitState]:
     """Fit one existing discrete mapping and project its complete envelope."""
 
@@ -375,6 +378,18 @@ def solve_calibrated_nominal_grid_envelope(
     )
     pitch_minimum = max(prior.pitch_px.minimum, template.pitch_px.minimum)
     pitch_maximum = min(prior.pitch_px.maximum, template.pitch_px.maximum)
+    if paired_advance is not None:
+        anchors = dict(zip(anchor_indices, anchor_ids, strict=True))
+        if (template.direction != 1 or terminal_limit is not None or optical_compartment_limits
+                or retained_direct_constraint_rank != 3 or relation_count < 2
+                or relation_count+1 != template.count or set(anchors).intersection((1, 2, 3))
+                or anchors.get(0) != paired_advance.entry_id or anchors.get(4) != paired_advance.face_ids[3]
+                or constraints_by_index[4].full_interval_px != paired_advance.positions[3]
+                or any(not isinstance(r, SeparatorRelation) or r.is_measured != (i >= 2)
+                       for i, r in enumerate(relations))):
+            raise ValueError("paired advances require two fixed anchors around unbound Grid roles")
+        width_minimum = max(width_minimum, paired_advance.width.minimum)
+        width_maximum = min(width_maximum, paired_advance.width.maximum)
     if width_maximum < width_minimum or pitch_maximum < pitch_minimum:
         raise NominalGridInfeasibleError(
             "calibrated nominal Grid conflicts with the compiled template"
@@ -508,7 +523,15 @@ def solve_calibrated_nominal_grid_envelope(
             phase_authority_px,
         )
 
-    if fit_registered_anchors and retained_direct_constraint_rank == 3:
+    if paired_advance is not None:
+        bounds = paired_advance.delta_bounds(bounds)
+        for expression, extent in paired_advance.constraints(role_expressions):
+            _append_interval_constraints(rows, limits, expression, extent)
+        # Fully registered local faces only center the representative. They
+        # supply neither hard rows nor rank, including on a sparse phase fit.
+        targets = tuple(sorted((*role_constraints, *registered_local_targets), key=lambda c: c.role_index))
+        canonical = _minimum_anchor_error(rows, limits, bounds, role_expressions, targets)
+    elif fit_registered_anchors and retained_direct_constraint_rank == 3:
         if not optical_compartment_limits or not relations:
             raise ValueError("measured Grid representatives require the registered partition and advances")
         canonical = _minimum_anchor_error(rows, limits, bounds, role_expressions, role_constraints)
@@ -777,6 +800,16 @@ def solve_calibrated_nominal_grid_envelope(
     for constraint in ordered_constraints:
         index = constraint.role_index
         role_intervals[index] = intersect_interval(role_intervals[index], constraint.full_interval_px)
+    if paired_advance is not None:
+        # Neither phase anchor is on the displaced slot. Their prefix
+        # difference therefore cancels exactly in the propagation above.
+        shift = paired_advance.shift
+        local_intervals = (shift, scale_interval(shift, -1.), *local_intervals[2:])
+        for index in (1, 2, 3):
+            interval = role_intervals[index]
+            if index > 1:
+                interval = add_interval(interval, shift)
+            role_intervals[index] = intersect_interval(interval, paired_advance.positions[index-1])
     if terminal_limit is not None:
         original = role_intervals[-1]
         exterior = (FiniteInterval(original.minimum, max(original.minimum, terminal_limit.limit_px))
@@ -817,6 +850,7 @@ def solve_calibrated_nominal_grid_envelope(
         retained_direct_constraint_rank=retained_direct_constraint_rank,
         terminal_limit=terminal_limit,
         optical_compartment_limits=optical_compartment_limits,
+        paired_advance=paired_advance,
     )
     return envelope, fit_state
 

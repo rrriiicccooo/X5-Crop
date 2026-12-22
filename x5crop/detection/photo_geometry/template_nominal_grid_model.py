@@ -7,6 +7,7 @@ from enum import Enum
 import math
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId, PositiveInterval
+from .native_paired_advance import PairedAdvance
 
 
 def nominal_grid_shared_anchor_roles(
@@ -157,6 +158,7 @@ class CalibratedNominalGridFitState:
     retained_direct_constraint_rank: int
     terminal_limit: NativeNominalGridTerminalLimit | None = None
     optical_compartment_limits: tuple[FiniteInterval, ...] = ()
+    paired_advance: PairedAdvance | None = None
 
     def __post_init__(self) -> None:
         nominal_grid_shared_anchor_roles(
@@ -174,6 +176,9 @@ class CalibratedNominalGridFitState:
             )
             or not 0 <= self.retained_direct_constraint_rank <= 3
             or self.terminal_limit is not None and not isinstance(self.terminal_limit, NativeNominalGridTerminalLimit)
+            or self.paired_advance is not None and (not isinstance(self.paired_advance, PairedAdvance)
+                or self.terminal_limit is not None or self.optical_compartment_limits
+                or self.retained_direct_constraint_rank != 3)
             or any(not isinstance(item, FiniteInterval) or item.width <= 0 for item in self.optical_compartment_limits)
             or self.optical_compartment_limits and len(self.optical_compartment_limits) < 2
         ):

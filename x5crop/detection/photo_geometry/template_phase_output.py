@@ -19,6 +19,7 @@ from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC, QueryPurpose
 from .native_aperture_compartments import NativeApertureCompartmentEvidence
 from .native_connected_optical_terminals import apply_connected_exterior_terminals
 from .native_divider_ordinal import DividerOrdinalMeasurement
+from .native_paired_advance import paired_grid_advance
 from .native_separated_coverage import FullScanProtection, SeparatedProtection
 from .native_exterior_strip import ExteriorStripProtection
 from .native_profile_scan import ProfileScanProtection
@@ -700,6 +701,10 @@ def _coverage_stock(divider):
 def partition_fit_cost(divider, fit):
     """Account for the full set of raw traces and one anchor-residual LP in the existing refit."""
     raster = _raster_stock(divider)
+    tapered = None if divider is None else getattr(divider.connected_optical, "tapered_stock", None)
+    if tapered is not None and tapered.paired_advance is not None:
+        roles = len(fit.role_bindings)
+        return 1024 + 128*roles + 8*roles*(roles+8)
     if raster is None or raster.ends.shared_contacts or divider.roles.optical_grid_limits:
         return 0
     roles = len(fit.role_bindings)
@@ -1987,7 +1992,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     relation_checks = analysis.evaluated_adjacency_count
     if _physical_relation_identities(analysis.relations) - _physical_relation_identities(fit.adjacency_relations):
         refit_bound = candidate_projection_work_bound(fit, len(phase_input.observations), len(phase_input.separator_bands))
-        partition_cost = partition_fit_cost(texture_partition, fit)
+        partition_cost = partition_fit_cost(texture_partition or transverse_partition, fit)
         refit_bound += partition_cost
         refit_group_bound = pending_group_work()
         # The refit adds one authority/fact pass, one adjacency scan, one
@@ -2002,10 +2007,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             return result()
         calls = adjacency_calls = CandidateProjectionWork()
         measured_limits = partition_fit_limits(texture_partition, fit, analysis.relations) if partition_cost else ()
+        advance = paired_grid_advance(transverse_partition, fit, analysis.relations) if partition_cost else None
         propagated, projection = _project_late_local_candidate(fit, phase_input, allow_direct_rank=True,
             direct_role_input_preparation=direct_role_input_preparation,
             adjacency_relations=analysis.relations, projection_work=calls,
             registered_limits=measured_limits,
+            paired_advance=advance,
             available_projection_work_units=refit_bound+refit_group_bound)
         if projection is None:
             raise ValueError("new registered adjacency fact did not enter fixed-member projection")
@@ -2744,6 +2751,12 @@ def _raster_window_starts(members, size_proof, slots):
     return common_raster_starts(tuple(member.raster_protection.coverage for member in members),
         size_proof.source_geometry.fixed_output_size.output_width_px, placement.width_axis,
         placement.sequence_fit.template.direction)
+
+
+def measured_strip_heights(members):
+    return tuple(DirectFrameHeightObservation(scan.height_ids, scan.height)
+                 if m.strip_protection is not None and isinstance(scan := m.strip_protection.scan, TaperedScanProtection)
+                 else None for m in members)
 
 
 def _validate_named_common_windows(outputs, members, size_proof, slots):
@@ -3614,7 +3627,8 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
             return unavailable_common_source_size(initial, keys, ids)
         size_reserved_bytes += size_bytes
         return prove_common_source_size(initial, keys, ids, phases, contexts, lane.phase_input.observations,
-            compartment_width=compartment_width, compartment_height=compartment_height, original_widths=originals)
+            compartment_width=compartment_width, compartment_height=compartment_height, original_widths=originals,
+            strip_heights=measured_strip_heights(members))
 
     size_proof = None if not proofs else source_size(active)
     scope_outputs = []

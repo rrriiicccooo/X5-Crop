@@ -17,6 +17,7 @@ import numpy as np
 from scipy.optimize import linprog
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
+from .native_paired_advance import PairedAdvance
 from .template_frame_width import NativeCompartmentWidthEvidence
 from .template_lattice_authority import global_lattice_authority_matches_fit
 from .template_model import ContactRelation, SeparatorRelation, SequenceBindingUse, SequenceFit
@@ -76,6 +77,16 @@ class StockGridProjection:
     model_gap_px: FiniteInterval
     model_representative_px: float
     response_px: FiniteInterval
+    paired_advance: PairedAdvance | None = None
+    paired_anchor_px: FiniteInterval | None = None
+
+    @property
+    def covers_response(self):
+        if self.paired_advance is None:
+            return True
+        span = self.paired_anchor_px
+        return (span is not None and span.minimum <= self.response_px.minimum+_EPSILON
+                and span.maximum >= self.response_px.maximum-_EPSILON)
 
     def envelope(self, end, start):
         low = end.basis == NativeGridBoundaryBasis.ANCHOR_GRID_WIDTH
@@ -86,6 +97,17 @@ class StockGridProjection:
                 or not math.isfinite(self.model_representative_px)
                 or not full.minimum <= response.minimum <= response.maximum <= full.maximum):
             raise ValueError("stock residual requires the original anchor and its opposite Grid neighbour")
+        if self.paired_advance is not None or self.paired_anchor_px is not None:
+            paired, span = self.paired_advance, self.paired_anchor_px
+            if (paired is None or span is None or not low or end.role_index != 1
+                    or anchor.observation_id != paired.entry_id or self.model_gap_px != paired.first
+                    or not full.contains(span.minimum, epsilon=_EPSILON)
+                    or not full.contains(span.maximum, epsilon=_EPSILON)):
+                raise ValueError("paired Grid projection lost its measured gap or original entrance")
+            # The two observed faces bound the physical gap itself. The
+            # joint anchor projection must cover every response position.
+            # Keep the full raw gap, even outside the fitted model extrema.
+            return paired.first
         # M = original model anchor, R = measured face, with the very
         # same W on either side. Keep zero and every possible M-R, with
         # the opposite sign at the far end. Never narrow a model gap.
@@ -126,7 +148,7 @@ class NativeGridGapFact:
             elif (interval is not None and interval.minimum >= -_EPSILON
                     and self.canonical_signed_gap_px >= -_EPSILON
                     and interval.contains(self.canonical_signed_gap_px, epsilon=_EPSILON)
-                    and (stock is None or (stock.model_representative_px >= -_EPSILON
+                    and (stock is None or (stock.covers_response and stock.model_representative_px >= -_EPSILON
                          and stock.model_gap_px.contains(stock.model_representative_px, epsilon=_EPSILON)))):
                 state = EvidenceState.SUPPORTED
         object.__setattr__(self, "state", state)
@@ -508,6 +530,8 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
         fact = facts_by_role.get(native_index)
         native_authorized = bool(fact is not None and (fact.has_unconditional_coordinate_authority or native_index in contacts)
                                  and fact.observation_id == native.observation_id)
+        if index == 1 and nominal is not None and nominal.paired_advance is not None:
+            native_authorized = native_authorized and native_index in contacts
         inferred = binding is None
         anchor_width = inferred and native_index in anchors and grid_authorized
         authorized_width = bool(anchor_width or inferred and width_authorized and index in inference.inferred_role_indices)
@@ -564,6 +588,12 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
                   if direction > 0 else
                   FiniteInterval(end_offset.minimum - start_offset.maximum, end_offset.maximum - start_offset.minimum))
         bounds = None
+        paired = nominal.paired_advance if nominal is not None and ordinal == 1 else None
+        if paired is not None:
+            # The measured gap envelope is already known. Spend these
+            # two solves on the entrance domain of the same convex system.
+            objective, origin = native_expressions[0]
+            offset = FiniteInterval.exact(origin)
         if not infeasible:
             key = objective.tobytes()
             extrema = extrema_by_objective.get(key)
@@ -596,8 +626,11 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
                 if (source.basis == NativeGridBoundaryBasis.ANCHOR_GRID_WIDTH
                         and source.native_role_index in contacts):
                     model = direction*(fit.model_role_positions_px[start.role_index]-fit.model_role_positions_px[end.role_index])
-                    projection = StockGridProjection(bounds, model, contacts[source.native_role_index])
+                    projection = (StockGridProjection(bounds, model, contacts[source.native_role_index])
+                                  if paired is None else StockGridProjection(paired.first, model, contacts[0], paired, bounds))
                     bounds = projection.envelope(end, start)
+        if paired is not None and bounds is not None and projection is None:
+            raise ValueError("paired Grid requires its own stock contact")
         facts.append(NativeGridGapFact(ordinal, end, start, bounds, canonical, not infeasible, projection))
     applied = () if system is None else selected_bounds
     measured = terminal_width if any(s.basis == NativeGridBoundaryBasis.TERMINAL_WIDTH

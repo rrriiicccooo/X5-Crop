@@ -376,6 +376,7 @@ def _project_late_local_candidate(
     terminal_limit: NativeNominalGridTerminalLimit | None = None,
     initial_registered_projection: bool = False,
     registered_limits: tuple[FiniteInterval, ...] = (),
+    paired_advance=None,
     registered_strip_grid=None,
     previous_strip_projection=None,
     interior_pair=None,
@@ -401,6 +402,9 @@ def _project_late_local_candidate(
         raise ValueError("late candidate projection work must be a nonnegative integer")
     relations = fit.adjacency_relations if adjacency_relations is None else adjacency_relations
     relation_refit = relations != fit.adjacency_relations
+    if paired_advance is not None and (not relation_refit or registered_limits or initial_registered_projection
+            or terminal_limit is not None or not paired_advance.matches(fit, relations, before_projection=True)):
+        raise ValueError("paired advances require the original registered adjacency refit")
     terminal_refit = terminal_limit is not None
     domain = phase_input.source_domain
     ordinals = None if domain is None else domain.native_ordinal_roles
@@ -591,6 +595,7 @@ def _project_late_local_candidate(
         terminal_limit=terminal_limit,
         optical_compartment_limits=optical_limits,
         fit_registered_anchors=bool(registered_limits) or registered_strip_grid is not None,
+        paired_advance=paired_advance,
     )
     if projected is not None and needs_joint_refit and (
             projected.fit.template != fit.template

@@ -1495,9 +1495,15 @@ def _unbound_grid_projection(grid, index, interval, position):
     # Independent extrema of phase and pitch can escape a wall imposed
     # on this very role in the joint Grid solve. A binding never uses
     # this path, so measured native line envelopes remain unmodified.
-    if grid is None or not grid.optical_compartment_limits:
+    if grid is not None and grid.paired_advance is not None and index in (1, 2, 3):
+        limit = grid.paired_advance.positions[index-1]
+        if index > 1:
+            shift = grid.paired_advance.shift
+            interval = FiniteInterval(interval.minimum+shift.minimum, interval.maximum+shift.maximum)
+    elif grid is None or not grid.optical_compartment_limits:
         return interval
-    limit = grid.optical_compartment_limits[index//2]
+    else:
+        limit = grid.optical_compartment_limits[index//2]
     result = intersect(interval, limit, epsilon=1e-8)
     if result is None or not result.contains(position, epsilon=1e-8):
         raise ValueError("source W cannot move a Grid role across a measured optical wall")
@@ -1592,6 +1598,12 @@ def apply_placement_source_frame_width(
     positions: list[float] = []
     intervals: list[FiniteInterval] = []
     full_intervals: list[FiniteInterval] = []
+    state = fit.calibrated_nominal_grid_fit_state
+    paired = None if state is None else state.paired_advance
+    if paired is not None and canonical != fit.pitch_fit.canonical_frame_width_px:
+        return replace(phase, status=PhaseFitStatus.UNRESOLVED, winner_basis=None,
+                       failure_kind=PhaseFailureKind.SOURCE_FRAME_WIDTH_CONFLICT,
+                       ambiguity_reason="source W changed the jointly measured advance representative")
     for role, binding in zip(fit.template.roles, fit.role_bindings, strict=True):
         position = template_role_position(
             role,
@@ -1601,6 +1613,8 @@ def apply_placement_source_frame_width(
             direction=fit.template.direction,
             prefixes=prefixes,
         )
+        if paired is not None and role.slot_index == 1:
+            position = fit.model_role_positions_px[len(positions)]
         positions.append(position)
         if binding is None:
             interval = template_role_interval(

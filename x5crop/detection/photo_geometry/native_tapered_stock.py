@@ -17,6 +17,7 @@ from .native_film_material import _distance, _strict_interior_windows
 from .native_guarded_scene_rays import GuardedSceneRay
 from .native_material_compartments import NativeCompartmentUnassignedWitness, NativeMaterialPartition
 from .native_neighboring_stock import StockRailAnchor, independent_inner_flanks, measure_stock_chains
+from .native_paired_advance import PairedAdvance, measure_paired_advance
 from .native_strip_rim import measure_strip_rim
 from .native_strip_registration import paired_stock_probes
 from .native_tapered_faces import TaperedFaceRead, measure_tapered_faces
@@ -78,6 +79,7 @@ class TaperedStockRead:
     terminals: tuple[StockEndRead, ...] = ()
     rim: NativeRimHeightRead | None = None
     scan: TaperedScanRead | None = None
+    paired_advance: PairedAdvance | None = None
 
     def __post_init__(self):
         n = len(self.gap.cores)+2
@@ -103,6 +105,12 @@ class TaperedStockRead:
             raise ValueError("wall texture needs two actual neighboring separators")
         if self.faces is not None and self.faces.traces != tuple(t for t, _ in self.gap.paired_bounds):
             raise ValueError("partial divider color check must include every measured pair")
+        advance = self.paired_advance
+        if advance is not None and (self.gap.ordinal != 1 or self.scan is None or not self.scan.protection
+                or self.face_order != (1, *advance.face_ids[:2]) or self.gap.band_ids != advance.band_ids[:2]
+                or self.faces.traces != advance.traces or not self.end_faces or not self.end_faces[0].photo_contact
+                or self.end_faces[0].photo_contact.line.observation_id != advance.entry_id):
+            raise ValueError("adjacent advances require the original entrance, shared stock and full scan")
         if self.terminals and (self.face_order is None
                 or tuple(r.high for r in self.terminals) != tuple(sorted({r.high for r in self.terminals}))
                 or len({r.edge_id for r in self.terminals}) != len(self.terminals)):
@@ -415,5 +423,6 @@ def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap,
                                 partial_gap=gap)
     scan = measure_tapered_scan(source, shape, query, template, walls, rim, terminals, gap, partition,
                                 kernels, work, None if replay is None else replay.scan)
+    advance = measure_paired_advance(shape, query, stock, gap, walls, faces, terminals, scan, bands, edges, raw, work)
     return TaperedStockRead(gap, measured.samples, chains, measured.anchors, kernels, flanks,
-                            measured.wall_scenes, faces, terminals, rim, scan)
+                            measured.wall_scenes, faces, terminals, rim, scan, advance)

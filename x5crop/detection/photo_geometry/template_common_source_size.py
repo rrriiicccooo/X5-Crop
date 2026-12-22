@@ -156,7 +156,8 @@ def _original_complete_pairs(component, fit, measured, physical):
 
 
 def prove_common_source_size(initial, member_keys, placement_ids, phases, contexts, observations, *,
-                             compartment_width=None, compartment_height=None, original_widths=()) -> CommonSourceSizeProof:
+                             compartment_width=None, compartment_height=None, original_widths=(),
+                             strip_heights=()) -> CommonSourceSizeProof:
     """Use identical native pairs, never an intersection of fitted W/H estimates.
 
     Every conditional state stays intact. Its narrower lattice or other Frame
@@ -164,7 +165,8 @@ def prove_common_source_size(initial, member_keys, placement_ids, phases, contex
     with any member withholds this proof instead of selecting another number.
     """
     if (not (len(member_keys) == len(placement_ids) == len(phases) == len(contexts))
-            or original_widths and len(original_widths) != len(member_keys)):
+            or original_widths and len(original_widths) != len(member_keys)
+            or strip_heights and len(strip_heights) != len(member_keys)):
         raise ValueError("common source size omitted a named interpretation")
     if not member_keys:
         return CommonSourceSizeProof((), (), initial, (), None, (), None,
@@ -195,7 +197,14 @@ def prove_common_source_size(initial, member_keys, placement_ids, phases, contex
             continue
         terminal = getattr(context, 'terminal_protection', None)
         source = context.source_scan_geometry if terminal is None else terminal.output_source
-        extents.append((source.width_state.extent_projection_px(), source.height_state.extent_projection_px()))
+        height_state = source.height_state
+        if strip_heights and (read := strip_heights[index]) is not None:
+            if terminal is not None or read != compartment_height:
+                raise ValueError("common size changed a member's independent measured strip height")
+            # Replay the same intersection as the original member placement,
+            # retaining its own W and its pre-measurement H restrictions.
+            height_state = height_state.intersect_observed_extent(read.height_px, observation_ids=read.observation_ids)
+        extents.append((source.width_state.extent_projection_px(), height_state.extent_projection_px()))
         cross = context.competition
         fit = cross.best
         if (terminal is not None or cross.status != CrossFitStatus.RESOLVED or fit is None or not fit.direct_pair

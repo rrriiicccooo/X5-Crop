@@ -9,6 +9,7 @@ from x5crop.domain import Box, FiniteInterval as Span, ObservationId as Id, Work
 from x5crop.formats import FramePhysicalSpec
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.model import BoundaryAxis
+from x5crop.detection.photo_geometry.sequence_connection_model import SequenceConnectionBasis, SequenceConnectionConstraint
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_tapered_scan import (
     ThroughStockColumns, _column_ranges, _through_stock, measure_tapered_scan,
@@ -179,6 +180,31 @@ class ConnectedScanTest(unittest.TestCase):
             replace(read.protection, through_stock=tuple(reversed(columns)))
         self.walls[0].material[4, 90] = False
         self.assertNotEqual(self.measure()[0].protection.through_stock, columns)
+
+    def test_dense_guard_keeps_the_parent_tilt_and_every_localization_tail(self):
+        scan = self.measure()[0].protection
+        edge = Id("native")
+        parent = PhysicalLineRegion(90., ((215., -.1), (217., -.1), (217., .1), (215., .1)))
+        traces = tuple(range(10, 171))
+        spans = (Span(215., 217.),)*len(traces)
+        connection = SequenceConnectionConstraint(edge, "query", (Id("point"),), parent, traces, spans,
+            Span(212., 218.), SequenceConnectionBasis.CONNECTED_SIGNAL_ENCLOSURE, spans)
+
+        def extent(read):
+            line = Row(physical_line_region=parent, observation_id=edge, physical_position_offset_px=Span.exact(0.),
+                       reference_trace_px=90., fit_direction_interval_degrees=Span.exact(0.),
+                       sequence_connection_constraint=read, effective_physical_line_region=read.physical_line_region)
+            binding = Row(line_evidence=line, observation_id=edge, canonical_position_px=216.,
+                          full_position_interval_px=Span(212., 218.))
+            fit = Row(template=self.template, role_bindings=(None, binding)+(None,)*6,
+                      model_full_role_intervals_px=(Span.exact(216.),)*8)
+            return strip_history_bounds(scan, (fit,), ())[0].maximum
+
+        self.assertAlmostEqual(extent(connection), 217.+90.5*.1)
+        tails = (*spans[:-1], Span(215., 227.))
+        self.assertAlmostEqual(extent(replace(connection, localization_enclosure_intervals_px=tails)), 227.+scan.guard)
+        self.assertAlmostEqual(extent(replace(connection, position_protection_interval_px=Span(209., 228.))),
+                               228.+scan.guard)
 
     def test_original_tilt_and_old_binding_survive_the_loss_of_a_terminal(self):
         scan = self.measure()[0].protection

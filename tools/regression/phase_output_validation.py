@@ -592,7 +592,7 @@ def _check_partition_sizes(proof, divider, edges):
     from x5crop.detection.photo_geometry.template_common_source_size import (
         CommonSourceSizeGap, DirectFrameHeightObservation, prove_common_source_size, unavailable_common_source_size,
     )
-    from x5crop.detection.photo_geometry.template_phase_output import raster_original_widths
+    from x5crop.detection.photo_geometry.template_phase_output import measured_strip_heights, raster_original_widths
     from x5crop.detection.photo_geometry.template_output import common_member_budget_assessment
 
     optical = divider.connected_optical
@@ -630,7 +630,7 @@ def _check_partition_sizes(proof, divider, edges):
             rebuilt = prove_common_source_size(size.initial_source_geometry, size.member_keys, size.placement_ids,
                 tuple(m.phase_assessment for m in members), tuple(m.cross_context for m in members), edges,
                 compartment_width=divider.width_evidence, compartment_height=height,
-                original_widths=raster_original_widths(members))
+                original_widths=raster_original_widths(members), strip_heights=measured_strip_heights(members))
         if rebuilt.source_geometry is not None and size.source_geometry is not None:
             rebuilt = replace(rebuilt, source_geometry=replace(rebuilt.source_geometry,
                               geometry_id=size.source_geometry.geometry_id))
@@ -722,6 +722,41 @@ def _check_strip_recovery(lane, proof, divider, edges, read_proof):
         expected = recover_strip_faces(fit, step.recovered_roles, inputs, preparation, divider.roles, guard)
         if expected != step.propagation.input_fit:
             raise ValueError("recovered frame changed the measured local lines or their envelopes")
+
+
+def _check_paired_advances(members, divider, edge_count, band_count):
+    """Rebind each measured interval to the same input, projection and final member."""
+    from x5crop.detection.photo_geometry.native_paired_advance import paired_grid_advance
+    from x5crop.detection.photo_geometry.template_phase_output import partition_fit_cost
+    from x5crop.detection.photo_geometry.template_phase_projection import candidate_projection_work_bound
+
+    stock = getattr(getattr(divider, "connected_optical", None), "tapered_stock", None)
+    for member in members:
+        refit = member.adjacency_propagation
+        expected = None
+        if refit is not None and stock is not None and stock.paired_advance is not None:
+            original = refit.input_fit
+            charge = partition_fit_cost(divider, original) + candidate_projection_work_bound(
+                original, edge_count, band_count)
+            if member.work.adjacency_refit_work_bound != charge:
+                raise ValueError("paired advances lost their original projection work")
+            measured = paired_grid_advance(divider, original, refit.analysis.relations)
+            if measured is not None and measured.admits_projection(refit.projection.retained_direct_constraint_rank,
+                    refit.projection.input_direct_role_authority.supported_role_indices):
+                expected = measured
+        for fit in (None if refit is None else refit.output_fit,
+                    None if member.phase_assessment is None else member.phase_assessment.best):
+            if fit is None:
+                continue
+            state = fit.calibrated_nominal_grid_fit_state
+            if (None if state is None else state.paired_advance) != expected:
+                raise ValueError("paired advances changed their source, roles or signed gap")
+        association = member.native_grid_association
+        if association is not None:
+            for fact in association.facts:
+                projection = fact.stock_projection
+                if projection is not None and projection.paired_advance != (expected if fact.relation_ordinal == 1 else None):
+                    raise ValueError("native gap lost the registered entrance projection")
 
 
 def _check_initial_projections(lane, proof, divider, read_proof, edges):
@@ -905,6 +940,7 @@ def read_common_phase_selection(lane, *, read_proof):
         with source_identity_scope():
             placement_edges = raster_placement_edges(lane, divider.roles.direction, read_proof)
     cost = _check_initial_projections(lane, proof, divider, read_proof, placement_edges)
+    _check_paired_advances(proof.members, divider, len(placement_edges), len(lane["separator_bands"]))
     with source_identity_scope():
         _check_strip_recovery(lane, proof, divider, placement_edges, read_proof)
     _check_common_ledger(proof, registration_cost=cost)

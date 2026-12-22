@@ -150,8 +150,9 @@ and accounts for the range of possible edge positions when checking the gap betw
 If a gap is visible only in places, X5 Crop can measure photo height elsewhere on the same strip
 where the gaps are clear. It checks the visible film across all possible crop positions for each photo.
 It checks both photos beside the unclear gap together and protects the uncertain area in both crops.
-If a fixed crop cannot preserve the full image or photo
-boundaries remain unconfirmed, the whole scan goes to review.
+If a narrow gap near the start of a strip is followed by a wider one, X5 Crop can measure both gaps
+along the same scan lines to locate the photo between them. It exports the set only when every fixed crop
+preserves the full photo and its margins. If any uncertainty remains about safety, the whole scan goes to review.
 Changes in brightness within a photo can look like a frame edge. X5 Crop can trace the image back from
 the gap between photos to rule out positions that would cut into the picture. It can also follow image detail
 toward a gap. If film base or scanner background interrupts the detail, the edge stays under consideration.

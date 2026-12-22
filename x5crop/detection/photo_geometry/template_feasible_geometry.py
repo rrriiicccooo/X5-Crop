@@ -465,6 +465,10 @@ def sequence_feasible_system(
         constraints += ((_LinearExpression(cycle, 0.0),
                          FiniteInterval(-sequence.pitch_fit.pitch_interval_px.maximum, 0.0)),)
     if nominal_state is not None:
+        paired = nominal_state.paired_advance
+        if paired is not None:
+            bounds = paired.delta_bounds(bounds)
+            constraints += tuple(paired.constraints(roles))
         constraints += tuple((role, limit) for index, limit in enumerate(nominal_state.optical_compartment_limits)
                              for role in roles[2 * index:2 * index + 2])
     inequality_rows, inequality_limits = _constraints(constraints)

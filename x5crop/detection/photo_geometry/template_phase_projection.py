@@ -93,6 +93,7 @@ def _fit_calibrated_nominal_grid_candidate(
     terminal_limit: NativeNominalGridTerminalLimit | None = None,
     optical_compartment_limits: tuple[FiniteInterval, ...] = (),
     fit_registered_anchors: bool = False,
+    paired_advance=None,
     work: CandidateProjectionWork | None = None,
 ) -> _candidate_model._BoundFit | None:
     """Refit one existing discrete mapping against the calibrated Grid."""
@@ -165,6 +166,12 @@ def _fit_calibrated_nominal_grid_candidate(
             terminal_limit=terminal_limit if terminal_limit is not None or prior_state is None else prior_state.terminal_limit,
             optical_compartment_limits=optical_compartment_limits,
             fit_registered_anchors=fit_registered_anchors,
+            paired_advance=paired_advance,
+            registered_local_targets=() if paired_advance is None else tuple(
+                NominalGridRoleConstraint(item.role_index, item.observation_id,
+                    registered_by_id[item.observation_id].coordinate_px, registered_by_id[item.observation_id].full_interval_px)
+                for item in retained_facts if item not in phase_facts and item.has_unconditional_coordinate_authority
+                and any(r.is_measured and item.observation_id in r.observation_ids for r in relations)),
         )
     except NominalGridInfeasibleError:
         return None
@@ -453,6 +460,7 @@ def project_candidate_to_authorized_direct_roles(
     terminal_limit: NativeNominalGridTerminalLimit | None = None,
     optical_compartment_limits: tuple[FiniteInterval, ...] = (),
     fit_registered_anchors: bool = False,
+    paired_advance=None,
 ) -> tuple[_candidate_model._BoundFit | None, PhaseCandidateAuthorityProjection]:
     """Project one mapping with its complete identity ledger and fixed seed scope."""
 
@@ -461,6 +469,10 @@ def project_candidate_to_authorized_direct_roles(
     if not isinstance(authority, DirectRoleBindingAuthority):
         raise TypeError("direct-role projection requires typed authority")
     previous_state = candidate.fit.calibrated_nominal_grid_fit_state
+    if previous_state is not None and previous_state.paired_advance is not None:
+        if paired_advance is not None and paired_advance != previous_state.paired_advance:
+            raise ValueError("nominal Grid refit changed its measured advances")
+        paired_advance = previous_state.paired_advance
     if previous_state is not None and previous_state.optical_compartment_limits:
         if optical_compartment_limits and optical_compartment_limits != previous_state.optical_compartment_limits:
             raise ValueError("nominal Grid refit changed its measured compartments")
@@ -475,6 +487,12 @@ def project_candidate_to_authorized_direct_roles(
         retained_indices,
         adjacency_relations=relations,
     )
+    if paired_advance is not None and not paired_advance.admits_projection(retained_rank, retained_indices):
+        # A measured role is never replaced by a partition interval. The
+        # existing authority alone determines what leaves the original fit.
+        if previous_state is not None and previous_state.paired_advance is not None:
+            raise ValueError("nominal Grid projection lost its measured advance anchors")
+        paired_advance = None
     if authority.state == EvidenceState.CONTRADICTED:
         return None, PhaseCandidateAuthorityProjection(
             input_direct_role_authority=authority,
@@ -657,6 +675,7 @@ def project_candidate_to_authorized_direct_roles(
             terminal_limit=terminal_limit,
             optical_compartment_limits=optical_compartment_limits,
             fit_registered_anchors=fit_registered_anchors,
+            paired_advance=paired_advance,
             work=work,
         )
         if nominal is None:
