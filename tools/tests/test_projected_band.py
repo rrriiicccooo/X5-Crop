@@ -6,10 +6,11 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import Box, FiniteInterval as Span
+from x5crop.domain import Box, FiniteInterval as Span, ObservationId
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_projected_band import _band, _linked, measure_projected_band
 from x5crop.detection.photo_geometry.native_projected_height import _qualify, measure_projected_height
+from x5crop.detection.photo_geometry.native_projected_head import ProjectedHeadRead
 
 
 def budget(visits=10**9):
@@ -103,3 +104,25 @@ class ProjectedBandTest(unittest.TestCase):
         self.assertIsNone(_band(((10, 20, 120), (20, 30, 120)), 1400, 2, Span(1080, 1140)))
         self.assertIsNone(_band(((10, 20, 120), (11, 30, 120)), 1400, 2, Span(1020, 1140)))
         self.assertIsNone(_band(((10, 20, 120), (11, 30, 120)), 1400, 2, Span(1080, 1170)))
+
+    def test_leading_cut_needs_both_original_contacts_in_verified_columns(self):
+        orders = tuple(tuple(ObservationId(f"cell:{i}:{k}") for k in range(3)) for i in range(2))
+        head = ProjectedHeadRead((5, 50), (26, 50), "0000", (0,), orders)
+        wall = Row(first=26, support=Span(25.5, 49.5), material=np.ones((24, 1400), dtype=bool),
+                   original_stock_columns=(120, 1280))
+        h = self.height(budget())
+
+        def read():
+            return measure_projected_band(self.image, self.image.shape[:2], self.query, self.walls, self.chains,
+                                          h, budget(), None, head_reader=lambda *args, **kwargs: (head, wall))
+
+        self.assertEqual(read().head.cut_indices, (0,))
+        wall.material[:, 120:130] = False
+        failed = read()
+        self.assertEqual(failed.columns, (0, 680))
+        self.assertEqual(failed.head.cut_indices, ())
+        wall.material[:] = True
+        self.image[38] = 60000
+        self.assertEqual(read().head.cut_indices, ())
+        with self.assertRaises(ValueError):
+            replace(head, orders=(orders[0], orders[0]))

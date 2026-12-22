@@ -1,6 +1,7 @@
 """Verify divider order from original stock and connected scan rails."""
 
 from dataclasses import dataclass, replace
+import functools
 import math
 
 import numpy as np
@@ -58,6 +59,7 @@ from .native_first_strip_scene import FirstStripScene, measure_first_strip_scene
 from .template_strip_end import NestedStripEnd, register_nested_ends
 from .native_stripe_width import StripeWidthRead
 from .native_paired_partition_texture import PairedPartitionTexture, measure_paired_partition_texture
+from .native_projected_head import measure_projected_head
 from .native_paired_roles import paired_scanner_boundaries, paired_scene_parents
 from .native_neighboring_stock import NeighboringStockRead, measure_neighboring_stock, neighboring_stock_plan
 from .native_profile_stock import ProfileStockRead, measure_profile_stock
@@ -1144,9 +1146,12 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                 replay=None if replay is None else replay.terminal_coverage)
         texture = None
         if paired_origins and not raster_contacts and not rays and not roles.verified_terminal_scenes:
+            head = None if partition.unassigned else functools.partial(measure_projected_head, source, shape, query,
+                template, walls, runs, maximum_gap, roles, kernels=kernels, hull=hull, stock_limits=stock_limits,
+                verify_stock_mask=verify_stock_mask, work=additional)
             texture = measure_paired_partition_texture(source, shape, query, occupancy, scene_read, walls, cores,
                 divider_rgbs, stock, additional, template=template, edges=edges, raw=raw, all_edges=all_edges, bands=bands,
-                cross_traces=cross_traces, replay=None if replay is None else replay.paired_texture)
+                cross_traces=cross_traces, replay=None if replay is None else replay.paired_texture, head_reader=head)
             if texture is not None:
                 roles = replace(roles, paired_scanner_boundaries=paired_scanner_boundaries(texture.terminal_reads),
                     paired_scene_parents=paired_scene_parents(texture, partition.compartments))

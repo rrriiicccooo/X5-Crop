@@ -452,8 +452,7 @@ def _texture_cells(source, query, inventory, inner, outer, planes, stock_limit, 
     areas = tuple(box.width * box.height for _, _, _, box, _ in plan)
     lengths = sum(box.height for _, _, _, box, _ in plan)
     keep = 8192 + 2048*len(plan) + 12*(sum(areas)+lengths)
-    visits = (8192 + 8192*len(plan) + (512 + 32*facet_count)*sum(areas)
-              + (256 + 96*facet_count + 64*long)*lengths)
+    visits = 8192 + (8192+64*len(planes[0]))*len(plan) + 512*sum(areas)
     memory = scratch + keep + 4096*facet_count + (512 + 32*facet_count + 32*long)*max(areas)
     if not work.reserve(Stage.INTERIOR_SCENE_READ, visits, memory, retain=keep):
         return None
@@ -461,7 +460,7 @@ def _texture_cells(source, query, inventory, inner, outer, planes, stock_limit, 
         raise ValueError("paired photo partition lost its paid texture reads")
     if measured is None:
         measured = {(box, parent): color for box, parent, color in inventory.original_medians}
-    samples, confirmed, candidates = [], [], []
+    samples, pending = [], []
     for i, (ordinal, trace, parent, box, region) in enumerate(plan):
         if source is None:
             encoded = replay.original_cells[i]
@@ -474,7 +473,22 @@ def _texture_cells(source, query, inventory, inner, outer, planes, stock_limit, 
         if not np.array_equal(median, measured.get((box, parent), median)):
             raise ValueError("partition texture disagrees with a registered original cell")
         column = patch[:, trace-box.left]
-        if _texture_supported(patch, column, median, planes, stock_limit, scanner_limit, short, long):
+        # The original ray must clear the scanner floor at every pixel.
+        # Keep even rejected samples for the separate joint-colour check.
+        if (len(column) >= long and np.all(column < scanner_limit)
+                and _verified_texture(patch, median, planes[0], stock_limit, scanner_limit)):
+            pending.append(i)
+    visits = sum((32+32*facet_count)*areas[i]+(256+96*facet_count+64*long)*plan[i][3].height
+                 for i in pending)
+    if pending and not work.reserve(Stage.INTERIOR_SCENE_READ, visits, memory-keep):
+        return None
+    confirmed, candidates = [], []
+    for i in pending:
+        ordinal, trace, parent, box, region = plan[i]
+        patch = (_read_rgb(samples[i], (box.height, box.width)) if source is None
+                 else source[box.top:box.bottom, box.left:box.right])
+        column = patch[:, trace-box.left]
+        if _separated_texture(patch, column, planes, scanner_limit, short, long):
             target = confirmed if i < len(inner) else candidates
             target.append(GuardedSceneRay(ordinal, trace, parent, box, region, _rgb_bytes(column), True))
     return tuple(samples), confirmed, candidates
@@ -482,7 +496,7 @@ def _texture_cells(source, query, inventory, inner, outer, planes, stock_limit, 
 
 def measure_paired_partition_texture(source, shape, query, occupancy, inventory, walls, cores,
                                      blocks, stock, work, *, template, edges, raw, all_edges, bands, cross_traces=(),
-                                     replay=None):
+                                     replay=None, head_reader=None):
     """Read and replay independent positive texture. Never infer a boundary from an empty cell."""
     parts = inventory.geometry.compartments
     if (len(parts) < 3 or len(walls) != len(parts)-1 or any(len(w.sides) != 2 for w in walls)):
@@ -552,8 +566,9 @@ def measure_paired_partition_texture(source, shape, query, occupancy, inventory,
                         height = measure_projected_height(source, shape, query, template, cross_traces,
                             inventory.geometry, walls, planes, stock_limit, limits, work, scratch,
                             None if replay is None else replay.projected_height)
+                        saved = None if replay is None else replay.projected_band
                         band = measure_projected_band(source, shape, query, walls, extended.chains, height, work,
-                            None if replay is None else replay.projected_band)
+                                                      saved, head_reader=head_reader, texture=result)
                         result = replace(result, projected_height=height, projected_band=band)
                         width = measure_projected_width(source, shape, query, template, result, walls, blocks,
                             planes, stock_limit, limits, work, None if replay is None else replay.projected_width)

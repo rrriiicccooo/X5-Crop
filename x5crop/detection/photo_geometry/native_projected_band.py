@@ -1,6 +1,6 @@
 """Measure a transverse visible band without claiming the leader or either photo end."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
@@ -10,6 +10,7 @@ from ...formats import OUTPUT_PROTECTION_SPEC
 from .model import NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_profile_scan import ProfileBorder, _border
+from .native_projected_head import ProjectedHeadRead
 from .native_strip_scan import strip_background
 from .native_tapered_scan import _spanning_contact
 
@@ -19,12 +20,16 @@ class ProjectedBandRead:
     borders: tuple[ProfileBorder, ...]
     columns: tuple[int, int] | None = None
     transverse: FiniteInterval | None = None
+    head: ProjectedHeadRead | None = None
 
     def __post_init__(self):
         if (len(self.borders) not in (1, 2) or (self.columns is None) != (self.transverse is None)
                 or self.columns is not None and (len(self.borders) != 2 or not 0 <= self.columns[0] < self.columns[1]
                     or not 0 < self.transverse.minimum < self.transverse.maximum)):
             raise ValueError("a transverse field needs both continuous original rail reads")
+        if self.head is not None and self.head.contact is not None and (
+                self.columns is None or not self.columns[0] <= self.head.core[0] < self.head.core[1] <= self.columns[1]):
+            raise ValueError("a leading contact must lie entirely inside the original connected field")
 
     def covers(self, chains, height):
         if self.columns is None:
@@ -83,7 +88,7 @@ def _band(profiles, normal, gap, height):
     return (begin, past), FiniteInterval(top-gap-.5, normal-bottom+gap-.5)
 
 
-def measure_projected_band(source, shape, query, walls, chains, height, work, replay):
+def measure_projected_band(source, shape, query, walls, chains, height, work, replay, *, head_reader=None, texture=None):
     if height is None or height.measured_height_px is None or len(chains) != 2 or not walls:
         return None
     length, normal = shape
@@ -100,12 +105,16 @@ def measure_projected_band(source, shape, query, walls, chains, height, work, re
     areas = tuple(length*(d-o) for d, o in zip(depths, offsets, strict=True))
     prefix = length*sum(offsets)
     count = sum(len(w.material) for w in walls)
+    if head_reader is not None:
+        count += broad+2*gap
     keep = 32768+prefix+sum(areas)+1024*len(walls)
     visits = 16384+12*prefix+96*sum(areas)+512*length+128*(local+1)*count
     memory = keep+65536+64*SPEC.maximum_streaming_block_pixels+32*max(areas)+256*(length+count)
     if not work.reserve(Stage.STOCK_CONNECTED_PREFIX, visits, memory, retain=keep):
         return None
-    borders, profiles, wall_rows = [], [], []
+    head, barrier = (None, None) if head_reader is None else head_reader(
+        texture, replay=None if replay is None else replay.head)
+    borders, profiles, wall_rows, head_rows = [], [], [], []
     for i, (offset, depth) in enumerate(zip(offsets, depths, strict=True)):
         limit = min(sum(w.sides[i].outward_rgb_minimum) for w in walls)-3*NATIVE_CODE
         field = source[:, ::-1] if source is not None and i else source
@@ -118,13 +127,20 @@ def measure_projected_band(source, shape, query, walls, chains, height, work, re
         starts[(first < offset) | (first+broad+gap > depth)] = False
         body = _spanning_contact(first, starts, offset, broad, gap, begin, past)
         if body is None:
-            return ProjectedBandRead(tuple(borders))
+            return ProjectedBandRead(tuple(borders), head=head)
         xs = np.flatnonzero(body.any(axis=1))
         profiles.append((int(xs[0]), int(xs[-1])+1, int(first[xs].min())))
         wall_rows.append(tuple(_wall_overlap(w, body, offset, i, local) for w in walls))
+        if barrier is not None:
+            head_rows.append((_wall_overlap(barrier, body, offset, i, local),))
         del body, starts
     interval = _band(profiles, normal, gap, height.measured_height_px)
     if interval is None or not _linked(wall_rows, gap):
-        return ProjectedBandRead(tuple(borders))
-    result = ProjectedBandRead(tuple(borders), *interval)
-    return result if result.covers(chains, height.measured_height_px) else ProjectedBandRead(tuple(borders))
+        return ProjectedBandRead(tuple(borders), head=head)
+    result = ProjectedBandRead(tuple(borders), *interval, head=head)
+    if not result.covers(chains, height.measured_height_px):
+        return ProjectedBandRead(tuple(borders), head=head)
+    if (barrier is not None and result.columns[0] <= head.core[0] < head.core[1] <= result.columns[1]
+            and _linked(head_rows, gap)):
+        return replace(result, head=replace(head, contact=barrier.support))
+    return result
