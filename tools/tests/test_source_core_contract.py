@@ -111,7 +111,8 @@ class PhysicalAuthorityContractTest(unittest.TestCase):
         raster = rng.integers(0, 256, size=(521, 179), dtype=np.uint8)
         raster[8:, 5] = 255
         raster.flags.writeable = False
-        for lane in (raster, raster[:, 5:173], raster.T, raster[::-1], raster[:, ::-1],
+        for lane in (raster, raster[:, 5:173], raster.T, raster[:, 5:173].T, raster[::2].T,
+                     raster.T[::-1], raster.T[:, ::-1], raster[::-1], raster[:, ::-1],
                      raster[:, ::2], raster.astype(np.float32)):
             with self.subTest(strides=lane.strides, dtype=lane.dtype):
                 columns = np.array([0, 1, 6, 13, 60, lane.shape[1]])
@@ -123,6 +124,14 @@ class PhysicalAuthorityContractTest(unittest.TestCase):
                     expected.append(np.diff(prefix[columns]) / np.diff(columns))
                 np.testing.assert_array_equal(_cell_means(lane, columns, rows),
                                               np.asarray(expected, dtype=np.float32))
+
+    def test_single_column_in_a_padded_vertical_lane_preserves_exact_sums(self) -> None:
+        raster = np.arange(257, dtype=np.uint8).reshape(1, 257)
+        lane = raster[:, :256].T
+        np.testing.assert_array_equal(
+            _cell_means(lane, np.array([0, 1]), np.array([0, 1, 256])),
+            np.array([[0.0], [128.0]], dtype=np.float32),
+        )
 
     def test_registered_gray_matches_full_array_reference(self) -> None:
         rng = np.random.default_rng(42)

@@ -103,8 +103,14 @@ def _cell_means(
         and lane.shape[1] <= lane.strides[0] <= np.iinfo(np.int32).max
         and 255 * lane.shape[0] <= np.iinfo(np.int32).max
     )
+    packed_columns = (
+        lane.dtype == np.uint8 and lane.strides[0] == 1
+        and lane.shape[0] <= lane.strides[1] <= np.iinfo(np.int32).max
+        and lane.shape[1] <= np.iinfo(np.int32).max
+        and 255 * lane.shape[0] <= np.iinfo(np.int32).max
+    )
     if lane.dtype == np.uint8 and 255 * lane.shape[0] <= np.iinfo(np.uint32).max:
-        integer_sums = np.empty(lane.shape[1], dtype=np.int32 if packed_rows else np.uint32)
+        integer_sums = np.empty(lane.shape[1], dtype=np.int32 if packed_rows or packed_columns else np.uint32)
         strip_mean = np.empty(lane.shape[1], dtype=np.float64)
     for row, (cross_start, cross_stop) in enumerate(
         zip(cross_indices, cross_indices[1:])
@@ -120,6 +126,10 @@ def _cell_means(
                 # Accumulate in the existing column buffer without transposing
                 # the raster or rounding any subcell means to whole codes.
                 cv2.reduce(strip, 0, cv2.REDUCE_SUM, integer_sums[None, :], dtype=cv2.CV_32S)
+            elif packed_columns:
+                # A vertical lane already contains each short run in storage order.
+                # Borrow that view and reduce along its second axis, one sum per original column.
+                cv2.reduce(strip.T, 1, cv2.REDUCE_SUM, integer_sums[:, None], dtype=cv2.CV_32S)
             else:
                 np.sum(strip, axis=0, dtype=np.uint32, out=integer_sums)
             np.divide(integer_sums, len(strip), out=strip_mean)

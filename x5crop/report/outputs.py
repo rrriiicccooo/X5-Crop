@@ -75,6 +75,36 @@ _MAX_PROOF_LIST_ENTRIES = 8192
 _MAX_SHARED_ENCODINGS = 1024
 _MAX_SHARED_ENCODING_BYTES = 64 * 1024 * 1024
 
+# Only inspect raw readings at known fields. The list traversal is separate
+# from proof sharing so a large raster cannot consume that budget.
+_OPTICAL = ("native_divider_ordinals", "connected_optical")
+_GUARDED = ("guarded_raster_ordinals",)
+_LANE_RASTER_PATHS = (
+    (*_OPTICAL, "divider_rgb_hex", None),
+    (*_OPTICAL, "strip_scan", "entry_hex"),
+    (*_OPTICAL, "first_strip_scene", "original_rgb_hex"),
+    (*_OPTICAL, "sustained_stock", "original_cells", None),
+    (*_OPTICAL, "paired_texture", "original_cells", None),
+    (*_OPTICAL, "stripe_medians_hex"),
+    (*_OPTICAL, "interior_pair", "additional_medians_hex"),
+    (*_OPTICAL, "interior_pair", "scan", "exterior_depths_hex"),
+    (*_GUARDED, "terminal_reads", None, "inward_read"),
+    (*_GUARDED, "terminal_reads", None, "front", "exterior_mask_hex"),
+    (*_GUARDED, "divider_reads", None, "material_mask_hex"),
+    (*_GUARDED, "divider_reads", None, "certified_interior_hex"),
+    (*_GUARDED, "divider_reads", None, "color_read", "possible_mask_hex"),
+    (*_GUARDED, "divider_reads", None, "color_read", "classified_mask_hex"),
+    ("contact_material_stage", "photo_span_reads", None, "twice_tiled_median_rgb_hex"),
+    *((*rim, "attempts", None, rays, None, side, "original_patch_hex")
+      for rim in ((*_OPTICAL, "interior_pair", "rim"), (*_OPTICAL, "strip_rim"),
+                  (*_GUARDED, "terminal_rim_height"))
+      for rays in ("rays", "original_rays", "supplemental_rays")
+      for side in ("top", "bottom")),
+)
+_MAX_RASTER_LIST_ENTRIES = 8192
+_MAX_RASTER_PATHS = 1024
+_MIN_RASTER_LENGTH = 16384
+
 
 def append_report_jsonl(path: Path, result: dict[str, Any]) -> None:
     if not result:
@@ -113,7 +143,9 @@ def _measurement_locations(
                     yield path, current
 
 
-def _proof_locations(result: dict[str, Any]) -> Iterator[tuple[tuple[str | int, ...], dict[str, Any]]]:
+def _proof_locations(
+    result: dict[str, Any], *, raster: bool = False,
+) -> Iterator[tuple[tuple[str | int, ...], dict[str, Any] | str]]:
     if type(result) is not dict:
         return
     geometry = result.get("photo_geometry")
@@ -121,12 +153,15 @@ def _proof_locations(result: dict[str, Any]) -> Iterator[tuple[tuple[str | int, 
     if type(lanes) is not list:
         return
 
-    remaining_list_entries = _MAX_PROOF_LIST_ENTRIES
+    remaining_list_entries = _MAX_RASTER_LIST_ENTRIES if raster else _MAX_PROOF_LIST_ENTRIES
 
     def visit(value, fields, index, path):
         nonlocal remaining_list_entries
         if index == len(fields):
-            if type(value) is dict:
+            if raster:
+                if type(value) is str and len(value) >= _MIN_RASTER_LENGTH and value.isascii():
+                    yield path, value
+            elif type(value) is dict:
                 yield path, value
             return
         field = fields[index]
@@ -140,10 +175,14 @@ def _proof_locations(result: dict[str, Any]) -> Iterator[tuple[tuple[str | int, 
         elif type(value) is dict:
             yield from visit(value.get(field), fields, index + 1, (*path, field))
 
-    yield from visit(result, ("output", "finalization", "output_footprints", None), 0, ())
-    for index, lane in enumerate(lanes):
-        for fields in _LANE_PROOF_PATHS:
-            yield from visit(lane, fields, 0, ("photo_geometry", "lanes", index))
+    try:
+        if not raster:
+            yield from visit(result, ("output", "finalization", "output_footprints", None), 0, ())
+        for index, lane in enumerate(lanes):
+            for fields in (_LANE_RASTER_PATHS if raster else _LANE_PROOF_PATHS):
+                yield from visit(lane, fields, 0, ("photo_geometry", "lanes", index))
+    finally:
+        del visit
 
 
 def _encode_shared_report_sections(result: dict[str, Any]) -> list[bytes] | None:
@@ -165,6 +204,12 @@ def _encode_shared_report_sections(result: dict[str, Any]) -> list[bytes] | None
             # enclosing proof. None cannot be a path coordinate.
             branch[None] = identity
     del locations
+    for index, (path, _) in enumerate(_proof_locations(result, raster=True)):
+        if index >= _MAX_RASTER_PATHS:
+            break
+        branch = paths
+        for key in path:
+            branch = branch.setdefault(key, {})
     if not paths:
         return None
 
@@ -174,6 +219,14 @@ def _encode_shared_report_sections(result: dict[str, Any]) -> list[bytes] | None
 
     def encode(value, branch):
         nonlocal retained_bytes
+        if branch is not None and type(value) is str:
+            # ASCII letters and digits are identical in UTF-8 and need no
+            # JSON escapes. A field name alone never certifies its contents.
+            raw = value.encode("ascii")
+            if raw.isalnum():
+                chunks.extend((b'"', raw, b'"'))
+                return
+            branch = None
         if branch is None:
             chunks.append(_REPORT_JSON.encode(value).encode("utf-8"))
             return

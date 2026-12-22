@@ -475,6 +475,40 @@ class ReportWriteViewContractTest(unittest.TestCase):
         self.assertEqual(sum(v is domain for v in nodes), 1)
         self.assertEqual(sum(v is fit for v in nodes), 1)
 
+    def test_large_raster_text_only_skips_json_escaping_for_plain_ascii_alphanumerics(self):
+        text = "01aF" * (outputs._MIN_RASTER_LENGTH // 4)
+        values = [text, text + '"', text + "\\", text + "\n", text + "\x00", text + "中📷", "abc", None, 42]
+        lane = {"native_divider_ordinals": {"connected_optical": {"divider_rgb_hex": values}}}
+        record = {"photo_geometry": {"lanes": [lane]}, "unrelated": text}
+        expected = _json_text(record).encode("utf-8")
+        chunks = outputs._encode_shared_report_sections(record)
+        self.assertEqual(b"".join(chunks), expected)
+        self.assertEqual(chunks.count(text.encode("ascii")), 1)
+        for setting in ("_MAX_RASTER_LIST_ENTRIES", "_MAX_RASTER_PATHS"):
+            with patch.object(outputs, setting, 0):
+                self.assertIsNone(outputs._encode_shared_report_sections(record))
+            with patch.object(outputs, setting, 1):
+                self.assertEqual(b"".join(outputs._encode_shared_report_sections(record)), expected)
+
+    def test_large_raster_inside_shared_proof_preserves_whole_record_and_failure_atomicity(self):
+        text = "F" * outputs._MIN_RASTER_LENGTH
+        stage = {"photo_span_reads": [{"twice_tiled_median_rgb_hex": text}]}
+        lane = {"contact_material_stage": stage, "independent_phase_review": {
+            "cross_runner_parent_context": {"measurement_work": {"contact_material_stage": stage}},
+        }}
+        record = {"photo_geometry": {"lanes": [lane]}}
+        expected = (_json_text(record) + os.linesep).encode("utf-8")
+        for budget in (0, outputs._MAX_SHARED_ENCODING_BYTES):
+            with TemporaryDirectory() as temporary, patch.object(outputs, "_MAX_SHARED_ENCODING_BYTES", budget):
+                path = Path(temporary) / "report.jsonl"
+                outputs._append_report_write_view_jsonl(path, record)
+                self.assertEqual(path.read_bytes(), expected)
+                lane["guarded_raster_ordinals"] = {"terminal_reads": [{"inward_read": text + "\ud800"}]}
+                with self.assertRaises(UnicodeEncodeError):
+                    outputs._append_report_write_view_jsonl(path, record)
+                self.assertEqual(path.read_bytes(), expected)
+                del lane["guarded_raster_ordinals"]
+
     def test_optimized_jsonl_does_not_append_before_every_chunk_encodes(self):
         measurement = {"value": "边界"}
         result = {"photo_geometry": {"lanes": [{
