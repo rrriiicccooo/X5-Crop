@@ -23,6 +23,7 @@ from .native_paired_terminal import PairedTerminalRead, measure_paired_terminals
 from .native_projected_band import ProjectedBandRead, measure_projected_band
 from .native_projected_ends import ProjectedEndRead, measure_projected_ends
 from .native_projected_height import ProjectedHeightRead, measure_projected_height
+from .native_projected_width import ProjectedWidthRead, measure_projected_width
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
 
 
@@ -123,9 +124,26 @@ class PairedPartitionTexture:
     projected_ends: ProjectedEndRead | None = None
     projected_height: ProjectedHeightRead | None = None
     projected_band: ProjectedBandRead | None = None
+    projected_width: ProjectedWidthRead | None = None
 
     def __post_init__(self):
         additional = self.projected_ends
+        if self.projected_width is not None:
+            band = self.projected_band
+            if (band is None or band.columns is None
+                    or any(s.role_index >= 2*len(self.projected_chain)-2 for s in self.projected_width.sites)):
+                raise ValueError("width needs a measured band and interior faces")
+            for high, group in enumerate(self.projected_width.terminal_sites):
+                ordinal = len(self.projected_chain) if high else 1
+                if any(i >= len(self.confirmed) for i in group):
+                    raise ValueError("terminal patch not present in original inventory")
+                for region, i in enumerate(group):
+                    ray = self.confirmed[i]
+                    b = ray.cell
+                    if (ray.ordinal != ordinal or ray.region != region or not ray.separate_from_stock
+                            or not band.columns[0] <= b.top < b.bottom <= band.columns[1]
+                            or not band.transverse.minimum <= b.left-.5 < b.right-.5 <= band.transverse.maximum):
+                        raise ValueError("terminal patch lost its measured ordinal or band")
         if self.projected_band is not None and (
                 self.projected_height is None or self.projected_height.measured_height_px is None):
             raise ValueError("a projected band needs an independent inner height")
@@ -537,6 +555,9 @@ def measure_paired_partition_texture(source, shape, query, occupancy, inventory,
                         band = measure_projected_band(source, shape, query, walls, extended.chains, height, work,
                             None if replay is None else replay.projected_band)
                         result = replace(result, projected_height=height, projected_band=band)
+                        width = measure_projected_width(source, shape, query, template, result, walls, blocks,
+                            planes, stock_limit, limits, work, None if replay is None else replay.projected_width)
+                        result = replace(result, projected_width=width)
         if source is None and result != replay:
             raise ValueError("original strip lost a regional scene or separation chain")
         return result

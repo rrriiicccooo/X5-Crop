@@ -10,6 +10,7 @@ from .model import (
 )
 from .native_guarded_lattice_scene import _anchor_positions, _angular_envelope, _role_transfer, project_cell_box
 from .native_partition_anchor import _reference_range
+from .native_projected_width import beyond_neighbor
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
 from .template_model import ContactRelation, SequenceBindingUse
 
@@ -331,6 +332,24 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
         return None, work
     width = max(max(f.template.frame_width_px.maximum, f.pitch_fit.frame_width_px.maximum) for f in fits)
     reach = width/math.cos(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    texture = getattr(optical, 'paired_texture', None) if projected and chains is projected else None
+    measured = getattr(texture, 'projected_width', None)
+    ends = {}
+    if (direction == 1 and measured is not None and measured.evidence is not None
+            and measured.evidence.source_id == divider.source_id and measured.evidence.lane_id == divider.lane_id):
+        for high, group in enumerate(measured.terminal_sites):
+            if not group:
+                continue
+            index = 2*count-2 if high else 1
+            if not fits[0].role_bindings[index]:
+                continue
+            charge = 64*(count+len(group)*(1+len(fits)))
+            if work+charge > limit:
+                return None, work
+            work += charge
+            face = next((f for f in measured.faces if f.ordinal == (count-1 if high else 2)), None)
+            if face is not None:
+                ends[index] = (face, tuple(texture.confirmed[i] for i in group))
     candidates = []
     for index, binding in enumerate(fits[0].role_bindings):
         if binding is None or any(f.role_bindings[index] is None
@@ -345,6 +364,8 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
             extra += tuple(row[ordinal] for row in profile.reverse_chains)
         if extensions:
             extra += _wall_witnesses(extensions[ordinal], edges.get(binding.observation_id), divider.roles)
+        if index in ends:
+            extra += ends[index][1]
         for ray in (chains[0][ordinal], chains[1][ordinal], *extra):
             if all(_misses_cell(index, direction, ray.cell, f.model_full_role_intervals_px[index],
                                 reach, guard) for f in fits):
@@ -386,11 +407,21 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
                 locations[i].append((reference, f.model_full_role_intervals_px[i]))
                 locations[i].extend((t, FiniteInterval(span.minimum+lo, span.maximum+hi)) for t, span in positions)
     envelopes = {i: _angular_envelope(group, slope) for i, group in locations.items()}
+    regional = {}
     for index, identity, ray in candidates:
         projection = project_cell_box(envelopes[index], slope, ray.cell)
         if _misses_cell(index, direction, ray.cell, projection, reach, guard):
-            return TransverseCellConflict(index, direction, identity, ray.scene_parent_id, ray.cell,
-                                          projection, reach, guard), work
+            conflict = TransverseCellConflict(index, direction, identity, ray.scene_parent_id, ray.cell,
+                                              projection, reach, guard)
+            if index not in ends or not any(ray is r for r in ends[index][1]):
+                return conflict, work
+            regional.setdefault(index, []).append(conflict)
+    for index, hits in regional.items():
+        face, rays = ends[index]
+        if (len(hits) >= MINIMUM_INDEPENDENT_SUPPORT_REGIONS
+                and all(beyond_neighbor(index != 1, face, ray.cell, divider.source_shape[1],
+                                        reach, slope, guard) for ray in rays)):
+            return hits[0], work
     return None, work
 
 
