@@ -6,16 +6,50 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import Box, FiniteInterval, ObservationId, PositiveInterval
+from x5crop.domain import Box, EvidenceState, FiniteInterval, ObservationId, PositiveInterval
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.native_paired_roles import interior_width_conflict
 from x5crop.detection.photo_geometry.native_projected_scan import _all_inside, _terminal, ProjectedScanProtection
+from x5crop.detection.photo_geometry.native_projected_wall import WallScene, _core, _wall_projection
 from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.detection.photo_geometry.template_model import SequenceBindingUse
+from x5crop.detection.photo_geometry.template_photo_frame_collection import PhotoFrameInterpretationScope
+from x5crop.detection.photo_geometry.template_strip_output import strip_review_only
 from tools.tests.template_test_support import phase_edge
 
 
 class ProjectedScanTest(unittest.TestCase):
+    def test_wall_core_preserves_two_guards_and_stays_in_the_original_read(self):
+        b = Box(12, 102, 19, 127)
+        self.assertEqual(_core(b, 100, False, 30, 6, 3), Box(12, 112, 19, 115))
+        self.assertEqual(_core(b, 130, True, 30, 6, 3), Box(12, 115, 19, 118))
+        self.assertIsNone(_core(b, 100, False, 25, 6, 3))
+        self.assertIsNone(_core(b, 130, True, 30, 13, 3))
+        self.assertIsNone(_core(b, 103, False, 30, 6, 3))
+
+    def test_direct_peak_conflict_needs_the_exact_trace_a_second_region_and_every_model(self):
+        traces = (0, 10, 20, 30, 40, 50, 60)
+        site = WallScene(50, ObservationId("original"), Box(48, 80, 53, 85), True, 2)
+        yes, wide = FiniteInterval(100., 102.), FiniteInterval(79., 102.)
+
+        def check(pairs, model=yes, scene=site):
+            return _wall_projection(scene, False, 30., model, pairs, traces, .01, .07, 5)
+
+        self.assertIsNone(check(((10, wide), (40, wide), (50, yes))))
+        self.assertIsNone(check(((10, yes), (30, yes), (50, wide))))
+        self.assertIsNone(check(((10, yes), (30, wide), (50, yes)), model=wide))
+        self.assertIsNone(check(((10, yes), (30, wide), (50, FiniteInterval(112., 113.)))))
+        span, forcing = check(((10, yes), (30, wide), (50, yes)))
+        self.assertEqual(forcing, (10, 50))
+        self.assertGreater(span.minimum, 94.5)
+        self.assertEqual(check(((10, yes), (30, yes), (50, yes)))[1], ())
+        outside = replace(site, trace=150, cell=Box(148, 80, 153, 85))
+        self.assertIsNone(check(((10, yes), (30, yes), (50, yes)), scene=outside))
+        high_site = replace(site, cell=Box(48, 119, 53, 124))
+        high = _wall_projection(high_site, True, 30., yes,
+            ((10, yes), (30, FiniteInterval(100., 125.)), (50, yes)), traces, .01, .07, 5)
+        self.assertEqual(high[1], (10, 50))
+
     def test_terminal_covers_every_departure_and_requires_signed_overlap(self):
         mask = np.ones((30, 40), dtype=bool)
         mask[17:, 8:32] = False
@@ -50,7 +84,7 @@ class ProjectedScanTest(unittest.TestCase):
         site.positive = Box(10, 100, 20, 110)
         self.assertFalse(_all_inside(spans, roles, texture, (0,)))
 
-    def test_partial_line_requires_all_peaks_opposite_models_and_corner_clearance(self):
+    def scan(self):
         normal = FiniteInterval(0., 40.)
         spans = tuple((FiniteInterval(x, x+160.), normal) for x in (0., 130., 260., 390.))
         walls = tuple(FiniteInterval(x, x+30.) for x in (130., 260., 390.))
@@ -58,8 +92,33 @@ class ProjectedScanTest(unittest.TestCase):
         scan = ProjectedScanProtection("source", "lane", BoundaryAxis.X, (580, 41), spans, walls,
             (ObservationId("top"), ObservationId("bottom")), FiniteInterval(32., 36.), width,
             (0,), ObservationId("end"), 5)
+        return scan
+
+    def test_failed_review_height_does_not_block_a_complete_independent_scan(self):
+        scan = self.scan()
+        divider = Record(source_id="source", lane_id="lane", direction=1, width_axis=BoundaryAxis.X,
+                         partition=Record(unassigned=()), roles=Record(compartments=(None,)*4),
+                         source_shape=scan.source_shape, connected_optical=Record(projected_scan=Record(protection=scan)))
+        common = Record(placement_id="h", budget_supported=False, photo_frame_cross=Record(
+            interpretation_scope=PhotoFrameInterpretationScope.RETAINED_BEST_REVIEW))
+        authority = Record(placement_id="h", state=EvidenceState.SUPPORTED)
+        self.assertTrue(strip_review_only(divider, common, authority))
+        common.budget_supported = True
+        self.assertFalse(strip_review_only(divider, common, authority))
+        common.budget_supported = False
+        authority.placement_id = "other"
+        self.assertFalse(strip_review_only(divider, common, authority))
+        authority.placement_id = "h"
+        divider.partition.unassigned = (1,)
+        self.assertFalse(strip_review_only(divider, common, authority))
+        divider.partition.unassigned = ()
+        divider.width_axis = BoundaryAxis.Y
+        self.assertFalse(strip_review_only(divider, common, authority))
+
+    def test_partial_line_requires_all_peaks_opposite_models_and_corner_clearance(self):
+        scan = self.scan()
         with self.assertRaises(ValueError):
-            replace(scan, walls=(FiniteInterval(131., 160.), *walls[1:]))
+            replace(scan, walls=(FiniteInterval(131., 160.), *scan.walls[1:]))
         traces = (5, 10, 15, 20, 25, 30, 35)
         ids = tuple(ObservationId(f"peak:{t}") for t in traces[:4])
         part = Record(ordinal=2, source_normal_extent_px=FiniteInterval(160., 260.),
@@ -94,7 +153,7 @@ class ProjectedScanTest(unittest.TestCase):
 
             conflict, charge = check()
             self.assertEqual(conflict.crossing.traces, traces[:4])
-            self.assertEqual(conflict.source_extent_px, spans[1][0])
+            self.assertEqual(conflict.source_extent_px, scan.intervals[1][0])
             self.assertIsNone(check(budget=charge-1)[0])
             self.assertIsNone(check(opposite=limit)[0])
             self.assertIsNone(check(minimum=89.)[0])

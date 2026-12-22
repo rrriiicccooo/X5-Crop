@@ -157,6 +157,9 @@ whether a proposed edge would cut off a corner.
 When only part of an edge is visible, X5 Crop checks the scan extent at the end of the strip and the gaps
 on both sides of the photo to see whether the whole image could fit. It keeps the uncertain part of each
 gap in both neighboring frames.
+If the Review suggestion lacks enough margin and the full scan extent is verified, X5 Crop checks all
+remaining layouts and inspects the pixels next to each gap. The strip stays in Review unless one set of
+fixed crops can protect the photos in every remaining layout.
 When a gap narrows and disappears, X5 Crop checks the film base and both photos where the gap is still
 visible. It can then rule out layouts that swap the end of one photo with the start of the next.
 It also checks for continuous film base at both ends to avoid mistaking the scanner background for a photo edge.

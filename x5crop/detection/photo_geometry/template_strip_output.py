@@ -86,15 +86,27 @@ def is_enclosing_strip(scan):
     return isinstance(scan, (ExteriorStripProtection, ProfileScanProtection))
 
 
+def has_projected_scan(divider):
+    from .native_projected_scan import ProjectedScanProtection
+
+    optical = getattr(divider, 'connected_optical', None)
+    scan = getattr(getattr(optical, 'projected_scan', None), 'protection', None)
+    return (isinstance(scan, ProjectedScanProtection) and not divider.partition.unassigned
+            and (scan.source_id, scan.lane_id, scan.width_axis, scan.source_shape)
+                == (divider.source_id, divider.lane_id, divider.width_axis, divider.source_shape)
+            and len(scan.intervals) == len(divider.roles.compartments) and divider.direction == 1)
+
+
 def strip_review_only(divider, common, authority):
     from .template_photo_frame_collection import PhotoFrameInterpretationScope
 
-    scan = strip_scan(divider)
-    return (isinstance(scan, StripScanProtection)
-            and common is not None and common.photo_frame_cross is not None
+    # A supported height on the retained Review subset cannot qualify
+    # its failed windows or preempt the independent *complete* proof.
+    return (common is not None and common.photo_frame_cross is not None
             and common.photo_frame_cross.interpretation_scope == PhotoFrameInterpretationScope.RETAINED_BEST_REVIEW
-            and authority is not None and authority.state == EvidenceState.UNAVAILABLE
-            and common.placement_id == authority.placement_id and not common.budget_supported)
+            and authority is not None and common.placement_id == authority.placement_id and not common.budget_supported
+            and (authority.state == EvidenceState.UNAVAILABLE and isinstance(strip_scan(divider), StripScanProtection)
+                 or authority.state == EvidenceState.SUPPORTED and has_projected_scan(divider)))
 
 
 def strip_witnesses_covered(scan, divider):

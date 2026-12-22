@@ -11,6 +11,7 @@ from .model import (
 from .native_guarded_lattice_scene import _anchor_positions, _angular_envelope, _role_transfer, project_cell_box
 from .native_partition_anchor import _reference_range
 from .native_projected_width import beyond_neighbor
+from .native_projected_wall import WallScene, refute_wall_scene
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
 from .template_model import ContactRelation, SequenceBindingUse
 
@@ -246,10 +247,17 @@ class TransverseCellConflict:
     projection: FiniteInterval
     maximum_span_px: float
     guard_px: int
+    wall_scene: WallScene | None = None
+    forcing_traces: tuple[int, ...] = ()
 
     def __post_init__(self):
         if (self.role_index < 0 or self.direction not in (-1, 1) or not self.observation_id
                 or not self.scene_id or self.scene_id == self.observation_id or not self.cell.valid()
+                or self.wall_scene is not None and (self.wall_scene.cell != self.cell
+                    or self.wall_scene.scene_parent_id != self.scene_id)
+                or self.forcing_traces and (self.wall_scene is None or self.wall_scene.trace not in self.forcing_traces
+                    or len(self.forcing_traces) < MINIMUM_INDEPENDENT_SUPPORT_REGIONS
+                    or self.forcing_traces != tuple(sorted(set(self.forcing_traces))))
                 or not math.isfinite(self.maximum_span_px) or self.maximum_span_px <= 0 or self.guard_px <= 0
                 or not _misses_cell(self.role_index, self.direction, self.cell, self.projection,
                                     self.maximum_span_px, self.guard_px)):
@@ -311,6 +319,14 @@ def _may_miss_projected_cell(edge, fits, index, ray, raw, direction, reach, guar
 
 
 def refute_transverse_cell(divider, fits, edges, guard, limit):
+    conflict, work = _chain_conflict(divider, fits, edges, guard, limit)
+    if conflict is not None:
+        return conflict, work
+    conflict, charge = refute_wall_scene(divider, fits, edges, guard, limit-work)
+    return conflict, work+charge
+
+
+def _chain_conflict(divider, fits, edges, guard, limit):
     """Use the independent ordered chains only against a persistent measured edge."""
     optical = divider.connected_optical
     if not fits or guard <= 0:

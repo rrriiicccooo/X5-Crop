@@ -25,6 +25,7 @@ from .native_projected_ends import ProjectedEndRead, measure_projected_ends
 from .native_projected_height import ProjectedHeightRead, measure_projected_height
 from .native_projected_scene import ConnectedSceneRead, measure_connected_scene
 from .native_projected_width import ProjectedWidthRead, measure_projected_width
+from .native_projected_wall import WallScene, projected_wall_scenes
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
 
 
@@ -127,9 +128,15 @@ class PairedPartitionTexture:
     projected_band: ProjectedBandRead | None = None
     projected_width: ProjectedWidthRead | None = None
     connected_scene: ConnectedSceneRead | None = None
+    wall_scenes: tuple[tuple[WallScene, ...], ...] = ()
 
     def __post_init__(self):
         additional = self.projected_ends
+        if self.wall_scenes and (self.connected_scene is None or not self.connected_scene.sites
+                or self.projected_width is None or self.projected_width.evidence is None
+                or len(self.wall_scenes) != 2*len(self.projected_chain)
+                or self.wall_scenes[0] or self.wall_scenes[-1] or not any(self.wall_scenes)):
+            raise ValueError("wall scenes require the original width, end and registered divider order")
         if self.connected_scene is not None:
             read = self.connected_scene
             if (additional is None or not additional.chains or additional.high != read.high
@@ -588,6 +595,10 @@ def measure_paired_partition_texture(source, shape, query, occupancy, inventory,
                         scene = measure_connected_scene(source, query, result, planes, stock_limit, limits, work,
                             None if replay is None else replay.connected_scene)
                         result = replace(result, connected_scene=scene)
+                        if scene is not None and scene.sites and width is not None and width.evidence is not None:
+                            sites = projected_wall_scenes(query, template, result, walls, inner+outer,
+                                                          planes, stock_limit, limits, work)
+                            result = replace(result, wall_scenes=sites)
         if source is None and result != replay:
             raise ValueError("original strip lost a regional scene or separation chain")
         return result

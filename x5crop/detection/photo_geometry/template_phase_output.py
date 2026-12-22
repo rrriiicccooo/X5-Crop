@@ -27,7 +27,8 @@ from .native_profile_surround import SurroundProtection
 from .native_profile_tail import TailScanProtection, tail_cuts
 from .native_tapered_scan import TaperedScanProtection
 from .template_strip_output import (
-    StripMemberProtection, TailWidth, alternative_obligations, strip_history_protection, strip_scan, strip_supports, strip_work,
+    StripMemberProtection, TailWidth, alternative_obligations, has_projected_scan,
+    strip_history_protection, strip_scan, strip_supports, strip_work,
     enclosing_obligations, is_enclosing_strip, measured_strip_windows, strip_history, strip_witnesses_covered,
 )
 from .template_bracketed_output import (
@@ -3419,6 +3420,7 @@ def phase_output_ordinal_source(compartments, divider, guarded=None):
     if divider is not None and (divider.guarded_aperture_ready or divider.terminal_aperture_ready or divider.partition_width_ready
                                                         or divider.short_end_domain is not None
                                 or guarded is None and (_coverage_stock(divider) is not None or strip_scan(divider) is not None
+                                                        or has_projected_scan(divider)
                                                         or divider.separated_size_ready or divider.bracketed_size is not None
                                                         or InteriorScanProtection.from_divider(divider) is not None
                                                         or divider.transverse_size is not None)):

@@ -102,6 +102,13 @@ def measure_connected_scene(source, query, texture, planes, stock, limits, work,
            else source[field.top:field.bottom, field.left:field.right])
     if _rgb_bytes(rgb[:, b.left-field.left:b.right-field.left]) != end.end_samples[int(high)]:
         raise ValueError("terminal field changed the registered two-dimensional patch")
+    positive = scene_mask(rgb, planes, stock, limits)
+    sites = _connected_sites(positive, field, ray, traces, (depth, width), high)
+    return ConnectedSceneRead(high, field, _rgb_bytes(rgb), sites)
+
+
+def scene_mask(rgb, planes, stock, limits):
+    """Require each pixel to be distinct from every stock and scanner control."""
     low, upper, local, broad = limits
     coordinates = _coordinates(rgb)
     positive = np.any((coordinates < low) | (coordinates > upper), axis=1).reshape(rgb.shape[:2])
@@ -109,5 +116,4 @@ def measure_connected_scene(source, query, texture, planes, stock, limits, work,
     for row, pixels in zip(positive, rgb, strict=True):
         for hull in planes:
             row &= _distance(pixels, hull) > NATIVE_CODE
-    sites = _connected_sites(positive, field, ray, traces, (depth, width), high)
-    return ConnectedSceneRead(high, field, _rgb_bytes(rgb), sites)
+    return positive

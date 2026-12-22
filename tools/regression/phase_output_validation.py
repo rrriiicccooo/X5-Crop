@@ -890,12 +890,12 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
 
 
 def _phase_available(lane, divider, read_proof):
-    from x5crop.detection.photo_geometry.template_strip_output import strip_review_only, strip_scan
+    from x5crop.detection.photo_geometry.template_strip_output import has_projected_scan, strip_review_only, strip_scan
     from x5crop.detection.photo_geometry.template_common_output import CommonHOutput, CommonHOutputAuthority
 
     if lane["common_h_output"] is None:
         return True
-    if strip_scan(divider) is None:
+    if strip_scan(divider) is None and not has_projected_scan(divider):
         return False
     with source_identity_scope():
         return strip_review_only(divider, read_proof(lane["common_h_output"], CommonHOutput),

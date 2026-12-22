@@ -118,6 +118,11 @@ def _bracket(ordinal, sites, traces, reference, local, walls):
                                FiniteInterval(end, right.first+len(right.material)-.5))
 
 
+def width_face_id(query, ordinal, high):
+    side = 'end' if high else 'start'
+    return ObservationId(f"{query.query_id}:projected-width:{ordinal}:{side}")
+
+
 def _widths(faces, query, template, source_id):
     # No best-pair selection. Preserve every complete independent pair
     # that tightens the lower limit and reject any incompatible support.
@@ -128,8 +133,7 @@ def _widths(faces, query, template, source_id):
         high = min(domain.maximum, face.end.maximum-face.start.minimum)
         if not domain.minimum < low < high:
             return None
-        a, b = (ObservationId(f"{query.query_id}:projected-width:{face.ordinal}:{side}")
-                for side in ("start", "end"))
+        a, b = (width_face_id(query, face.ordinal, high) for high in (False, True))
         pairs.append(DirectFrameWidthObservation(a, b, a, b, FiniteInterval(low, high)))
         identities.extend((a, b))
     if len(pairs) < 2 or max(p.width_px.minimum for p in pairs) > min(p.width_px.maximum for p in pairs):
