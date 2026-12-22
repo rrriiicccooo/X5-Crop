@@ -11,7 +11,7 @@ from .output_model import DirectUseBudgetAssessment
 from .template_common_output import CommonHOutput, CommonHOutputAuthority
 from .template_output import template_direct_use_budget_assessment
 from .template_retained_proposal_capacity import (
-    MAX_RETAINED_SOURCE_PROPOSALS,
+    MAX_RETAINED_SOURCE_PROPOSALS, retained_source_proposal_count,
 )
 
 
@@ -307,9 +307,13 @@ def build_native_member_review_from_parents(lane, *, source_output_count, indepe
         photo_frame_post_gate_retained_byte_bound, template_placement_peak_temporary_bytes,
     )
     recovery = lane.global_common_size_recovery
-    # Runtime's immutable reconstruction has already bound every canonical
-    # attempt (including failures) to exactly this competition tuple.
-    count = len(lane.placement_competition.placements) + (0 if independent is None else len(independent.reviews)) + 1
+    # A failed retained H parent and the complete phase output can coexist.
+    # Both have already occupied a position before Review starts.
+    count = retained_source_proposal_count(
+        (item.placement_id for item in (lane.placement_proposal, *lane.alternative_placement_proposals)),
+        independent_review_count=0 if independent is None else len(independent.reviews),
+        has_common_output=True,
+        has_common_phase=getattr(lane.placement_competition, 'common_phase_output', None) is not None)
     count += int(sized is not None and sized.work.plan.retention_available)
     visits = source_native_size_prior_value_visits(lane)
     visits += 0 if sized is None else sized.work.charged_value_visit_bound

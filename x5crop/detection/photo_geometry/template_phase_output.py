@@ -26,8 +26,11 @@ from .native_profile_scan import ProfileScanProtection
 from .native_profile_surround import SurroundProtection
 from .native_profile_tail import TailScanProtection, tail_cuts
 from .native_tapered_scan import TaperedScanProtection
+from .native_projected_scan import ProjectedScanProtection
+from .template_projected_output import projected_transverse
 from .template_strip_output import (
     StripMemberProtection, TailWidth, alternative_obligations, has_projected_scan,
+    covered_strip_rows, strip_prior_supported,
     strip_history_protection, strip_scan, strip_supports, strip_work,
     enclosing_obligations, is_enclosing_strip, measured_strip_windows, strip_history, strip_witnesses_covered,
 )
@@ -1036,6 +1039,10 @@ def _guarded_window_cost(outputs, scan=None):
     vertices = tuple(len(output.mandatory_source_footprint) + 4 for output in outputs)
     visits = 4096 * len(outputs) + 128 * sum(count * (count + 1) for count in vertices)
     space = 4096 * len(outputs) + 512 * sum(vertices)
+    if isinstance(scan, ProjectedScanProtection):
+        # Both rebuilt windows use exactly four measured vertices. The
+        # original polygons are traversed only to verify containment.
+        return 8192 + 16384*len(outputs) + 256*sum(vertices), 16384 + 2*space
     if isinstance(scan, TaperedScanProtection):
         # Rebuild both fixed windows with the independent H and recheck
         # each budget. Keep the initial projections live throughout.
@@ -1134,6 +1141,8 @@ class PhaseMemberOutputProof:
                 or self.native_photo_output is not None or self.raster_protection is not None
                 or self.guarded_scene_aperture_faces or self.bracketed_protection or self.separated_protection
                 or not self.optical_original_outputs or self.guarded_optical_intervals != self.strip_protection.intervals
+                or isinstance(self.strip_protection.scan, ProjectedScanProtection)
+                and self.strip_protection.transverse != projected_transverse(self.strip_protection.scan, self.cross_context)
                 or any(not p.matches_placement(self.placement) for p in self.strip_protection.local_coordinates)
                 or not strip_supports(self.strip_protection.scan, self.phase_assessment, self.cross_context, width)):
             raise ValueError("strip scan lost an original aperture, placement or measured interval")
@@ -2649,19 +2658,24 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             if (current_work_units() + visits <= available_work_units and (maximum_photo_support_temporary_bytes is None
                     or temporary <= maximum_photo_support_temporary_bytes)):
                 if lengths:
-                    alternate = alternative_obligations(strip, placement, outputs, member_cross_context)
+                    transverse = (projected_transverse(strip, member_cross_context)
+                                  if isinstance(strip, ProjectedScanProtection) else None)
+                    physical = tuple((x, transverse) for x in lengths) if transverse else ()
+                    alternate = alternative_obligations(strip, placement, outputs, member_cross_context,
+                                                        intervals=physical)
                     enclosing = enclosing_obligations(strip, placement, outputs)
-                    protected = StripMemberProtection(strip, lengths, alternate, enclosing, local_coordinates)
+                    protected = StripMemberProtection(strip, lengths, alternate, enclosing, local_coordinates, transverse)
                     measured_intervals = protected.intervals
-                    measured_placement, resized = measured_strip_windows(strip, placement, outputs)
-                    included = (_cover_measured_intervals(measured_placement, resized, measured_intervals)
-                                if measured_intervals and resized and all(
-                                    item.matches_placement(measured_placement) for item in local_coordinates) else ())
+                    measured_placement, resized = measured_strip_windows(strip, placement, outputs,
+                                                                        intervals=measured_intervals)
+                    included = (covered_strip_rows(strip, measured_placement, resized, measured_intervals)
+                                if all(item.matches_placement(measured_placement)
+                                       for item in local_coordinates) else ())
                 else:
                     included = (terminal.cover(placement, outputs) if terminal is not None else
                                 _cover_measured_intervals(placement, outputs, measured_intervals or whole_photo_coverage.intervals))
                 if (isinstance(whole_photo_coverage, FullScanProtection)
-                        and not whole_photo_coverage.preserves_originals(placement, outputs, budgets)):
+                        and not strip_prior_supported(whole_photo_coverage, placement, outputs, budgets, measured_intervals)):
                     included = ()
                 work = replace(work, guarded_coverage_work_units=work.guarded_coverage_work_units + visits,
                                peak_temporary_bytes=max(work.peak_temporary_bytes, temporary))
@@ -2770,7 +2784,8 @@ def _raster_window_starts(members, size_proof, slots):
 
 def measured_strip_heights(members):
     return tuple(DirectFrameHeightObservation(scan.height_ids, scan.height)
-                 if m.strip_protection is not None and isinstance(scan := m.strip_protection.scan, TaperedScanProtection)
+                 if m.strip_protection is not None and isinstance(scan := m.strip_protection.scan,
+                    (TaperedScanProtection, ProjectedScanProtection))
                  else None for m in members)
 
 
@@ -3227,12 +3242,18 @@ def _contained_ordinal_witness_counts(proof, evidence):
         if len(spans) != len(compartments):
             return None
         intervals = tuple((span, FiniteInterval(-.5, evidence.source_shape[1] - .5)) for span in spans)
-    elif isinstance(strip, (ProfileScanProtection, TailScanProtection, SurroundProtection)):
+    elif isinstance(strip, (ProfileScanProtection, TailScanProtection, SurroundProtection, ProjectedScanProtection)):
         size = proof.source_size_proof
         compartments = evidence.partition.compartments
         witnesses, direction = evidence.roles.original_witnesses, evidence.roles.direction
         intervals = strip.intervals
         checks = 512*len(proof.members)*(1+len(compartments))+128*len(witnesses)
+        if isinstance(strip, ProjectedScanProtection):
+            cuts = frozenset(strip.cut_indices)
+            checks = (64*len(proof.members)+512*len(proof.common_member_keys)*(1+len(compartments))
+                      +128*len(witnesses)+128*len(strip.original_positions))
+            if size.measured_compartment_width != strip.measured:
+                return None
         if isinstance(strip, TailScanProtection):
             checks += 512*len(witnesses)
             if proof.work_units+checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS:
@@ -3603,6 +3624,8 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         rim = optical.profile_stock.height
     if isinstance(strip_scan(divider), TaperedScanProtection):
         rim = optical.tapered_stock.rim
+    if isinstance(strip_scan(divider), ProjectedScanProtection):
+        rim = strip_scan(divider)
     if divider is not None and divider.separated_scenes is not None:
         rim = divider.separated_scenes.rim
     if divider is not None and divider.bracketed_size is not None:

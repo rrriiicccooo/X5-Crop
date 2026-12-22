@@ -1195,7 +1195,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             stripe_medians, stock, texture, edges, raw, measurements, additional,
             source=source, replay=None if replay is None else replay.stripe_width)
         projected_scan = measure_projected_scan(source, shape, query, template, walls, roles, texture, kernels,
-            additional, None if replay is None else replay.projected_scan)
+            additional, None if replay is None else replay.projected_scan, edges=edges, all_edges=all_edges,
+            raw_positions=raw)
         read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
             bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, paired_origins=paired_origins,
             terminal_width=end_width, terminal_height=end_height, raster_contacts=raster_contacts,

@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 import math
 
 import numpy as np
+from scipy.ndimage import label
 
 from ...domain import FiniteInterval
 from ...formats import OUTPUT_PROTECTION_SPEC
@@ -16,13 +17,95 @@ from .native_tapered_scan import _spanning_contact
 
 
 @dataclass(frozen=True, slots=True)
+class StockCrossing:
+    field: FiniteInterval
+    core: FiniteInterval
+    transverse: FiniteInterval
+    gap: int
+
+    def __post_init__(self):
+        if (self.gap < 2 or not self.field.minimum < self.core.minimum < self.core.maximum < self.field.maximum
+                or min(self.core.width, self.transverse.width) < self.gap):
+            raise ValueError("a separating path needs the original positive thickness and side guards")
+
+    def exterior(self, band):
+        # Any physical edge extending beyond the unfilled core can move
+        # outward at the maximum tilt, right up to the last visible corner.
+        if not band.minimum <= self.transverse.minimum < self.transverse.maximum <= band.maximum:
+            return None
+        reach = max(self.transverse.minimum-band.minimum, band.maximum-self.transverse.maximum)
+        reach = self.gap + (reach+1.)*math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+        return FiniteInterval(min(self.field.minimum, self.core.minimum-reach),
+                              max(self.field.maximum, self.core.maximum+reach))
+
+
+def stock_crossing(wall, traces, guard, gap, contacts, local):
+    """Follow one untouched divider from both rail contacts through the original measurement lattice."""
+    first, past = wall.original_stock_columns
+    n = len(wall.material)
+    if (not traces or not 0 <= first <= min(traces) < max(traces) < past <= wall.material.shape[1]
+            or not 2 <= gap <= guard or not gap <= local <= past-first
+            or n < 2*guard+gap):
+        return None
+    raw = wall.material[:, first:past]
+    roots, _ = label(raw)
+    through = (set(roots[:, 0]) & set(roots[:, -1]))-{0}
+    if len(through) != 1:
+        return None
+    connected = roots == through.pop()
+    left = math.ceil(wall.support.minimum+.5)-wall.first
+    right = math.floor(wall.support.maximum+.5)-wall.first
+    if (not 0 <= left < right <= n or right-left < gap or len(contacts) != 2
+            or any(c is None or len(c) != right-left for c in contacts)):
+        return None
+    # At the same registered rail contacts, every stock pixel in each
+    # original kernel must belong to this component. An isolated island
+    # touching a rail cannot qualify a different path across the film.
+    detached = raw[left:right] & ~connected[left:right]
+    joined = contacts[0] & contacts[1] & ~detached[:, :local].any(axis=1) & ~detached[:, -local:].any(axis=1)
+    if not np.lib.stride_tricks.sliding_window_view(joined, gap).all(axis=-1).any():
+        return None
+    # The same unfilled component must carry a thicker inner crossing.
+    # Keep all reachable starts. Neither the chosen fit nor a desired width
+    # participates in the selection.
+    solid = np.lib.stride_tricks.sliding_window_view(connected[guard:n-guard], gap, axis=0).all(axis=-1)
+    labels, _ = label(solid)
+    paths = (set(labels[:, min(traces)-first]) & set(labels[:, max(traces)-first]))-{0}
+    if len(paths) != 1:
+        return None
+    path = labels == paths.pop()
+    x, y = np.flatnonzero(path.any(axis=1)), np.flatnonzero(path.any(axis=0))
+    origin = wall.first-.5
+    return StockCrossing(FiniteInterval(origin, origin+n),
+        FiniteInterval(origin+guard+int(x[0]), origin+guard+int(x[-1])+gap),
+        FiniteInterval(first+int(y[0])-.5, first+int(y[-1])+.5), gap)
+
+
+def _crossings(query, walls, work, contacts, local):
+    scale = query.boundary_axis_scale_px_per_mm.maximum
+    guard, gap = SPEC.local_window_px(scale)//2, SPEC.transition_gap_px(scale)
+    area = sum(w.material.size for w in walls)
+    keep = 4096+1024*len(walls)
+    if not work.reserve(Stage.STOCK_OPTICAL_BRIDGE, 16384+(128+gap)*area,
+                        keep+65536+96*max(w.material.size for w in walls), retain=keep):
+        return ()
+    paths = tuple(stock_crossing(w, query.trace_positions_px, guard, gap, pair, local)
+                  for w, pair in zip(walls, contacts, strict=True))
+    return paths if None not in paths else ()
+
+
+@dataclass(frozen=True, slots=True)
 class ProjectedBandRead:
     borders: tuple[ProfileBorder, ...]
     columns: tuple[int, int] | None = None
     transverse: FiniteInterval | None = None
     head: ProjectedHeadRead | None = None
+    crossings: tuple[StockCrossing, ...] = ()
 
     def __post_init__(self):
+        if self.crossings and (self.head is None or not self.head.cut_indices
+                or self.transverse is None or any(p.exterior(self.transverse) is None for p in self.crossings)):
+            raise ValueError("an interior crossing needs a verified leader and full transverse scan")
         if (len(self.borders) not in (1, 2) or (self.columns is None) != (self.transverse is None)
                 or self.columns is not None and (len(self.borders) != 2 or not 0 <= self.columns[0] < self.columns[1]
                     or not 0 < self.transverse.minimum < self.transverse.maximum)):
@@ -142,5 +225,10 @@ def measure_projected_band(source, shape, query, walls, chains, height, work, re
         return ProjectedBandRead(tuple(borders), head=head)
     if (barrier is not None and result.columns[0] <= head.core[0] < head.core[1] <= result.columns[1]
             and _linked(head_rows, gap)):
-        return replace(result, head=replace(head, contact=barrier.support))
+        head = replace(head, contact=barrier.support)
+        contacts = zip(*(h+w for h, w in zip(head_rows, wall_rows, strict=True)), strict=True)
+        paths = _crossings(query, (barrier, *walls), work, contacts, local) if head.cut_indices else ()
+        if any(p.exterior(result.transverse) is None for p in paths):
+            paths = ()
+        return replace(result, head=head, crossings=paths)
     return result

@@ -23,7 +23,7 @@ from x5crop.run_local_identity import source_identity_scope
 
 
 @lru_cache(maxsize=3)
-def _replay_fixture(unresolved=(3,), with_common=False):
+def _replay_fixture(unresolved=(3,), with_common=False, with_phase=False):
     case=_fixture()
     batch,attempt=_produce(case)
     if unresolved:
@@ -44,7 +44,7 @@ def _replay_fixture(unresolved=(3,), with_common=False):
     original=SimpleNamespace(photo_frame_cross=batch,photo_frame_output_attempt=attempt,
         common_h_output=common,prepared=prepared,placement_proposal=proposal,
         alternative_placement_proposals=(),
-        placement_competition=SimpleNamespace(placements=(parent,)))
+        placement_competition=SimpleNamespace(placements=(parent,), common_phase_output='phase' if with_phase else None))
     reserved={parent.source_scan_geometry.geometry_id}
     with source_identity_scope(reserved_ids=reserved):
         review=build_source_native_size_review(original,source_output_count=3)
@@ -54,6 +54,7 @@ def _replay_fixture(unresolved=(3,), with_common=False):
         'initial_cross_source_input':None,'initial_cross_source_input_work_bound':0,
         'primary_output_qualification':None,'primary_output_qualification_work':None,
         'common_h_output':typed_read_model(common),
+        'common_phase_selection':'phase' if with_phase else None,
         'common_h_authority':None if attempt is None else typed_read_model(attempt.authority),
         'photo_frame_cross_attempt':typed_read_model(batch) if common is None else None,
         'photo_frame_output_work':typed_read_model(photo_frame_output_work(attempt)),
@@ -72,6 +73,14 @@ def _validate(lane,source):
 
 
 class SourceNativeSizeValidationContractTest(unittest.TestCase):
+    def test_replay_counts_both_retained_common_outputs(self):
+        lane,prepared,source=_replay_fixture((),with_common=True,with_phase=True)
+        self.assertEqual(_validate(lane,source).work.plan.prior_retained_proposal_count,3)
+        validate_source_native_size_context(lane,lane,prepared,source_output_count=3,read_proof=_read_common_proof)
+        with self.assertRaises(ValueError):
+            validate_source_native_size_context(lane,dict(lane,common_phase_selection=None),prepared,
+                source_output_count=3,read_proof=_read_common_proof)
+
     def test_success_replays_independent_donors_and_every_original_protected_slot(self):
         lane,prepared,source=_replay_fixture()
         review=_validate(lane,source)

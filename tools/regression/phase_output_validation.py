@@ -332,7 +332,8 @@ def _validate_original_protection(proof, guarded, divider):
             if not originals or scan is None or scan != member.strip_protection.scan or member.placement is None:
                 raise ValueError("ordered strip lost its original placement or measured scan")
             original_placement = strip_original_placement(scan, member.placement, context)
-            if (alternative_obligations(scan, original_placement, originals, context)
+            if (alternative_obligations(scan, original_placement, originals, context,
+                                        intervals=member.guarded_optical_intervals)
                     != member.strip_protection.alternate_mandatory):
                 raise ValueError("ordered strip lost its own alternate fixed placement or unmodified budget")
         elif getattr(member, 'bracketed_protection', None) is not None:
@@ -599,6 +600,7 @@ def _check_partition_sizes(proof, divider, edges):
     )
     from x5crop.detection.photo_geometry.template_phase_output import measured_strip_heights, raster_original_widths
     from x5crop.detection.photo_geometry.template_output import common_member_budget_assessment
+    from x5crop.detection.photo_geometry.template_strip_output import ProjectedScanProtection, strip_scan
 
     optical = divider.connected_optical
     texture = None if optical is None else optical.raster_texture
@@ -614,6 +616,8 @@ def _check_partition_sizes(proof, divider, edges):
     tapered = getattr(optical, 'tapered_stock', None)
     if tapered is not None and tapered.scan is not None and tapered.scan.protection is not None:
         strip = tapered.rim
+    if isinstance(scan := strip_scan(divider), ProjectedScanProtection):
+        strip = scan
     if (proof.guarded_enclosing is not None or registered is None and transverse is None and interior is None
             and bracketed is None and not measured and not divider.partition_width_ready
             and divider.short_end_domain is None and strip is None
@@ -932,7 +936,9 @@ def read_common_phase_selection(lane, *, read_proof):
     compartments = phase_output_ordinal_source(compartments, divider, guarded)
     placement_edges = ()
     optical = None if divider is None else divider.connected_optical
+    from x5crop.detection.photo_geometry.template_strip_output import ProjectedScanProtection, strip_scan
     measured = (divider is not None and (divider.interior_size is not None or divider.transverse_size is not None
+                or isinstance(strip_scan(divider), ProjectedScanProtection)
                 or getattr(optical, "profile_stock", None) is not None and optical.profile_stock.height is not None
                 or getattr(optical, "tapered_stock", None) is not None and optical.tapered_stock.scan is not None
                     and optical.tapered_stock.scan.protection is not None

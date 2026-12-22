@@ -488,9 +488,9 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                 return unavailable(PhaseMemberOutputGap.PHASE_GEOMETRY_UNAVAILABLE,
                     'qualified output lacks its own direct-role authority')
         if strip_protection is not None:
-            from .native_compartment_output import _cover_measured_intervals
             from .template_strip_output import (
                 enclosing_obligations, measured_strip_windows, strip_original_placement, strip_supports,
+                covered_strip_rows, strip_prior_supported,
             )
             from .template_output import template_direct_use_budget_assessment
 
@@ -501,12 +501,14 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                     or native_output is not None or not strip_supports(scan, phase, cross_context, width)
                     or strip_protection.enclosing_mandatory != enclosing_obligations(scan, placement, optical_original_outputs)
                     or placement.enclosing_support_aperture_authority.state == EvidenceState.CONTRADICTED
-                    or not scan.preserves_originals(original, optical_original_outputs, tuple(
-                        template_direct_use_budget_assessment(original, row) for row in optical_original_outputs))
+                    or not strip_prior_supported(scan, original, optical_original_outputs, tuple(
+                        template_direct_use_budget_assessment(original, row) for row in optical_original_outputs),
+                        guarded_optical_intervals)
                     or not guarded_optical_intervals or guarded_optical_intervals != strip_protection.intervals
                     or not (resized := measured_strip_windows(scan, original, optical_original_outputs,
+                                                               intervals=guarded_optical_intervals,
                                                                replay_source=placement.source_scan_geometry)[1])
-                    or _cover_measured_intervals(placement, resized, guarded_optical_intervals) != outputs
+                    or covered_strip_rows(scan, placement, resized, guarded_optical_intervals) != outputs
                     or tuple(template_direct_use_budget_assessment(placement, row) for row in outputs) != budgets):
                 return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
                     "strip output lost an independent measured cell or original projection")

@@ -9,6 +9,8 @@ from .model import BoundaryAxis, NATIVE_CODE
 from .native_clipped_optical_ordinals import _read_rgb
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_photo_material_membership import _pack, _unpack
+from .native_projected_band import StockCrossing
+from .observation_types import BoundaryEdgeMeasurementBasis as Basis
 from .native_separated_coverage import FullScanProtection
 from .native_strip_scan import strip_background
 from .template_frame_width import NativeCompartmentWidthEvidence
@@ -28,9 +30,22 @@ class ProjectedScanProtection(FullScanProtection):
     cut_indices: tuple[int, ...]
     scanner_edge: ObservationId
     guard: int
+    crossings: tuple[StockCrossing, ...] = ()
+    original_positions: tuple[tuple[ObservationId, FiniteInterval], ...] = ()
 
     def __post_init__(self):
         length, normal = self.source_shape
+        if (bool(self.crossings) != bool(self.original_positions)
+                or len(dict(self.original_positions)) != len(self.original_positions)
+                or any(not isinstance(key, ObservationId) or not isinstance(span, FiniteInterval)
+                       for key, span in self.original_positions)):
+            raise ValueError("a measured scan requires its own unique original peak intervals")
+        if self.crossings and (not self.intervals
+                or len(self.crossings) != len(self.intervals)
+                or tuple(c.field for c in self.crossings[1:]) != self.walls
+                or self.crossings[0].field.minimum != self.intervals[0][0].minimum
+                or any(c.exterior(self.intervals[0][1]) is None for c in self.crossings)):
+            raise ValueError("a projected chamber requires the registered dividers and original measurements")
         if ((self.source_id, self.lane_id) != (self.measured.source_id, self.measured.lane_id)
                 or not isinstance(self.width_axis, BoundaryAxis) or self.guard <= 0
                 or len(self.height_ids) != 2 or len({self.scanner_edge, *self.height_ids}) != 3
@@ -46,6 +61,23 @@ class ProjectedScanProtection(FullScanProtection):
                 or any(not a.minimum < w.minimum == b.minimum < a.maximum == w.maximum < b.maximum
                        for (a, _), (b, _), w in zip(self.intervals[:-1], self.intervals[1:], self.walls, strict=True))):
             raise ValueError("projected scan lost its source, independent dimensions, or shared stock walls")
+
+    @property
+    def measured_height_px(self):
+        return self.height
+
+    @property
+    def observation_ids(self):
+        return self.height_ids
+
+    @property
+    def chambers(self):
+        if not self.crossings:
+            return ()
+        band = self.intervals[0][1]
+        limits = tuple(p.exterior(band) for p in self.crossings)
+        return tuple(FiniteInterval(left.minimum, right.maximum)
+                     for left, right in zip(limits, (*limits[1:], self.intervals[-1][0]), strict=True))
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +130,45 @@ def _all_inside(intervals, roles, texture, cuts):
             and all(inside(len(intervals), p.cell) for p in texture.connected_scene.sites))
 
 
-def measure_projected_scan(source, shape, query, template, walls, roles, texture, kernels, work, replay):
+def _observed_positions(edges, all_edges, raw, work):
+    # Direct and corroborating aggregate reads share one physical obligation.
+    # An unregistered raw peak makes that edge ineligible for conditioning.
+    if not edges or not all_edges or not raw:
+        return ()
+    n = sum(1+len(e.transition_ids) for e in all_edges.values())
+    keep = 8192+512*len(edges)
+    if not work.reserve(Stage.STOCK_OPTICAL_TERMINALS, 8192+128*n, keep+16384+512*n, retain=keep):
+        return ()
+    observed = {}
+    for key, edge in all_edges.items():
+        if (edge.observation_id != key or not edge.transition_ids
+                or len(edge.transition_ids) != len(edge.trace_coordinates_px)
+                or len(set(edge.transition_ids)) != len(edge.transition_ids)):
+            continue
+        peaks = tuple(raw.get(k) for k in edge.transition_ids)
+        if any(p is None or p.transition_id != k or p.trace_coordinate_px != t
+               for k, t, p in zip(edge.transition_ids, edge.trace_coordinates_px, peaks, strict=True)):
+            continue
+        spans = tuple(p.physical_position_interval_px for p in peaks)
+        observed[key] = FiniteInterval(min(p.minimum for p in spans), max(p.maximum for p in spans))
+    result = []
+    for edge in edges:
+        limits = observed.get(edge.observation_id)
+        if limits is None or edge != all_edges.get(edge.observation_id) or edge.sequence_connection_constraint is not None:
+            continue
+        if edge.measurement_basis == Basis.DIRECT_WITH_AGGREGATE:
+            extra = observed.get(edge.aggregate_support_id)
+            if extra is None:
+                continue
+            limits = FiniteInterval(min(limits.minimum, extra.minimum), max(limits.maximum, extra.maximum))
+        elif edge.measurement_basis != Basis.DIRECT_TRACE:
+            continue
+        result.append((edge.observation_id, limits))
+    return tuple(result)
+
+
+def measure_projected_scan(source, shape, query, template, walls, roles, texture, kernels, work, replay,
+                           *, edges, all_edges, raw_positions):
     band = getattr(texture, "projected_band", None)
     if (band is None or band.head is None or not band.head.cut_indices
             or texture.projected_width is None or texture.projected_width.evidence is None
@@ -155,6 +225,11 @@ def measure_projected_scan(source, shape, query, template, walls, roles, texture
     if not _all_inside(intervals, roles, texture, cuts):
         return ProjectedScanRead(raw)
     height = texture.projected_height
+    # The two registered transverse rails must actually cover the entire
+    # extended head. The signed raster suffix covers the opposite end.
+    covered = (band.crossings and band.crossings[0].exterior(band.transverse).minimum >= band.columns[0]-.5)
+    positions = _observed_positions(edges, all_edges, raw_positions, work) if covered else ()
     return ProjectedScanRead(raw, ProjectedScanProtection(work.source_id, query.lane_id, query.boundary_axis,
         shape, intervals, spans, height.observation_ids, height.measured_height_px,
-        texture.projected_width.evidence, cuts, end.exterior_id, local//2))
+        texture.projected_width.evidence, cuts, end.exterior_id, local//2,
+        band.crossings if positions else (), positions))

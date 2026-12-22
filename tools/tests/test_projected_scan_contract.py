@@ -9,16 +9,112 @@ import numpy as np
 from x5crop.domain import Box, EvidenceState, FiniteInterval, ObservationId, PositiveInterval
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.native_paired_roles import interior_width_conflict
-from x5crop.detection.photo_geometry.native_projected_scan import _all_inside, _terminal, ProjectedScanProtection
+from x5crop.detection.photo_geometry.native_projected_band import StockCrossing, stock_crossing
+from x5crop.detection.photo_geometry.native_projected_scan import (
+    _all_inside, _observed_positions, _terminal, ProjectedScanProtection,
+)
+from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis as Basis
 from x5crop.detection.photo_geometry.native_projected_wall import WallScene, _core, _wall_projection
 from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.detection.photo_geometry.template_model import SequenceBindingUse
 from x5crop.detection.photo_geometry.template_photo_frame_collection import PhotoFrameInterpretationScope
-from x5crop.detection.photo_geometry.template_strip_output import strip_review_only
+from x5crop.detection.photo_geometry.template_projected_output import projected_originals, projected_transverse
+from x5crop.detection.photo_geometry.template_strip_output import StripMemberProtection, strip_review_only
 from tools.tests.template_test_support import phase_edge
 
 
 class ProjectedScanTest(unittest.TestCase):
+    def test_crossing_requires_one_thick_path_both_registered_contacts_and_unfilled_pixels(self):
+        original = np.ones((16, 420), dtype=bool)
+        wall = Record(first=15, material=original, support=FiniteInterval(17.5, 27.5),
+                      original_stock_columns=(3, 417))
+        good = np.ones(10, dtype=bool)
+
+        def path(contacts=(good, good)):
+            return stock_crossing(wall, (55, 210, 350), 3, 2, contacts, 6)
+
+        crossing = path()
+        self.assertEqual(crossing.field, FiniteInterval(14.5, 30.5))
+        self.assertEqual(crossing.exterior(FiniteInterval(0., 418.)), crossing.field)
+        self.assertIsNone(crossing.exterior(FiniteInterval(4., 418.)))
+        self.assertIsNone(path((good, np.arange(10) % 2 == 0)))
+        original[:, 150:165] = False
+        original[6, 150:165] = True
+        self.assertIsNone(path())
+        original[:] = True
+        original[:, 31:49] = False
+        original[6, 31:49] = True
+        extended = path()
+        self.assertLess(extended.exterior(FiniteInterval(0., 418.)).minimum, crossing.field.minimum)
+        original[7:9, 3:417] = False
+        self.assertIsNone(path())
+        original[:] = True
+        original[:, 3:7] = False
+        self.assertIsNone(path())
+
+    def test_original_positions_include_aggregate_peaks_and_require_matching_parent_trace(self):
+        edge, other = ObservationId("direct"), ObservationId("support")
+        direct = Record(observation_id=edge, transition_ids=(1,), trace_coordinates_px=(8,),
+                        sequence_connection_constraint=None, measurement_basis=Basis.DIRECT_WITH_AGGREGATE,
+                        aggregate_support_id=other)
+        additional = Record(observation_id=other, transition_ids=(2,), trace_coordinates_px=(14,))
+        peaks = {i: Record(transition_id=i, trace_coordinate_px=t, physical_position_interval_px=FiniteInterval(a, b))
+                 for i, t, a, b in ((1, 8, 22., 28.), (2, 14, 21., 29.))}
+        work = Record(reserve=lambda *a, **kw: True)
+
+        def read():
+            return _observed_positions((direct,), {edge: direct, other: additional}, peaks, work)
+
+        self.assertEqual(read(), ((edge, FiniteInterval(21., 29.)),))
+        peaks[2].trace_coordinate_px += 1
+        self.assertFalse(read())
+        peaks.pop(2)
+        self.assertFalse(read())
+
+    def test_transverse_keeps_both_full_readings_even_outside_the_visible_strip(self):
+        peak = Record(trace_coordinates_px=(13,), trace_position_intervals_px=(FiniteInterval(10., 42.),),
+                      full_interval_px=FiniteInterval(11., 38.))
+        before = Record(trace_coordinates_px=(1,), trace_position_intervals_px=(FiniteInterval(1., 4.),),
+                        full_interval_px=FiniteInterval(-2., 6.))
+        context = Record(competition=Record(best=Record(direct_bindings=(peak,)),
+                                            runner_up=Record(direct_bindings=(before,))))
+        self.assertEqual(projected_transverse(self.scan(), context), FiniteInterval(-2., 42.))
+        before.trace_position_intervals_px = ()
+        self.assertIsNone(projected_transverse(self.scan(), context))
+
+    def test_walls_raw_peaks_source_domain_and_both_canonical_axes_are_binding(self):
+        scan = self.scan()
+        band = scan.intervals[0][1]
+        crossings = tuple(StockCrossing(FiniteInterval(a, a+30.), FiniteInterval(a+6., a+24.), band, 3)
+                          for a in (0., 130., 260., 390.))
+        scan = replace(scan, crossings=crossings, original_positions=((scan.scanner_edge, FiniteInterval(545., 551.)),))
+        with self.assertRaises(ValueError):
+            replace(scan, crossings=crossings[:-1])
+        with self.assertRaises(ValueError):
+            replace(scan, original_positions=scan.original_positions * 2)
+        fixed = object()
+        placement = Record(width_axis=scan.width_axis, lane_id=scan.lane_id, placement_id="fit",
+            source_scan_geometry=Record(fixed_output_size=fixed), sequence_fit=Record(template=Record(direction=1, count=4)))
+        originals = tuple(Record(lane_ordinal=i, fixed_size=fixed, source_authority_supported=True,
+            source_extent=Record(width=580, height=41), sampling_authority_box=Box(0, 0, 580, 41),
+            native_compartment_protection=None, balanced_review_width=False, saturation_facts=(), compartment_window=None,
+            sequence_direction=1, width_axis=scan.width_axis, enclosing_support_aperture_risk=None,
+            envelope=Record(placement_id="fit", lane_id=scan.lane_id, canonical_source_footprint=((x+4., 2.),)),
+            mandatory_source_footprint=((x, 1.), (x+150., 39.), (x+150., 1.)))
+            for i, x in enumerate((0., 130., 260., 390.), 1))
+        guard = StripMemberProtection(scan, (*scan.chambers[:-1], FiniteInterval(390., 551.)),
+            tuple(row.mandatory_source_footprint for row in originals), transverse=band)
+        self.assertTrue(projected_originals(scan, placement, originals, guard.intervals))
+        self.assertFalse(replace(guard, original_lengths=scan.chambers).intervals)
+        self.assertFalse(replace(guard, transverse=FiniteInterval(1., 40.)).intervals)
+        self.assertFalse(replace(guard, original_lengths=(FiniteInterval(1., 160.), *scan.chambers[1:])).intervals)
+        for point in ((161., 2.), (4., 40.1)):
+            originals[0].envelope.canonical_source_footprint = (point,)
+            self.assertFalse(projected_originals(scan, placement, originals, guard.intervals))
+        originals[0].envelope.canonical_source_footprint = ((4., 2.),)
+        originals[0].mandatory_source_footprint = ((-.6, 3.),)
+        self.assertFalse(projected_originals(scan, placement, originals, guard.intervals))
+
     def test_wall_core_preserves_two_guards_and_stays_in_the_original_read(self):
         b = Box(12, 102, 19, 127)
         self.assertEqual(_core(b, 100, False, 30, 6, 3), Box(12, 112, 19, 115))

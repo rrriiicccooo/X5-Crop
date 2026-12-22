@@ -8,6 +8,7 @@ from .native_exterior_strip import ExteriorStripProtection
 from .native_profile_scan import ProfileScanProtection
 from .native_profile_surround import SurroundProtection
 from .native_profile_tail import TailScanProtection
+from .native_projected_scan import ProjectedScanProtection
 from .native_strip_scan import StripScanProtection
 from .native_tapered_scan import TaperedScanProtection
 from .output_model import OutputBoundaryUse
@@ -34,6 +35,8 @@ def strip_scan(divider):
         read = optical.profile_stock.scan
         if read is not None and read.tail is not None:
             return read.tail.protection
+    if read is None and has_projected_scan(divider) and optical.projected_scan.protection.crossings:
+        return optical.projected_scan.protection
     return None if read is None else read.protection
 
 
@@ -87,8 +90,6 @@ def is_enclosing_strip(scan):
 
 
 def has_projected_scan(divider):
-    from .native_projected_scan import ProjectedScanProtection
-
     optical = getattr(divider, 'connected_optical', None)
     scan = getattr(getattr(optical, 'projected_scan', None), 'protection', None)
     return (isinstance(scan, ProjectedScanProtection) and not divider.partition.unassigned
@@ -124,6 +125,13 @@ def strip_witnesses_covered(scan, divider):
                 contains(i, divider.roles.original_witnesses[item.witness_index][0])
                 for i in item.intersected_ordinals):
             return False
+    if isinstance(scan, ProjectedScanProtection):
+        from .native_projected_scan import _all_inside
+
+        texture = divider.connected_optical.paired_texture
+        return (scan == divider.connected_optical.projected_scan.protection and bool(scan.crossings)
+                and scan.crossings == texture.projected_band.crossings
+                and _all_inside(scan.intervals, divider.roles, texture, scan.cut_indices))
     if isinstance(scan, TaperedScanProtection):
         stock = divider.connected_optical.tapered_stock
         return (stock is not None and stock.face_order is not None
@@ -147,6 +155,11 @@ def strip_work(history, context, scan):
     vertices = sum(len(b.line_evidence.physical_line_region.vertices) for b in bound
                    if b.line_evidence and b.line_evidence.physical_line_region)
     roles = len(history[-1].role_bindings)
+    if isinstance(scan, ProjectedScanProtection):
+        rays = sum(len(b.trace_coordinates_px) for f in (context.competition.best, context.competition.runner_up)
+                   if f for b in f.direct_bindings)
+        return (4096+32*len(scan.original_positions)+64*roles*len(history)+128*len(bound)
+                +32*vertices+32*rays+64*len(context.membership_scope_states))
     if is_enclosing_strip(scan) or isinstance(scan, (TailScanProtection, SurroundProtection, TaperedScanProtection)):
         dense = sum(len(b.line_evidence.sequence_connection_constraint.trace_coordinates_px)
                     for b in bound if b.line_evidence and b.line_evidence.sequence_connection_constraint)
@@ -369,6 +382,10 @@ def _tapered_supports(scan, phase, context, width):
 
 
 def strip_supports(scan, phase, context, width):
+    if isinstance(scan, ProjectedScanProtection):
+        from .template_projected_output import projected_supports
+
+        return projected_supports(scan, phase, context, width)
     if isinstance(scan, (TailScanProtection, SurroundProtection)):
         return _opposed_supports(scan, phase, context, width)
     if is_enclosing_strip(scan):
@@ -394,6 +411,10 @@ def strip_supports(scan, phase, context, width):
 
 
 def strip_history_protection(scan, history, refuted, propagation, phase, width, association):
+    if isinstance(scan, ProjectedScanProtection):
+        from .template_projected_output import projected_history
+
+        return (() if refuted else projected_history(scan, history)), ()
     local = (local_coordinate_proofs(history, propagation, phase, width, association)
              if isinstance(scan, TaperedScanProtection) else ())
     if local:
@@ -545,7 +566,7 @@ def enclosing_obligations(scan, placement, originals):
 
 def strip_output_source(scan, source):
     """Consume one independently measured H. Neither recorded Cross pair measures it."""
-    if not isinstance(scan, TaperedScanProtection):
+    if not isinstance(scan, (TaperedScanProtection, ProjectedScanProtection)):
         return source
     from .source_geometry import SourceScanGeometry
 
@@ -556,14 +577,14 @@ def strip_output_source(scan, source):
 
 def strip_original_placement(scan, placement, context):
     """Keep the pre-measurement size for replay of both original projections."""
-    if not isinstance(scan, TaperedScanProtection):
+    if not isinstance(scan, (TaperedScanProtection, ProjectedScanProtection)):
         return placement
     return replace(placement, source_scan_geometry=context.output_source_geometry)
 
 
-def measured_strip_windows(scan, placement, originals, *, replay_source=None):
-    """Re-window existing polygons, without recomputing or dropping a single vertex."""
-    if not isinstance(scan, TaperedScanProtection):
+def measured_strip_windows(scan, placement, originals, *, replay_source=None, intervals=()):
+    """Rebuild candidate windows with the independent measured height, preserving both parent projections."""
+    if not isinstance(scan, (TaperedScanProtection, ProjectedScanProtection)):
         return placement, originals
     from .template_output import _fixed_source_window, template_direct_use_budget_assessment
 
@@ -582,6 +603,12 @@ def measured_strip_windows(scan, placement, originals, *, replay_source=None):
             raise ValueError("strip replay changed the measured source geometry")
         source = replay_source
     measured = replace(placement, source_scan_geometry=source)
+    if isinstance(scan, ProjectedScanProtection):
+        from .template_projected_output import condition_projected_rows
+
+        rows = condition_projected_rows(scan, placement, originals, measured, intervals)
+        budgets = tuple(template_direct_use_budget_assessment(measured, row) for row in rows)
+        return measured, rows if scan.preserves_originals(measured, rows, budgets) else ()
     rows = []
     for frame, row in zip(measured.frames, originals, strict=True):
         requested, required, facts = _fixed_source_window(measured, frame, row.mandatory_source_footprint,
@@ -592,7 +619,28 @@ def measured_strip_windows(scan, placement, originals, *, replay_source=None):
     return measured, tuple(rows) if scan.preserves_originals(measured, rows, budgets) else ()
 
 
-def alternative_obligations(scan, placement, originals, context):
+def covered_strip_rows(scan, measured, resized, intervals):
+    from .native_compartment_output import _cover_measured_intervals
+
+    if not intervals or not resized:
+        return ()
+    if isinstance(scan, ProjectedScanProtection):
+        return resized
+    return _cover_measured_intervals(measured, resized, intervals)
+
+
+def strip_prior_supported(scan, placement, originals, budgets, intervals):
+    if isinstance(scan, ProjectedScanProtection):
+        from .template_projected_output import projected_originals
+
+        return (len(budgets) == len(originals)
+                and all(row.geometry_id == budget.geometry_id and row.envelope.boundary_use == budget.boundary_use
+                        for row, budget in zip(originals, budgets, strict=True))
+                and projected_originals(scan, placement, originals, intervals))
+    return scan.preserves_originals(placement, originals, budgets)
+
+
+def alternative_obligations(scan, placement, originals, context, *, intervals=()):
     """Reproject the other recorded pair without changing either original H or W."""
     from .template_output import (
         _output_footprint_from_geometry, joint_placement_envelope, template_direct_use_budget_assessment,
@@ -620,21 +668,24 @@ def alternative_obligations(scan, placement, originals, context):
         source_extent=row.source_extent, authority=row.sampling_authority_box,
         authority_profile_id=row.authority_profile_id) for frame, row in zip(alternate.frames, originals, strict=True))
     budgets = tuple(template_direct_use_budget_assessment(alternate, row) for row in rows)
-    if (not scan.preserves_originals(alternate, rows, budgets)
-            or not measured_strip_windows(scan, alternate, rows)[1]):
+    if (not strip_prior_supported(scan, alternate, rows, budgets, intervals)
+            or not measured_strip_windows(scan, alternate, rows, intervals=intervals)[1]):
         return ()
     return tuple(row.mandatory_source_footprint for row in rows)
 
 
 @dataclass(frozen=True, slots=True)
 class StripMemberProtection:
-    scan: StripScanProtection | ExteriorStripProtection | ProfileScanProtection | TailScanProtection | SurroundProtection | TaperedScanProtection
+    scan: StripScanProtection | ExteriorStripProtection | ProfileScanProtection | TailScanProtection | SurroundProtection | TaperedScanProtection | ProjectedScanProtection
     original_lengths: tuple[FiniteInterval, ...]
     alternate_mandatory: tuple[tuple[tuple[float, float], ...], ...]
     enclosing_mandatory: tuple[tuple[tuple[float, float], ...], ...] = ()
     local_coordinates: tuple[LocalCoordinateProof, ...] = ()
+    transverse: FiniteInterval | None = None
 
     def __post_init__(self):
+        if self.transverse is not None and not isinstance(self.scan, ProjectedScanProtection):
+            raise ValueError("only the closed projected scan registers all transverse peaks")
         if self.local_coordinates and (not isinstance(self.scan, TaperedScanProtection)
                 or tuple(p.role_index for p in self.local_coordinates)
                    != tuple(sorted({p.role_index for p in self.local_coordinates}))
@@ -650,6 +701,17 @@ class StripMemberProtection:
         if ((self.alternate_mandatory if exterior else self.enclosing_mandatory)
                 or not len(self.original_lengths) == len(obligations) == len(self.scan.intervals)):
             return ()
+        if isinstance(self.scan, ProjectedScanProtection):
+            band = self.scan.intervals[0][1]
+            terminal = dict(self.scan.original_positions).get(self.scan.scanner_edge)
+            if (self.transverse is None or not self.scan.crossings or any(not points for points in obligations)
+                    or terminal is None or terminal.maximum > self.original_lengths[-1].maximum
+                    or terminal.minimum < self.original_lengths[-1].minimum
+                    or self.transverse.minimum > band.minimum or self.transverse.maximum < band.maximum
+                    or any(x.minimum > cell.minimum or x.maximum < cell.maximum
+                           for x, cell in zip(self.original_lengths, self.scan.chambers, strict=True))):
+                return ()
+            return tuple((x, self.transverse) for x in self.original_lengths)
         for (x, y), history, points in zip(self.scan.intervals, self.original_lengths,
                                           obligations, strict=True):
             if not points or not history.minimum <= x.minimum < x.maximum <= history.maximum:

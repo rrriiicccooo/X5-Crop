@@ -160,6 +160,10 @@ gap in both neighboring frames.
 If the Review suggestion lacks enough margin and the full scan extent is verified, X5 Crop checks all
 remaining layouts and inspects the pixels next to each gap. The strip stays in Review unless one set of
 fixed crops can protect the photos in every remaining layout.
+When X5 Crop confirms the scan edges and finds continuous film base at the leader and in every gap,
+it can protect the entire visible strip even if the top and bottom edges are uncertain. It writes the
+full set of TIFFs only when the same fixed crops cover the measured edges and tilted corners in every
+remaining layout.
 When a gap narrows and disappears, X5 Crop checks the film base and both photos where the gap is still
 visible. It can then rule out layouts that swap the end of one photo with the start of the next.
 It also checks for continuous film base at both ends to avoid mistaking the scanner background for a photo edge.

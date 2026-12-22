@@ -161,6 +161,10 @@ class NativeMemberReviewReportingContractTest(unittest.TestCase):
         expected = build_native_member_review(completed, source_output_count=3)
         self.assertEqual(build_native_member_review_from_parents(unfinished, source_output_count=3,
             independent=None, sized=None), expected)
+        completed.placement_competition.common_phase_output = object()
+        both = build_native_member_review(completed, source_output_count=3)
+        self.assertEqual(both.work.plan.prior_retained_proposal_count, 3)
+        self.assertEqual(expected.work.plan.prior_retained_proposal_count, 2)
 
     def test_post_gate_materializes_only_the_initial_and_final_typed_lane(self):
         from x5crop.detection.photo_geometry.template_runtime_model import TemplateLaneReconstruction

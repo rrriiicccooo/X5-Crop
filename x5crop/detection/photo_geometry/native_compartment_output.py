@@ -183,10 +183,22 @@ def cover_optical_compartments(placement, outputs, protection):
     return _cover_measured_intervals(placement, outputs, intervals)
 
 
-def _cover_measured_intervals(placement, outputs, intervals):
+def _measured_row(placement, frame, original, mandatory, *, measured_size=None):
     from .output_model import BoundaryProtectionFact
     from .template_output import _canonical_boundaries, _expansion_px, _fixed_source_window
 
+    requested, required, saturation = _fixed_source_window(placement, frame, mandatory, original.source_extent,
+                                                          original.sampling_authority_box)
+    boundaries = _canonical_boundaries(frame)
+    protections = tuple(BoundaryProtectionFact(fact.role, fact.measurement_expansion_px,
+        fact.local_boundary_residual_px, _expansion_px(boundaries[fact.role], mandatory))
+        for fact in original.boundary_protections)
+    return replace(original, native_compartment_protection=None, fixed_size=measured_size or original.fixed_size,
+        mandatory_source_footprint=mandatory, requested_source_footprint=requested,
+        required_source_footprint=required, saturation_facts=saturation, boundary_protections=protections)
+
+
+def _cover_measured_intervals(placement, outputs, intervals):
     axis_index = int(placement.width_axis == BoundaryAxis.Y)
     extent = outputs[0].source_extent
     shape = (extent.width, extent.height) if axis_index == 0 else (extent.height, extent.width)
@@ -214,15 +226,7 @@ def _cover_measured_intervals(placement, outputs, intervals):
                 corners.append((point[0], value) if axis_index else (value, point[1]))
             parent = (*parent, *corners)
         mandatory = convex_hull((*parent, *rectangle))
-        requested, required, saturation = _fixed_source_window(placement, frame, mandatory, extent,
-                                                              original.sampling_authority_box)
-        boundaries = _canonical_boundaries(frame)
-        protections = tuple(BoundaryProtectionFact(fact.role, fact.measurement_expansion_px,
-            fact.local_boundary_residual_px, _expansion_px(boundaries[fact.role], mandatory))
-            for fact in original.boundary_protections)
-        rebuilt.append(replace(original, native_compartment_protection=None,
-            mandatory_source_footprint=mandatory, requested_source_footprint=requested,
-            required_source_footprint=required, saturation_facts=saturation, boundary_protections=protections))
+        rebuilt.append(_measured_row(placement, frame, original, mandatory))
     return tuple(rebuilt)
 
 

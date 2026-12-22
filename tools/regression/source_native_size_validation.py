@@ -219,7 +219,8 @@ def validate_source_native_size_context(lane, production, prepared, *, source_ou
     original=SimpleNamespace(
         photo_frame_cross=batch,photo_frame_output_attempt=attempt,
         common_h_output=lane['common_h_output'],prepared=prepared,
-        placement_competition=SimpleNamespace(placements=placements),
+        placement_competition=SimpleNamespace(placements=placements,
+            common_phase_output=production.get('common_phase_selection')),
         alternative_placement_proposals=tuple(SimpleNamespace(placement_id=item['placement_id'])
             for item in lane['alternative_placement_proposals']),
         placement_proposal=SimpleNamespace(placement_id=proposal['placement_id'],
