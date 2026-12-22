@@ -25,6 +25,7 @@ from .native_strip_registration import paired_stock_probes
 from .native_tapered_faces import TaperedFaceRead, measure_tapered_faces
 from .native_tapered_scan import TaperedScanRead, measure_tapered_scan
 from .native_tapered_terminal import StockEndRead, measure_stock_ends
+from .native_wall_continuation import WallContinuation, measure_wall_continuations
 from .native_wall_scene import WallSceneRead
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis, SeparatorBandMeasurementBasis as Band
 from .robust_line_fit import intersect_physical_line_regions, physical_line_region_intersection_work_bound
@@ -90,12 +91,18 @@ class TaperedStockRead:
     paired_advance: PairedAdvance | None = None
     closing_rim: NativeRimHeightRead | None = None
     closing_advance: ClosingAdvance | None = None
+    wall_continuations: tuple[WallContinuation, ...] = ()
 
     def __post_init__(self):
         n = len(self.gap.cores)+2
         local, broad, short = self.kernels
         sites = tuple(r for row in (*self.chains, *self.flanks) for r in row)
         closing = self.gap.closing is not None
+        if self.wall_continuations and (not closing or not self.closing_rim or self.closing_rim.measured_height_px is None
+                or len({(r.role_index+1)//2 for r in self.wall_continuations}) != len(self.wall_continuations)
+                or any(not 0 < r.role_index < 2*n-1 or (r.role_index+1)//2 == self.gap.ordinal
+                       for r in self.wall_continuations)):
+            raise ValueError("a continuation requires a distinct through wall with the original measured order")
         advance = self.closing_advance
         if advance is not None and (not closing or not self.closing_rim or self.closing_rim.measured_height_px is None
                 or advance.slot+1 != self.gap.ordinal or advance.band_ids[1:] != self.gap.band_ids
@@ -152,6 +159,11 @@ class TaperedStockRead:
                         or scan.shared != self.gap.shared or scan.partial_ordinal != self.gap.ordinal
                         or scan.guard != local//2 or len(scan.intervals) != n)):
                 raise ValueError("connected scan lost the original height, terminals or shared protection")
+
+    @property
+    def continued_faces(self):
+        return tuple((r.role_index, r.edge_id, r.partner_id, r.face_id)
+                     for r in self.wall_continuations if r.face_id is not None)
 
     @property
     def end_faces(self):
@@ -444,8 +456,11 @@ def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap,
             spectra=planes[1:], partial_gap=gap, closing_cells=cells)
         advance = None if rim is None or rim.measured_height_px is None else measure_closing_advance(
             shape, query, gap, bands, edges, raw, work)
+        continuations = () if rim is None or rim.measured_height_px is None or template.direction != 1 else (
+            measure_wall_continuations(source, shape, query, gap, walls, blocks, kernels, bands, edges,
+                                       raw, measurements, work, None if replay is None else replay.wall_continuations))
         return TaperedStockRead(gap, samples, chains, anchors, kernels, later, (), None,
-                                 closing_rim=rim, closing_advance=advance)
+                                 closing_rim=rim, closing_advance=advance, wall_continuations=continuations)
     start = gap.cores[0][0]-width*(1+int(gap.ordinal == 1))
     stop = gap.cores[-1][1]+width*(1+int(gap.ordinal == count-1))
     step = (stop-start)/(count-1)

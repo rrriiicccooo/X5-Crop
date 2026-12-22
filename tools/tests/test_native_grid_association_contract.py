@@ -420,6 +420,38 @@ def _typed_source(
 
 
 class NativeGridAssociationContractTests(unittest.TestCase):
+    def test_bracketed_unobserved_frame_retains_both_full_native_departures(self):
+        phase = _two_relation_phase()
+        original = phase.best
+        bindings = list(original.role_bindings)
+        for i in (1, 4):
+            x = bindings[i].canonical_position_px
+            bindings[i] = replace(bindings[i], full_position_interval_px=FiniteInterval(x-3, x+4))
+        direct = phase.direct_role_binding_authority
+        complete = replace(direct, facts=tuple(replace(f, trace_coordinates_px=(1, 4, 7)) for f in direct.facts))
+        phase = replace(phase, best=replace(original, role_bindings=tuple(bindings)),
+                        direct_role_binding_authority=complete)
+        proof = native.assess_native_grid_association(phase)
+        self.assertTrue(proof.matches_inputs(phase, None))
+        self.assertEqual(proof.state, EvidenceState.SUPPORTED)
+        self.assertEqual(proof.lp_solve_count, 2)
+        a, b = proof.facts
+        for fact in (a, b):
+            projection = fact.stock_projection
+            model = projection.model_gap_px
+            self.assertEqual(fact.signed_gap_interval_px, FiniteInterval(model.minimum-7, model.maximum+7))
+            self.assertTrue(model.contains(projection.model_representative_px, epsilon=1e-7))
+            with self.assertRaises(ValueError):
+                replace(projection, response_px=FiniteInterval.exact(projection.response_px.center)).envelope(
+                    fact.end, fact.next_start)
+        with self.assertRaises(ValueError):
+            replace(proof, facts=(a, replace(b, stock_projection=None)))
+        changed = replace(complete, facts=tuple(replace(f, trace_coordinates_px=(1, 4, 8))
+            if f.role_index == 4 else f for f in complete.facts))
+        different = replace(phase, direct_role_binding_authority=changed)
+        self.assertFalse(proof.matches_inputs(different, None))
+        self.assertFalse(any(f.stock_projection for f in native.assess_native_grid_association(different).facts))
+
     def test_observed_terminal_residual_keeps_both_model_and_native_representatives(self):
         grid = native.NativeGridBoundaryBasis.GRID
         inferred = native.NativeGridBoundaryBasis.ANCHOR_GRID_WIDTH

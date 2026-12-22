@@ -73,7 +73,7 @@ class NativeGridBoundarySource:
 
 @dataclass(frozen=True)
 class StockGridProjection:
-    """Retain the original joint projection and the independently read terminal response."""
+    """Retain the original joint projection and the independently measured native response."""
     model_gap_px: FiniteInterval
     model_representative_px: float
     response_px: FiniteInterval
@@ -89,14 +89,17 @@ class StockGridProjection:
                 and span.maximum >= self.response_px.maximum-_EPSILON)
 
     def envelope(self, end, start):
-        low = end.basis == NativeGridBoundaryBasis.ANCHOR_GRID_WIDTH
+        allowed = (NativeGridBoundaryBasis.ANCHOR_GRID_WIDTH, NativeGridBoundaryBasis.NATIVE_ANCHOR)
+        low = end.basis in allowed
         anchor, neighbour = (end, start) if low else (start, end)
         full, response = anchor.native_full_interval_px, self.response_px
-        if (anchor.basis != NativeGridBoundaryBasis.ANCHOR_GRID_WIDTH
+        if (anchor.basis not in allowed
                 or neighbour.basis != NativeGridBoundaryBasis.GRID
+                or anchor.basis == NativeGridBoundaryBasis.NATIVE_ANCHOR and (
+                    response != full or self.paired_advance is not None or self.paired_anchor_px is not None)
                 or not math.isfinite(self.model_representative_px)
                 or not full.minimum <= response.minimum <= response.maximum <= full.maximum):
-            raise ValueError("stock residual requires the original anchor and its opposite Grid neighbour")
+            raise ValueError("stock residual requires the original anchor and its Grid neighbour")
         if self.paired_advance is not None or self.paired_anchor_px is not None:
             paired, span = self.paired_advance, self.paired_anchor_px
             if (paired is None or span is None or not low or end.role_index != 1
@@ -140,7 +143,7 @@ class NativeGridGapFact:
         interval = self.signed_gap_interval_px
         stock = self.stock_projection
         if stock is not None and (not authorized or interval != stock.envelope(self.end, self.next_start)):
-            raise ValueError("terminal gap lost the original model or the measured response")
+            raise ValueError("native gap lost the original model or the measured response")
         state = EvidenceState.UNAVAILABLE
         if authorized:
             if self.joint_system_feasible is False or interval is not None and interval.maximum < -_EPSILON:
@@ -237,6 +240,13 @@ class NativeGridAssociationProof:
             raise ValueError("native/Grid contact changed its registered terminal")
         for fact in self.facts:
             for source in (fact.end, fact.next_start):
+                if source.basis == NativeGridBoundaryBasis.NATIVE_ANCHOR and fact.stock_projection is not None:
+                    other = fact.relation_ordinal + (1 if source == fact.end else -1)
+                    peer = next((f for f in self.facts if f.relation_ordinal == other), None)
+                    if (peer is None or peer.stock_projection is None
+                            or (peer.next_start if source == fact.end else peer.end).basis
+                            != NativeGridBoundaryBasis.NATIVE_ANCHOR):
+                        raise ValueError("a measured interior Grid gap lost its opposite bracket")
                 if source.basis != NativeGridBoundaryBasis.ANCHOR_GRID_WIDTH or not fact.joint_system_feasible:
                     continue
                 contact = next((span for i, identity, span in self.stock_contacts
@@ -287,6 +297,26 @@ class NativeGridAssociationProof:
     def matches_inputs(self, phase, source_frame_width_authority) -> bool:
         if phase.best is None:
             raise ValueError("native/Grid proof requires its own fit")
+        if self.variable_count:
+            direct = phase.direct_role_binding_authority
+            fit = phase.best
+            brackets = _bracketed_native_roles(fit, native_grid_relation_ordinals(fit),
+                {} if direct is None else {f.role_index: f for f in direct.facts})
+            for f in self.facts:
+                if not f.joint_system_feasible:
+                    continue
+                for source in (f.end, f.next_start):
+                    if source.basis != NativeGridBoundaryBasis.NATIVE_ANCHOR:
+                        continue
+                    if (source.role_index in brackets) != (f.stock_projection is not None):
+                        return False
+                    if f.stock_projection is not None:
+                        model = fit.model_role_positions_px
+                        expected = fit.template.direction*(model[f.next_start.role_index]-model[f.end.role_index])
+                        if (f.stock_projection.model_representative_px != expected
+                                or source.observation_id != fit.role_bindings[source.role_index].observation_id
+                                or source.native_full_interval_px != fit.role_bindings[source.role_index].full_position_interval_px):
+                            return False
         width = source_frame_width_authority
         return self.input_fingerprint == _input_fingerprint(
             phase, width, self.native_compartment_bounds, self.terminal_width,
@@ -315,7 +345,9 @@ def _input_fingerprint(phase, width, compartment_bounds, terminal_width, global_
         global_authority,
         None if grid is None else (grid.state, grid.prior_id, grid.phase_anchor_role_indices,
             grid.phase_anchor_observation_ids, grid.inferred_adjacency_ordinals, grid.unobserved_frame_ordinals),
-        None if direct is None else tuple((f.role_index, f.observation_id, f.state, f.bases) for f in direct.facts),
+        None if direct is None else tuple((f.role_index, f.observation_id, f.state, f.bases,
+            f.independent_support_region_count, f.trace_coordinates_px, f.width_excluded_material_conflict_ids)
+            for f in direct.facts),
         None if inference is None else (inference.state, inference.inferred_role_indices,
             inference.width_px, inference.canonical_width_px, inference.observation_ids),
         None if width is None else (width.state, width.width_px, width.canonical_width_px,
@@ -471,6 +503,39 @@ def _independent_native_system(phase, anchors, facts_by_role, compartment_bounds
             native_expressions, native_ids, tuple(constraints))
 
 
+def _bracketed_native_roles(fit, ordinals, facts):
+    """One wholly unobserved interior frame between two original full-height anchors."""
+    from .model import SPATIAL_SUPPORT_REGION_COUNT
+    from .template_direct_role_authority import DirectRoleAuthorityBasis
+
+    nominal = fit.calibrated_nominal_grid_fit_state
+    if nominal is None:
+        return set()
+    anchors = set(nominal.phase_anchor_role_indices)
+    result = set()
+    for before, after in zip(ordinals, ordinals[1:]):
+        if after != before+1 or any(fit.role_bindings[2*before:2*after]):
+            continue
+        pair = (2*before-1, 2*after)
+        for i in pair:
+            fact, binding = facts.get(i), fit.role_bindings[i]
+            if (i not in anchors or binding is None or binding.use != SequenceBindingUse.PHASE_ANCHOR
+                    or fact is None or fact.observation_id != binding.observation_id
+                    or not fact.has_width_independent_coordinate_authority
+                    or fact.bases != (DirectRoleAuthorityBasis.SOURCE_WIDE_EDGE,)
+                    or fact.independent_support_region_count != SPATIAL_SUPPORT_REGION_COUNT
+                    or not fact.trace_coordinates_px
+                    or not binding.full_position_interval_px.contains(fit.model_role_positions_px[i], epsilon=_EPSILON)
+                    or not binding.full_position_interval_px.contains(binding.canonical_position_px, epsilon=_EPSILON)):
+                break
+        else:
+            left, right = (facts[i] for i in pair)
+            if (left.observation_id != right.observation_id and left.evidence_group_id != right.evidence_group_id
+                    and left.trace_coordinates_px == right.trace_coordinates_px):
+                result.update(pair)
+    return result
+
+
 def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_authority=None, *,
                                    compartment_bounds=(), terminal_width=None, stock_context=None):
     """Project a conservative actual gap without assuming its desired sign."""
@@ -496,6 +561,7 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
     global_authority = _qualified_global(phase)
     grid_authorized, grid_failure, unqualified_anchors, uncompiled_anchors = _grid_qualification(
         phase, global_authority, facts_by_role, contacts)
+    brackets = _bracketed_native_roles(fit, ordinals, facts_by_role) if grid_authorized else set()
     unqualified_native = tuple(i for i, b in enumerate(fit.role_bindings) if b is not None
         and (i not in facts_by_role or facts_by_role[i].observation_id != b.observation_id
              or not (facts_by_role[i].has_unconditional_coordinate_authority or i in contacts)))
@@ -622,6 +688,14 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
                 # the existing joint-projection arithmetic tolerance.
                 bounds = FiniteInterval(min(minimum, maximum), max(minimum, maximum))
         projection = None
+        if bounds is not None and (end.role_index in brackets or start.role_index in brackets):
+            # A nominal role is constrained to M, but need not coincide
+            # with the measured edge. Both are in M. Retain all of G and
+            # all signed departures M-M, without adding an anchor or rank.
+            anchor = end if end.role_index in brackets else start
+            model = direction*(fit.model_role_positions_px[start.role_index]-fit.model_role_positions_px[end.role_index])
+            projection = StockGridProjection(bounds, model, anchor.native_full_interval_px)
+            bounds = projection.envelope(end, start)
         if bounds is not None and contacts:
             for source in (end, start):
                 if (source.basis == NativeGridBoundaryBasis.ANCHOR_GRID_WIDTH

@@ -432,6 +432,7 @@ class DividerOrdinalMeasurement:
             if (self.roles != NativeOrdinalRoleEvidence(1, self.partition.compartments,
                     self.roles.original_witnesses, self.roles.original_scene_parents, self.roles.raw_position_records,
                     allow_scene_role_refutation=False, tapered_face_order=tapered.face_order,
+                    wide_stock_faces=tapered.continued_faces,
                     profile_scene_faces=tapered.scene_tips(self.partition, self.connected_optical.bounded_scene_read.shared_wall_cells),
                     stock_end_faces=tapered.end_faces,
                     clear_wall_traces=clear_wall_traces(self.connected_optical.bounded_scene_read, self.partition,
@@ -560,7 +561,8 @@ class DividerOrdinalMeasurement:
                          if face.common_cuts and not face.transverse_radius) != self.roles.paired_stock_faces
                 or tuple((face.role_index, face.edge_id, face.partner_id, face.face_id)
                          for face in self.stock_faces
-                         if len(face.common_cuts) == 1 and face.transverse_radius) != self.roles.wide_stock_faces):
+                         if len(face.common_cuts) == 1 and face.transverse_radius)
+                   + (() if tapered is None else tapered.continued_faces) != self.roles.wide_stock_faces):
             raise ValueError("divider roles lost their independent original stock faces")
         if (not self.source_id or not self.lane_id or not self.query_id
                 or not isinstance(self.width_axis, BoundaryAxis)
