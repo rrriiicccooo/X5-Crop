@@ -138,7 +138,7 @@ from .template_member_refutation import PhaseMemberPhysicalRefutation, phase_mem
 from .native_stripe_width import StripeSceneConflict, refute_stripe_start, stripe_window_contains_proof
 from .native_interior_pair_conflict import (
     InteriorGapConflict, InteriorPairConflict, covers_interior_pair, pair_scratch, refute_interior_pair,
-    TransverseCellConflict, TransverseContactConflict, refute_strip_departure, refute_transverse_cell,
+    InteriorProfileConflict, TransverseCellConflict, TransverseContactConflict, refute_strip_departure, refute_transverse_cell,
 )
 from .native_reserved_role import ReservedRoleConflict, refute_reserved_role
 from .native_tapered_faces import ReversedFaceConflict, refute_reversed_face
@@ -619,7 +619,7 @@ def _member_retained_bytes(proof, role_count):
         + sum(1024 + 64 * len(item.anchor_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, (GuardedUnboundRoleRefutation, InteriorPairConflict)))
         + sum(2048 for item in proof.compartment_role_conflicts
-              if isinstance(item, (InteriorGapConflict, TransverseCellConflict, TransverseContactConflict,
+              if isinstance(item, (InteriorGapConflict, InteriorProfileConflict, TransverseCellConflict, TransverseContactConflict,
                                    RegisteredEntryConflict, ReversedFaceConflict)))
         + sum(1024 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, (GuardedBoundRoleRefutation, PartitionAnchorConflict, AggregateStockConflict)))
@@ -1080,7 +1080,7 @@ class PhaseMemberOutputProof:
                                       | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict
                                       | DividerSpanConflict | PartitionAnchorConflict | PartitionReferenceConflict
                                       | StripeSceneConflict | ReservedRoleConflict | InteriorPairConflict | RegisteredEntryConflict
-                                      | InteriorGapConflict | TransverseCellConflict | TransverseContactConflict
+                                      | InteriorGapConflict | InteriorProfileConflict | TransverseCellConflict | TransverseContactConflict
                                       | ReversedFaceConflict | AggregateStockConflict, ...] = ()
     refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                 | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation | RetiredSceneEnd, ...] = ()
@@ -3156,6 +3156,13 @@ class CommonPhaseOutput:
 
 
 def _contained_ordinal_witness_counts(proof, evidence):
+    if any(isinstance(c, InteriorProfileConflict)
+           for m in proof.members for c in m.compartment_role_conflicts):
+        if (not isinstance(evidence, DividerOrdinalMeasurement) or evidence.connected_optical is None
+                or evidence.connected_optical.interior_order is None
+                or evidence.width_evidence is None
+                or proof.source_size_proof.measured_compartment_width != evidence.width_evidence):
+            return None
     if any(isinstance(c, (ReversedFaceConflict, AggregateStockConflict))
            for m in proof.members for c in m.compartment_role_conflicts):
         if (not isinstance(evidence, DividerOrdinalMeasurement) or evidence.connected_optical is None

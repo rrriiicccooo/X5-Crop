@@ -12,6 +12,7 @@ from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, replace
 from hashlib import sha256
 import math
+import re
 import struct
 
 import numpy as np
@@ -19,15 +20,15 @@ import numpy as np
 from ...domain import FiniteInterval, WorkspaceExtent
 from .measurement_model import PhotoBoundaryMeasurementField
 from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
-from .registered_measurement import _slice_trace_measurement
 from .registered_transition_measurement import (
-    TraceMeasurement, TracePeakSignals, measure_trace_rows, measured_transition_peak_geometry, transition_peak_support,
+    TracePeakSignals, measure_trace_rows, measured_transition_peak_geometry, transition_peak_support,
     PEAK_LOCALIZATION_PROMINENCE_FRACTION,
 )
 from .transition_peak_source import TransitionPeakTraceSource
 
 
 _PEAK_RECORD = struct.Struct("<q6db7x")
+_LOWER_HEX = re.compile("[0-9a-f]*")
 _PEAK_PADDING = bytes(7)
 _PEAK_HEX_SIZE = 2 * _PEAK_RECORD.size
 _LOCALIZATION_WIDTH = struct.Struct('<d')
@@ -204,7 +205,7 @@ class NativeTraceBridgePeak:
 def _validate_mask_hex(encoded, site_count):
     byte_count = (site_count + 7) // 8
     if (type(encoded) is not str or len(encoded) != 2 * byte_count
-            or encoded.strip("0123456789abcdef")):
+            or _LOWER_HEX.fullmatch(encoded) is None):
         raise ValueError("bridge mask must have the exact lowercase hexadecimal length")
     if site_count % 8 and int(encoded[-2:], 16) >> (site_count % 8):
         raise ValueError("bridge mask has nonzero little-endian padding bits")
@@ -250,7 +251,7 @@ class NativeTraceBridgeStrip:
                 raise ValueError('bridge connected signal leaves its gradient-tail envelope')
         del positive,negative,credible
         if (type(self.peak_records_hex) is not str
-                or self.peak_records_hex.strip("0123456789abcdef")
+                or _LOWER_HEX.fullmatch(self.peak_records_hex) is None
                 or type(self.peak_row_offsets) is not tuple or len(self.peak_row_offsets) != rows + 1
                 or any(type(i) is not int or i < 0 for i in self.peak_row_offsets)
                 or self.peak_row_offsets[0] != 0
@@ -258,7 +259,7 @@ class NativeTraceBridgeStrip:
                 or len(self.peak_records_hex) != _PEAK_HEX_SIZE * self.peak_row_offsets[-1]):
             raise ValueError("bridge strip must retain the complete packed peak table and every row offset")
         if (type(self.localization_widths_hex) is not str
-                or self.localization_widths_hex.strip('0123456789abcdef')
+                or _LOWER_HEX.fullmatch(self.localization_widths_hex) is None
                 or self.localization_widths_hex and len(self.localization_widths_hex) != 16*self.peak_row_offsets[-1]):
             raise ValueError('bridge localization widths changed their complete peak table')
         self._validate_packed_peaks(columns)
@@ -705,10 +706,10 @@ def _prepare(plans, maximum_temporary_bytes, response_source_plans=None):
     return tuple(sized), pixel_work, value_work, mask_work, required_peak, metadata, fits
 
 
-def _row(measured, index):
-    return TraceMeasurement(measured.coordinates, *(getattr(measured, name)[index] for name in (
-        "gradient_z", "tone_z", "texture_z", "signed_gradient", "left_tone", "right_tone",
-        "left_texture", "right_texture")), temporary_bytes=measured.temporary_bytes)
+def _row(measured, index, columns=slice(None)):
+    return TracePeakSignals(measured.coordinates[columns], measured.gradient_z[index, columns],
+                            measured.tone_z[index, columns], measured.texture_z[index, columns],
+                            measured.signed_gradient[index, columns])
 
 
 def _source(row, plan, trace):
@@ -740,8 +741,12 @@ def _strip(measured, block_start, start, stop, index, plan, sources, response_ca
     peak_records = bytearray()
     localization_widths = bytearray()
     row_offsets = [0]
+    # Rows in a normalized block share one coordinate vector. Hash the
+    # full originals upstream and slice only the four bridge responses.
+    columns = slice(measured.coordinates.searchsorted(left, side="left"),
+                    measured.coordinates.searchsorted(right-1, side="right"))
     for trace in range(start, stop):
-        view = _slice_trace_measurement(_row(measured, trace-block_start), plan.coordinate_interval_px)
+        view = _row(measured, trace-block_start, columns)
         if response_cache is not None:
             response_cache.capture(index,trace,view,sources.get(trace))
         gradient, secondary, group_support = transition_peak_support(view, SPEC)

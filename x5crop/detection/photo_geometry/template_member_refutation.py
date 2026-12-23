@@ -18,7 +18,7 @@ from .native_partition_anchor import AggregateStockConflict, PartitionAnchorConf
 from .native_reserved_role import ReservedRoleConflict
 from .native_registered_contacts import RegisteredEntryConflict
 from .native_interior_pair_conflict import (
-    InteriorGapConflict, InteriorPairConflict, TransverseCellConflict, TransverseContactConflict,
+    InteriorGapConflict, InteriorPairConflict, InteriorProfileConflict, TransverseCellConflict, TransverseContactConflict,
 )
 from .native_stripe_width import StripeSceneConflict
 from .native_tapered_faces import ReversedFaceConflict
@@ -41,7 +41,7 @@ class PhaseMemberPhysicalRefutation:
                                       | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict
                                       | DividerSpanConflict | PartitionAnchorConflict | PartitionReferenceConflict
                                       | StripeSceneConflict | ReservedRoleConflict | InteriorPairConflict | RegisteredEntryConflict
-                                      | InteriorGapConflict | TransverseCellConflict | TransverseContactConflict
+                                      | InteriorGapConflict | InteriorProfileConflict | TransverseCellConflict | TransverseContactConflict
                                       | ReversedFaceConflict | AggregateStockConflict, ...] = ()
 
     def __post_init__(self) -> None:
@@ -53,7 +53,7 @@ class PhaseMemberPhysicalRefutation:
                                              GuardedBoundRoleRefutation, PairedExteriorConflict, PairedInteriorWidthConflict,
                                              DividerSpanConflict, PartitionAnchorConflict, PartitionReferenceConflict,
                                              StripeSceneConflict, ReservedRoleConflict, InteriorPairConflict, RegisteredEntryConflict,
-                                             InteriorGapConflict, TransverseCellConflict, TransverseContactConflict,
+                                             InteriorGapConflict, InteriorProfileConflict, TransverseCellConflict, TransverseContactConflict,
                                              ReversedFaceConflict, AggregateStockConflict))
                        for fact in self.compartment_role_conflicts)
                 or len(set(self.registered_partner_conflicts)) != len(self.registered_partner_conflicts)
@@ -77,7 +77,7 @@ def phase_member_physical_refutation(
                                       | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict
                                       | DividerSpanConflict | PartitionAnchorConflict | PartitionReferenceConflict
                                       | StripeSceneConflict | ReservedRoleConflict | InteriorPairConflict | RegisteredEntryConflict
-                                      | InteriorGapConflict | TransverseCellConflict | TransverseContactConflict
+                                      | InteriorGapConflict | InteriorProfileConflict | TransverseCellConflict | TransverseContactConflict
                                       | ReversedFaceConflict | AggregateStockConflict, ...] = (),
 ) -> PhaseMemberPhysicalRefutation | None:
     """Consume the member's own already evaluated physical owners, once.

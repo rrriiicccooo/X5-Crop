@@ -6,6 +6,7 @@ from dataclasses import dataclass, fields, replace
 from hashlib import sha256
 import math
 
+import cv2
 import numpy as np
 
 from ...domain import FiniteInterval
@@ -387,19 +388,27 @@ def _window_means(
             prefix_origin = first_value
             prefix_dtype = np.uint32
             values = values[..., first_value:last_value_stop]
+            count, offset = coordinates.size, window + 2 * gap
+            if values.ndim == 2 and offset < count:
+                # Right(i) is left(i + offset). Each starting column in
+                # the union has a complete window inside this exact slice.
+                stop = count + offset
+                if 0 < values.size <= np.iinfo(np.int32).max and 255 * int(window) <= 65535:
+                    # One horizontal running sum. No normalization or border
+                    # pixel enters a retained result. Even a packed input copy
+                    # plus uint16 sums costs less than the old uint32 prefix.
+                    sums = cv2.boxFilter(np.ascontiguousarray(values), cv2.CV_16U, (int(window), 1),
+                                         anchor=(0, 0), normalize=False, borderType=cv2.BORDER_CONSTANT)
+                    means = sums[:, :stop] / float(window)
+                else:
+                    prefix = _window_prefix(values, dtype=np.uint32)
+                    means = (prefix[:, window:stop+window] - prefix[:, :stop]) / float(window)
+                means.setflags(write=False)
+                return means[:, :count], means[:, offset:]
     prefix = (_window_prefix(values, dtype=prefix_dtype)
               if preparation is None else preparation.for_values(values))
     if dense:
         begin, count = int(coordinates[0]) - prefix_origin, coordinates.size
-        offset = window + 2 * gap
-        if values.ndim == 2 and prefix_dtype is np.uint32 and offset < count:
-            # Right(i) and left(i + offset) use the very same source samples.
-            # The union is contiguous, so it needs only count + offset means.
-            start = begin - gap - window
-            stop = start + count + offset
-            means = (prefix[:, start+window:stop+window] - prefix[:, start:stop]) / float(window)
-            means.setflags(write=False)
-            return means[:, :count], means[:, offset:]
         left = (prefix[..., begin-gap:begin-gap+count]
                 - prefix[..., begin-gap-window:begin-gap-window+count])/float(window)
         right = (prefix[..., begin+gap+window:begin+gap+window+count]

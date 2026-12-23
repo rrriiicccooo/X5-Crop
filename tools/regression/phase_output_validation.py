@@ -117,7 +117,7 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     from x5crop.detection.photo_geometry.native_tapered_faces import ReversedFaceConflict, refute_reversed_face
     from x5crop.detection.photo_geometry.native_interior_pair_conflict import (
         InteriorGapConflict, InteriorPairConflict, pair_scratch, refute_interior_pair,
-        TransverseCellConflict, TransverseContactConflict, refute_strip_departure, refute_transverse_cell,
+        InteriorProfileConflict, TransverseCellConflict, TransverseContactConflict, refute_strip_departure, refute_transverse_cell,
     )
     from x5crop.detection.photo_geometry.native_reserved_role import ReservedRoleConflict, refute_reserved_role
     from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
@@ -133,7 +133,7 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
                                        or bool(divider.roles.clear_wall_traces))
     claims = [(m, c) for m in proof.members for c in m.compartment_role_conflicts
               if isinstance(c, (PartitionAnchorConflict, PartitionReferenceConflict, ReservedRoleConflict,
-                                InteriorPairConflict, InteriorGapConflict, TransverseCellConflict, TransverseContactConflict,
+                                InteriorPairConflict, InteriorGapConflict, InteriorProfileConflict, TransverseCellConflict, TransverseContactConflict,
                                 ReversedFaceConflict, AggregateStockConflict))
               or interior and isinstance(c, NativeCompartmentRoleRefutation)
               or reserved and isinstance(c, (NativeCompartmentRoleRefutation, GuardedBoundRoleRefutation))
@@ -176,8 +176,8 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
             if expected != claim or member.work.peak_temporary_bytes < pair_scratch(divider):
                 raise ValueError("reversed face changed its measurement or historical anchor")
             continue
-        if isinstance(claim, TransverseCellConflict) or interior and isinstance(claim, NativeCompartmentRoleRefutation):
-            if not transverse:
+        if isinstance(claim, (InteriorProfileConflict, TransverseCellConflict)) or interior and isinstance(claim, NativeCompartmentRoleRefutation):
+            if not transverse or isinstance(claim, InteriorProfileConflict) and not interior:
                 raise ValueError("scene conflict requires the complete transverse strip")
             expected, _ = refute_transverse_cell(divider, variants, data.source_edges, guard,
                 member.work.native_compartment_check_work_units, measurements=data.polarity_source.measurements)

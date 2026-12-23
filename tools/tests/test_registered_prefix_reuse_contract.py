@@ -166,23 +166,26 @@ class RegisteredPrefixReuseContractTest(unittest.TestCase):
                 with self.subTest(shape=values.shape, quantum=quantum, interval=interval):
                     with patch.object(owner, "_window_means", side_effect=_original_window_means):
                         expected = owner.measure_trace_rows(values, interval, 4., SPEC, intensity_quantum=quantum)
-                    with patch.object(owner.np, "cumsum", wraps=np.cumsum) as calls:
+                    with patch.object(owner.np, "cumsum", wraps=np.cumsum) as calls, \
+                            patch.object(owner.cv2, "boxFilter", wraps=owner.cv2.boxFilter) as windows:
                         actual = owner.measure_trace_rows(values, interval, 4., SPEC, intensity_quantum=quantum)
                     self.assert_exact(actual, expected)
                     self.assertEqual(actual.temporary_bytes, expected.temporary_bytes)
-                    self.assertEqual(calls.call_count, 2 if actual.coordinates.size else 0)
+                    offset = SPEC.local_window_px(4.) + 2 * SPEC.transition_gap_px(4.)
+                    shared = quantum is None and offset < actual.coordinates.size
+                    self.assertEqual(windows.call_count, 2 if shared else 0)
+                    self.assertEqual(calls.call_count, 2 if actual.coordinates.size and not shared else 0)
 
-    def test_dense_byte_prefixes_keep_integer_sums_above_float32_precision(self):
+    def test_dense_byte_windows_keep_integer_sums_above_float32_prefix_precision(self):
         values = np.full((2, 66_100), 255, dtype=np.uint8)
         values[0, 11::19] = 254
         values[1, 1::2] = 0
         interval = FiniteInterval(2., float(values.shape[1] - 3))
         with patch.object(owner, "_window_means", side_effect=_original_window_means):
             expected = owner.measure_trace_rows(values, interval, 20., SPEC)
-        with patch.object(owner.np, "cumsum", wraps=np.cumsum) as sums:
+        with patch.object(owner.cv2, "boxFilter", wraps=owner.cv2.boxFilter) as sums:
             actual = owner.measure_trace_rows(values, interval, 20., SPEC)
-        prefix_dtypes = [call.kwargs["dtype"] for call in sums.call_args_list if call.kwargs.get("axis") == 1]
-        self.assertEqual(prefix_dtypes, [np.uint32, np.uint32])
+        self.assertEqual([call.args[1] for call in sums.call_args_list], [owner.cv2.CV_16U]*2)
         self.assert_exact(actual, expected)
         self.assertEqual(actual.temporary_bytes, expected.temporary_bytes)
 

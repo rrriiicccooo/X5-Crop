@@ -16,6 +16,21 @@ def _gather(values, coordinates, window, gap):
 
 
 class WindowMeanViewsContractTest(unittest.TestCase):
+    def test_shared_running_sums_include_last_valid_pixel_and_never_saturate(self):
+        full = np.full((3, 1800), 255, dtype=np.uint8)
+        full[1, 1::3] = 0
+        full[2, [0, -1]] = 1
+        full.flags.writeable = False
+        for window in (1, 2, 19, 256, 257, 258, 400):
+            gap = 3
+            for values in (full, full[::-1, ::-1], full[:, 7:-4], np.asfortranarray(full)):
+                coordinates = np.arange(window+gap, values.shape[1]-window-gap+1, dtype=np.int32)
+                left, right = _window_means(values, coordinates, window, gap)
+                self.assertTrue(np.shares_memory(left, right))
+                for result, ref in zip((left, right), _gather(values, coordinates, window, gap), strict=True):
+                    np.testing.assert_array_equal(result.view(np.uint64), ref.view(np.uint64))
+                    self.assertFalse(result.flags.writeable)
+
     def test_only_overlapping_byte_batches_borrow_the_same_means(self):
         rng = np.random.default_rng(83531)
         original = rng.integers(0, 256, size=(3, 401), dtype=np.uint8)

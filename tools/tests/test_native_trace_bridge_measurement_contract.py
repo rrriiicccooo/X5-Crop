@@ -242,7 +242,7 @@ class NativeTraceBridgeMeasurementContractTest(unittest.TestCase):
         strip = owner.NativeTraceBridgeStrip(0, 1, 2, 5, 10, "11", "02", "13", "", (0, 0), ())
         np.testing.assert_array_equal(owner.decode_mask(strip, 1), [[1, 0, 0, 0, 1]])
         np.testing.assert_array_equal(owner.decode_mask(strip, -1), [[0, 1, 0, 0, 0]])
-        for encoded in ("20", "0g", "0A", " 1", "0011", ""):
+        for encoded in ("20", "0g", "0A", " 1", "0\n", "１0", "0011", ""):
             with self.subTest(encoded=encoded), self.assertRaises(ValueError):
                 replace(strip, positive_mask_hex=encoded)
         with self.assertRaises(ValueError):

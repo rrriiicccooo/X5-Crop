@@ -267,6 +267,93 @@ class TransverseCellConflict:
             raise ValueError("recorded photo edge can still cover the measured scene cell")
 
 
+@dataclass(frozen=True, slots=True)
+class InteriorProfileConflict:
+    """The registered layout misses the same inward face of both measured controls."""
+    role_index: int
+    observation_id: ObservationId
+    end: bool
+    measured: tuple[FiniteInterval, FiniteInterval]
+    projected: tuple[FiniteInterval, FiniteInterval]
+    guard_px: int
+
+    def __post_init__(self):
+        if (self.role_index < 0 or 2 <= self.role_index < 6 or not self.observation_id
+                or type(self.end) is not bool or self.guard_px <= 0
+                or len(self.measured) != 2 or len(self.projected) != 2
+                or self.measured[0].maximum >= self.measured[1].minimum
+                or not _misses_profiles(self.end, self.measured, self.projected, self.guard_px)):
+            raise ValueError("a control photo still fits its registered layout")
+
+
+def _misses_profiles(end, measured, projected, guard):
+    # Only the inward, witnessed side of each interval is a counterexample.
+    # A long run's far limit never proves an unseen boundary.
+    return all((model.maximum + 2*guard + 1e-7 < read.minimum if end
+                else model.minimum - 2*guard - 1e-7 > read.maximum)
+               for read, model in zip(measured, projected, strict=True))
+
+
+def _profile_layout_conflict(order, divider, fits, edges, guard, limit):
+    size = order.size
+    if size is None or not size.complete:
+        return None, 0
+    count = len(divider.roles.compartments)
+    work = 64*count*len(fits)
+    if work > limit:
+        return None, 0
+    evidence = size.width.evidence
+    if (evidence.source_id != divider.source_id or evidence.lane_id != divider.lane_id
+            or any(f.adjacency_relations or any(f.role_bindings[2:6]) for f in fits)):
+        return None, work
+    # Every model survives in the full envelope. A single model capable
+    # of covering either face vetoes that direction before registration.
+    sides = []
+    for end in (False, True):
+        measured = size.width.positions[int(end)::2]
+        if (measured[0].maximum < measured[1].minimum
+                and all(_misses_profiles(end, measured, f.model_full_role_intervals_px[2+int(end):6:2], guard)
+                        for f in fits)):
+            sides.append(end)
+    if not sides:
+        return None, work
+    # Test a sparse nominal layout only. The two controls have no assigned
+    # coordinates in any variant. At least one original anchor must persist.
+    fixed = next(((i, b.observation_id) for i, b in enumerate(fits[0].role_bindings)
+                  if b and all((row := f.role_bindings[i]) is not None
+                      and row.use == SequenceBindingUse.PHASE_ANCHOR
+                      and row.observation_id == b.observation_id for f in fits)), None)
+    if fixed is None:
+        return None, work
+    anchors = tuple(b for f in fits for b in f.role_bindings if b is not None)
+    sites = _registration_sites(anchors, edges)
+    charge = (256+384*len(sides))*sites
+    if not sites or work+charge > limit or 32768+1536*sites > pair_scratch(divider):
+        return None, work
+    work += charge
+    transverse = divider.source_shape[1]
+    reference = (transverse-1)*.5
+    registered = _registered(fits, divider.roles.positions_by_transition, edges, reference)
+    if registered is None:
+        return None, work
+    plans, slope = registered
+    widths = tuple(w for f in fits for w in (f.pitch_fit.frame_width_px, f.template.frame_width_px))
+    width = FiniteInterval(min(w.minimum for w in widths), max(w.maximum for w in widths))
+    pitch = max(max(f.pitch_fit.pitch_interval_px.maximum, f.template.pitch_px.maximum) for f in fits)
+    # Include even the largest possible normal-to-scan expansion of the
+    # entire strip, on BOTH sides of each all-anchor projection.
+    pad = ((count-1)*pitch+width.maximum)*(math.hypot(1., slope)-1.)
+    for end in sides:
+        measured = size.width.positions[int(end)::2]
+        projected = []
+        for role in (2+int(end), 4+int(end)):
+            span = _project(role, fits, plans, reference, width, slope, transverse)
+            projected.append(FiniteInterval(span.minimum-pad, span.maximum+pad))
+        if _misses_profiles(end, measured, projected, guard):
+            return InteriorProfileConflict(*fixed, end, measured, tuple(projected), guard), work
+    return None, work
+
+
 def _misses_cell(index, direction, box, projection, maximum, guard):
     # A cell only proves that some scene lies in its footprint. Include
     # the whole pixel cell, both transition guards and the widest photo.
@@ -443,6 +530,9 @@ def _chain_conflict(divider, fits, edges, guard, limit, measurements=()):
                         continue
                 candidates.append((index, binding.observation_id, ray))
     if not candidates:
+        if interior is not None:
+            conflict, charge = _profile_layout_conflict(interior, divider, fits, edges, guard, limit-work)
+            return conflict, work+charge
         return None, work
     anchors = tuple(b for f in fits for b in f.role_bindings if b is not None)
     sites = _registration_sites(anchors, edges)

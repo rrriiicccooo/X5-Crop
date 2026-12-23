@@ -9,7 +9,9 @@ from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import GuardedSceneRay
 from x5crop.detection.photo_geometry.native_interior_order import InteriorOrderRead, interior_probe_plan
-from x5crop.detection.photo_geometry.native_interior_pair_conflict import refute_transverse_cell
+from x5crop.detection.photo_geometry.native_interior_pair_conflict import (
+    InteriorProfileConflict, _profile_layout_conflict, refute_transverse_cell,
+)
 from x5crop.detection.photo_geometry.native_material_compartments import NativeMaterialCompartment
 from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from x5crop.detection.photo_geometry.native_profile_height import _disjoint_field, _height
@@ -138,6 +140,42 @@ class InteriorOrderTest(unittest.TestCase):
         self.assertEqual(self.roles.role_conflicts((self.fit(1),), {self.key: self.edge},
             transition_guard_px=2, work_limit=10**6), ((), 0))
         self.assertFalse(self.roles.contradicts_local_binding(self.template, 1, self.edge, self.binding, 2))
+
+    def test_two_controls_must_disprove_the_same_side_for_all_registered_versions(self):
+        evidence = Row(source_id='source', lane_id='lane')
+        faces = (Span(184., 202.), Span(301., 319.), Span(322., 340.), Span(435., 455.))
+        width = Row(evidence=evidence, positions=faces)
+        order = Row(size=Row(complete=True, width=width))
+        divider = Row(roles=self.roles, source_shape=(600, 101), source_id='source', lane_id='lane')
+        early = self.fit(1)
+        early.pitch_fit.pitch_interval_px = self.template.pitch_px
+        early.model_full_role_intervals_px = tuple(Span.exact(28.+120*(i//2)+110*(i%2)) for i in range(10))
+
+        def check(*variants, limit=10**6):
+            return _profile_layout_conflict(order, divider, variants, {self.key: self.edge}, 2, limit)
+
+        conflict, cost = check(early)
+        self.assertIsInstance(conflict, InteriorProfileConflict)
+        self.assertTrue(conflict.end)
+        self.assertEqual(conflict.measured, faces[1::2])
+        self.assertIsNone(check(early, limit=cost-1)[0])
+        with self.assertRaises(ValueError):
+            replace(conflict, projected=(conflict.projected[0], faces[3]))
+        later = self.fit(1)
+        later.pitch_fit.pitch_interval_px = self.template.pitch_px
+        later.model_full_role_intervals_px = (*early.model_full_role_intervals_px[:5], faces[3],
+                                              *early.model_full_role_intervals_px[6:])
+        self.assertIsNone(check(early, later)[0])
+        # A reachable native anchor is enough, even if both nominal model rows miss.
+        early.pitch_fit.pitch_interval_px = Span(120., 175.)
+        self.assertIsNone(check(early)[0])
+        early.pitch_fit.pitch_interval_px = self.template.pitch_px
+        early.adjacency_relations = (Row(),)
+        self.assertIsNone(check(early)[0])
+        early.adjacency_relations = ()
+        self.assertIsNone(check(early, self.fit(3))[0])
+        evidence.source_id = 'elsewhere'
+        self.assertIsNone(check(early)[0])
         self.assertIsNone(self.measure(self.fit(4))[0])
 
     def test_full_neighboring_wall_closes_only_a_persistent_measured_role(self):
