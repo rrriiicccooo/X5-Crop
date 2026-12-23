@@ -21,7 +21,7 @@ from ...domain import FiniteInterval, WorkspaceExtent
 from .measurement_model import PhotoBoundaryMeasurementField
 from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .registered_transition_measurement import (
-    TracePeakSignals, measure_trace_rows, measured_transition_peak_geometry, transition_peak_support,
+    TraceMeasurement, TracePeakSignals, measure_trace_rows, measured_transition_peak_geometry, transition_peak_support,
     PEAK_LOCALIZATION_PROMINENCE_FRACTION,
 )
 from .transition_peak_source import TransitionPeakTraceSource
@@ -706,7 +706,13 @@ def _prepare(plans, maximum_temporary_bytes, response_source_plans=None):
     return tuple(sized), pixel_work, value_work, mask_work, required_peak, metadata, fits
 
 
-def _row(measured, index, columns=slice(None)):
+def _row(measured, index):
+    return TraceMeasurement(measured.coordinates, *(getattr(measured, name)[index] for name in (
+        "gradient_z", "tone_z", "texture_z", "signed_gradient", "left_tone", "right_tone",
+        "left_texture", "right_texture")), temporary_bytes=measured.temporary_bytes)
+
+
+def _corridor_signals(measured, index, columns):
     return TracePeakSignals(measured.coordinates[columns], measured.gradient_z[index, columns],
                             measured.tone_z[index, columns], measured.texture_z[index, columns],
                             measured.signed_gradient[index, columns])
@@ -746,7 +752,7 @@ def _strip(measured, block_start, start, stop, index, plan, sources, response_ca
     columns = slice(measured.coordinates.searchsorted(left, side="left"),
                     measured.coordinates.searchsorted(right-1, side="right"))
     for trace in range(start, stop):
-        view = _row(measured, trace-block_start, columns)
+        view = _corridor_signals(measured, trace-block_start, columns)
         if response_cache is not None:
             response_cache.capture(index,trace,view,sources.get(trace))
         gradient, secondary, group_support = transition_peak_support(view, SPEC)
