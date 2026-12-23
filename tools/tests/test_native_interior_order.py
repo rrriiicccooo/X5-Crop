@@ -12,6 +12,7 @@ from x5crop.detection.photo_geometry.native_interior_order import InteriorOrderR
 from x5crop.detection.photo_geometry.native_interior_pair_conflict import refute_transverse_cell
 from x5crop.detection.photo_geometry.native_material_compartments import NativeMaterialCompartment
 from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeOrdinalRoleEvidence
+from x5crop.detection.photo_geometry.native_profile_height import _disjoint_field, _height
 from x5crop.detection.photo_geometry.native_terminal_strip_texture import projected_scene_chain
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis as Basis, BoundaryEdgeObservation
 from x5crop.detection.photo_geometry.template_model import SequenceBindingUse as Use
@@ -21,15 +22,22 @@ class InteriorOrderTest(unittest.TestCase):
     runs = ((100, 120), (220, 370), (470, 490))
     width = Span(100., 120.)
 
-    def plan(self, runs=runs, windows=((20, 105, 115),), *, visits=10**6, direction=1, count=5):
+    def plan(self, runs=runs, windows=((20, 105, 115),), *, visits=10**6, direction=1, count=5, length=600):
         budget = NativeCompartmentBudget('scan', 'lane', available_value_visits=visits,
             maximum_temporary_bytes=10**6, persistent_input_bytes=0)
         self.template = Row(count=count, direction=direction, frame_width_px=self.width,
                             gap_prior_px=Span(10., 20.), pitch_px=Span(120., 130.))
-        return interior_probe_plan(runs, windows, self.template, (600, 100), 2, budget)
+        return interior_probe_plan(runs, windows, self.template, (length, 100), 2, budget)
 
     def test_plan_keeps_whole_runs_and_cannot_assign_a_dark_position(self):
         plan = self.plan()
+        self.assertEqual(plan.width_controls, ())
+        self.assertEqual(plan.complete_runs, (self.runs[0], self.runs[1], self.runs[1], self.runs[2]))
+        runs = ((100, 120), (220, 240), (340, 490), (590, 610))
+        self.assertIsNone(self.plan(runs, count=6))  # Insufficient space after the last band.
+        later = self.plan(runs, count=6, length=720)
+        self.assertEqual(later.width_controls, ((2, 0), (3, 1)))
+        self.assertEqual(later.complete_runs, (*runs[:2], runs[2], *runs[2:]))
         self.assertEqual(plan.ordinal, 3)
         self.assertEqual(plan.cores, ((102, 118), (222, 238), (352, 368), (472, 488)))
         self.assertEqual([plan.observed_neighbors(i) for i in range(1, 6)], [
@@ -49,6 +57,21 @@ class InteriorOrderTest(unittest.TestCase):
         return tuple(GuardedSceneRay(i, trace, Id(f'parent:{i}:{trace}'), Box(trace-1, x, trace+1, x+3),
                                      1, '00'*36, True)
                      for i, x in zip((1, 2, 4, 5), (20, 150, start, 573), strict=True))
+
+    def test_supplementary_height_reads_are_disjoint_and_cannot_replace_original_pairs(self):
+        original = (20, 50, 80, 110, 140, 170)
+        group = _disjoint_field(original, 9., 180., 10)
+        self.assertEqual(group, tuple(range(10, 180, 10)))
+        self.assertEqual(_disjoint_field(original, 20., 180., 10), ())
+        self.assertEqual(_disjoint_field(original, 9., 180., 16), ())
+        prior = Span(72., 90.)
+        contact = Row(position_px=Span(8., 12.))
+        def height(hits):
+            rays = tuple(Row(trace=t, top=contact, bottom=contact if t in hits else Row(position_px=None)) for t in group)
+            return _height(rays, original, 101, prior, 4)
+        self.assertEqual(height((10, 20, 150, 170)), Span(76., 84.))
+        self.assertIsNone(height((10, 30, 150, 170)))
+        self.assertIsNone(height((20, 50, 170)))
 
     def test_gap_requires_a_full_extra_slot_in_each_direction_even_at_maximum_tilt(self):
         plan = self.plan()

@@ -14,7 +14,7 @@ from x5crop.detection.photo_geometry.native_stock_photo_contact import grid_end_
 from x5crop.detection.photo_geometry.template_direct_role_authority import DirectRoleAuthorityBasis
 from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import _rgb_bytes
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
-from x5crop.detection.photo_geometry.native_tapered_terminal import exterior_conflict, measure_stock_ends
+from x5crop.detection.photo_geometry.native_tapered_terminal import _face, exterior_conflict, measure_stock_ends
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis as Basis
 from x5crop.detection.photo_geometry.template_model import SequenceBindingUse as Use
 
@@ -48,7 +48,7 @@ class StockEndsTest(unittest.TestCase):
                 self.chains[i].append(Row(cell=Box(t-4, y, t+5, y+12), trace=t, separate_from_stock=True,
                     scene_parent_id=Id(f'c:{x}:{i}'), original_rgb_hex=_rgb_bytes(self.source[y:y+12, t])))
 
-    def measure(self, replay=None, visits=10**8):
+    def measure(self, replay=None, visits=10**8, interior=None):
         work = NativeCompartmentBudget('scan', 'lane', available_value_visits=visits,
                                        persistent_input_bytes=0, maximum_temporary_bytes=10**8)
         limits = (np.array((59000,)*3+(-1000,)*3), np.array((61000,)*3+(1000,)*3),
@@ -56,8 +56,31 @@ class StockEndsTest(unittest.TestCase):
         reads = measure_stock_ends(self.source if replay is None else None, (512, 61), self.query, 160,
             self.edges, self.raw, Row(planes=((1., 0., 0., -1000.),)), limits, (12, 24, 3),
             self.chains, work, None if replay is None else Row(terminals=replay),
-            measurements=getattr(self, "measurements", ()))
+            measurements=getattr(self, "measurements", ()), interior=interior)
         return reads, work.steps
+
+    def test_reserved_interior_requires_four_independent_scene_reads_and_a_whole_stock_kernel(self):
+        mask = np.zeros((80, 61), dtype=bool)
+        mask[13:21] = mask[22:34] = True
+        def face():
+            return _face(False, Id('scan'), 512, 0, 30., (12, 24, 3), (mask,), whole_kernel=True)
+        self.assertEqual(face().stock, Box(27, 22, 34, 34))
+        mask[30, 29] = False
+        self.assertIsNone(face())
+        mask[22:34] = mask[48:60] = True
+        self.assertIsNone(face())
+        order = Row(chains=self.chains, plan=Row(maximum_gap_px=20.), size=Row(complete=True), reverse=[])
+        for i, t in enumerate((15, 45)):
+            order.reverse.append([Row(trace=t, cell=Box(t-3, y, t+4, y+8), separate_from_stock=True,
+                scene_parent_id=Id(f'other:{i}:{y}'), original_rgb_hex=_rgb_bytes(self.source[y:y+8, t]))
+                for y in (138, 366)])
+        reads, steps = self.measure(interior=order)
+        self.assertEqual([r.face.stock for r in reads], [Box(27, 64, 34, 88), Box(27, 424, 34, 448)])
+        self.assertEqual(self.measure(reads, interior=order), (reads, steps))
+        order.reverse[0][0].original_rgb_hex = 'ff'
+        self.assertIsNone(self.measure(interior=order)[0][0].face)
+        order.size.complete = False
+        self.assertEqual(self.measure(interior=order)[0], ())
 
     def add_inner_faces(self):
         self.query = Row(trace_positions_px=self.traces, lane_id='lane', boundary_axis='x',

@@ -176,7 +176,7 @@ def _photo_side(pixels, barrier, peaks, rays, high, length, first_trace, hull, r
     return True
 
 
-def _face(high, identity, length, first_trace, center, kernels, barrier):
+def _face(high, identity, length, first_trace, center, kernels, barrier, *, whole_kernel=False):
     g = kernels[2]
     body = barrier[-1]
     left, right = math.floor(center)-g, math.ceil(center)+g+1
@@ -186,7 +186,8 @@ def _face(high, identity, length, first_trace, center, kernels, barrier):
     # Retain only a whole, uninterrupted cross-section. The gap between
     # the raw projected domain and its inner end is checked per variant.
     spans = np.flatnonzero(np.diff(np.r_[False, solid, False])).reshape(-1, 2)
-    spans = spans[spans[:, 1]-spans[:, 0] >= 2*g]
+    minimum = max(kernels[0], 2*g) if whole_kernel else 2*g
+    spans = spans[spans[:, 1]-spans[:, 0] >= minimum]
     if len(spans) != 1:
         return None
     a, b = map(int, spans[0])
@@ -196,12 +197,16 @@ def _face(high, identity, length, first_trace, center, kernels, barrier):
 
 
 def measure_stock_ends(source, shape, query, width, edges, raw, stock, rails, kernels, chains, work, replay,
-                       *, measurements=()):
+                       *, measurements=(), interior=None):
     from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 
     length, transverse = shape
     traces = query.trace_positions_px
     local, broad, g = kernels
+    if interior is not None:
+        if (measurements or interior.size is None or not interior.size.complete
+                or chains != interior.chains or len(interior.reverse) != 2):
+            return ()
     if (len(traces) < SPATIAL_SUPPORT_REGION_COUNT or tuple(sorted(set(traces))) != traces
             or not 0 <= traces[0] < traces[-1] < transverse or not 0 < g < local < broad
             or len(chains) != 2 or not all(chains)):
@@ -223,6 +228,12 @@ def measure_stock_ends(source, shape, query, width, edges, raw, stock, rails, ke
         rays = tuple(chain[-1 if high else 0] for chain in chains)
         start = math.floor(min(p[1] for p in peaks))-g
         stop = math.ceil(max(p[3] for p in peaks))+2*broad
+        if interior is not None:
+            # Allow a whole strip of base before requiring the rise. The
+            # first connected component and every original signed peak
+            # still have to agree, in all four independent photo orders.
+            stop += math.ceil(interior.plan.maximum_gap_px)
+            rays += tuple(chain[-1 if high else 0] for chain in interior.reverse)
         past = max(stop, *(length-r.cell.top if high else r.cell.bottom for r in rays))
         if (start < broad+g or not stop <= past < width or past > length
                 or any(not r.separate_from_stock for r in rays)
@@ -244,7 +255,8 @@ def measure_stock_ends(source, shape, query, width, edges, raw, stock, rails, ke
         barrier = _barrier(pixels, start, stop, hull, rails, kernels, peaks, work, memory)
         face = None
         if barrier is not None and _photo_side(pixels, barrier, peaks, rays, high, length, traces[0], hull, rails, kernels):
-            face = _face(high, identity, length, traces[0], (transverse-1)*.5, kernels, barrier)
+            face = _face(high, identity, length, traces[0], (transverse-1)*.5, kernels, barrier,
+                         whole_kernel=interior is not None)
             if face is not None and measurements:
                 contact = measure_photo_contact(face, pixels, length, barrier, query, measurements, edges, raw,
                                                 rays, hull, rails, kernels, work, memory)

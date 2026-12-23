@@ -7,8 +7,9 @@ from x5crop.domain import Box, FiniteInterval, ObservationId, PositiveInterval
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_film_material import paired_stock_color_planes
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import _interior_scene_plan
+from x5crop.detection.photo_geometry.native_interior_size import _complete_profile, _face_rows
 from x5crop.detection.photo_geometry.native_stock_partition import (
-    _stock_interval_registration, _stock_trace_sampling, intersect_stock_stripes, stock_candidate_runs,
+    _stock_interval_registration, _stock_trace_sampling, intersect_stock_stripes, stock_candidate_runs, stock_stripe_medians,
 )
 
 
@@ -34,6 +35,41 @@ class StripeIntersectionTests(unittest.TestCase):
     def _read(self, work, replay=None):
         return intersect_stock_stripes(self.pixels if replay is None else None, self.pixels.shape[:2],
                                        self.query, self.stock, work, replay=replay, **self.params)
+
+    def test_fill_only_unread_face_rows_and_verify_original_rgb_medians(self):
+        intervals = ((1, 35),)
+        shape = self.pixels.shape[:2]
+        s = self.step
+        radius = _stock_trace_sampling(self.query, shape)[0]
+        kernels = (2*radius, 4*s, s)
+        template = Row(pitch_px=FiniteInterval(8*s, 9*s), frame_width_px=FiniteInterval(7*s, 8*s))
+        runs, encoded = intersect_stock_stripes(self.pixels, shape, self.query, self.stock, self.budget(),
+            minimum_length=s, row_intervals=intervals)
+        plan = Row(cores=tuple(((i-1)*s, (i+1)*s) for i in (5, 16, 27)), width_controls=((2, 0), (3, 1)), runs=runs)
+        wanted = _face_rows(plan.cores, plan.width_controls, kernels, template, 36)
+
+        def read(work, saved=None):
+            return _complete_profile(self.pixels if saved is None else None, shape, self.query, template,
+                self.stock, plan, kernels, intervals, encoded, s, work,
+                None if saved is None else Row(extra_medians_hex=saved))
+
+        work, replay = self.budget(), self.budget()
+        rgb, extra = read(work)
+        dense = stock_stripe_medians(self.pixels, self.query, None)
+        self.assertTrue(extra)
+        self.assertLess(len(extra), 24*int(wanted.sum())*len(self.query.trace_positions_px))
+        np.testing.assert_array_equal(rgb[:, wanted], dense[:, wanted])
+        self.assertTrue(np.all(rgb[:, 0] > 2*65535))
+        restored, saved = read(replay, extra)
+        np.testing.assert_array_equal(restored, rgb)
+        self.assertEqual((saved, replay.steps), (extra, work.steps))
+        for invalid in (extra[24:], extra+'0'*24, 'f'*24+extra[24:]):
+            with self.assertRaises(ValueError):
+                read(self.budget(), invalid)
+        visits = sum(row.value_visit_bound for row in work.steps)
+        self.assertIsNone(read(self.budget(visits-1)))
+        plan.runs = (*runs, (999, 1000))
+        self.assertIsNone(read(self.budget()))
 
     def test_original_row_numbers_and_every_surviving_or_first_failing_median_replay(self):
         expected, dense = _stock_interval_registration(self.pixels, self.query, self.stock, self.budget(),

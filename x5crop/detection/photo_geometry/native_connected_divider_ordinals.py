@@ -1033,7 +1033,9 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             return None
         if interior_plan is not None:
             measured = measure_interior_order(source, shape, query, occupancy, template, stock, interior_plan,
-                walls, divider_rgbs, scene_read, kernels, additional, None if replay is None else replay.interior_order)
+                walls, divider_rgbs, scene_read, kernels, additional, None if replay is None else replay.interior_order,
+                partition=partition, cross_traces=cross_traces, hull=hull, stripe_intervals=stripe_intervals,
+                stripe_medians=stripe_medians, minimum_length=minimum_length, edges=all_edges, raw=raw)
             if measured is None:
                 return None
             roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,

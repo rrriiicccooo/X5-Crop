@@ -612,7 +612,7 @@ def _check_partition_sizes(proof, divider, edges):
     )
     from x5crop.detection.photo_geometry.template_phase_output import measured_strip_heights, raster_original_widths
     from x5crop.detection.photo_geometry.template_output import common_member_budget_assessment
-    from x5crop.detection.photo_geometry.template_strip_output import ProjectedScanProtection, closing_height, strip_scan
+    from x5crop.detection.photo_geometry.template_strip_output import ProjectedScanProtection, independent_strip_height, strip_scan
 
     optical = divider.connected_optical
     texture = None if optical is None else optical.raster_texture
@@ -631,7 +631,7 @@ def _check_partition_sizes(proof, divider, edges):
     if isinstance(scan := strip_scan(divider), ProjectedScanProtection):
         strip = scan
     if strip is None:
-        strip = closing_height(divider)
+        strip = independent_strip_height(divider)
     if (proof.guarded_enclosing is not None or registered is None and transverse is None and interior is None
             and bracketed is None and not measured and not divider.partition_width_ready
             and divider.short_end_domain is None and strip is None
@@ -808,7 +808,7 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
     optical = None if divider is None else divider.connected_optical
     raster = None if optical is None else optical.raster_texture
     closing = getattr(getattr(optical, "tapered_stock", None), "closing_advance", None)
-    from x5crop.detection.photo_geometry.template_strip_output import closing_height
+    from x5crop.detection.photo_geometry.template_strip_output import independent_strip_height
     if divider is not None and divider.stripe_width_ready:
         for member, (scope, producer) in zip(proof.members, ((s, p) for s in proof.scopes for p in s.members), strict=True):
             attempt = member.initial_projection
@@ -853,7 +853,7 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
         return cost
     signed = divider is not None and divider.signed_strip_order is not None
     measured = divider is not None and (divider.separated_size_ready or divider.transverse_size is not None
-                                        or divider.interleaved_scene_order or signed or closing_height(divider) is not None)
+                                        or divider.interleaved_scene_order or signed or independent_strip_height(divider) is not None)
     interior = divider is not None and divider.interior_size is not None
     if not measured and not interior and (raster is None or not raster.scene_parents):
         if any(m.initial_projection is not None or m.work.material_pair_work_units for m in proof.members):
@@ -931,13 +931,13 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
 
 def _phase_available(lane, divider, read_proof):
     from x5crop.detection.photo_geometry.template_strip_output import (
-        closing_height, has_projected_scan, strip_review_only, strip_scan,
+        independent_strip_height, has_projected_scan, strip_review_only, strip_scan,
     )
     from x5crop.detection.photo_geometry.template_common_output import CommonHOutput, CommonHOutputAuthority
 
     if lane["common_h_output"] is None:
         return True
-    if strip_scan(divider) is None and not has_projected_scan(divider) and closing_height(divider) is None:
+    if strip_scan(divider) is None and not has_projected_scan(divider) and independent_strip_height(divider) is None:
         return False
     with source_identity_scope():
         return strip_review_only(divider, read_proof(lane["common_h_output"], CommonHOutput),
@@ -974,9 +974,9 @@ def read_common_phase_selection(lane, *, read_proof):
     compartments = phase_output_ordinal_source(compartments, divider, guarded)
     placement_edges = ()
     optical = None if divider is None else divider.connected_optical
-    from x5crop.detection.photo_geometry.template_strip_output import ProjectedScanProtection, closing_height, strip_scan
+    from x5crop.detection.photo_geometry.template_strip_output import ProjectedScanProtection, independent_strip_height, strip_scan
     measured = (divider is not None and (divider.interior_size is not None or divider.transverse_size is not None
-                or isinstance(strip_scan(divider), ProjectedScanProtection) or closing_height(divider) is not None
+                or isinstance(strip_scan(divider), ProjectedScanProtection) or independent_strip_height(divider) is not None
                 or getattr(optical, "profile_stock", None) is not None and optical.profile_stock.height is not None
                 or getattr(optical, "tapered_stock", None) is not None and optical.tapered_stock.scan is not None
                     and optical.tapered_stock.scan.protection is not None

@@ -364,7 +364,7 @@ def _chain_conflict(divider, fits, edges, guard, limit, measurements=()):
         return None, work
     if interior is not None:
         from .native_interior_order import refute_observed_wall
-        conflict, charge = refute_observed_wall(interior.plan, divider.roles, fits, edges, guard, limit-work,
+        conflict, charge = refute_observed_wall(interior, divider.roles, fits, edges, guard, limit-work,
                                                 divider.source_shape[0])
         work += charge
         if conflict is not None:

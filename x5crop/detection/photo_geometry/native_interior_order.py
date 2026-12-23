@@ -1,12 +1,14 @@
 """Preserve one unobserved position inside an otherwise measured photographic sequence."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 from ...domain import FiniteInterval
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_guarded_scene_rays import GuardedSceneRay
 from .native_neighboring_stock import StockRailAnchor, measure_stock_chains
+from .native_interior_size import InteriorSizeRead, measure_interior_size
+from .native_tapered_terminal import StockEndRead, exterior_conflict, measure_stock_ends
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +52,18 @@ class InteriorProbePlan:
         right = self.spans[ordinal-1][1]-.5 if ordinal <= len(self.spans) and ordinal+1 != self.ordinal else None
         return left, right
 
+    @property
+    def width_controls(self):
+        # Use two measured, successive interior photos before the reserve.
+        # Never let late, shared contacts select another pair by its result.
+        return ((2, 0), (3, 1)) if self.ordinal > 3 else ()
+
+    @property
+    def complete_runs(self):
+        # The two probes carry the same full uncertainty, not two cuts.
+        i = self.ordinal-2
+        return (*self.runs[:i], self.runs[i], *self.runs[i:])
+
 
 @dataclass(frozen=True, slots=True)
 class InteriorOrderRead:
@@ -58,13 +72,20 @@ class InteriorOrderRead:
     original_cells: tuple[str, ...]
     chains: tuple[tuple[GuardedSceneRay, ...], ...]
     reverse: tuple[tuple[GuardedSceneRay, ...], ...]
+    size: InteriorSizeRead | None = None
+    terminals: tuple[StockEndRead, ...] = ()
 
     def __post_init__(self):
         n = len(self.plan.spans)+1
         expected = tuple(i for i in range(1, n+1) if i != self.plan.ordinal)
         orders = self.chains+self.reverse
         sites = tuple(r for row in orders for r in row)
-        if (len(self.anchors) != n-1 or len(self.chains) != 2 or len(self.reverse) != 2
+        if self.terminals and (self.size is None or not self.size.complete
+                or tuple(t.high for t in self.terminals) != tuple(sorted({t.high for t in self.terminals}))
+                or any(t.face is not None and t.face.photo_contact is not None for t in self.terminals)):
+            raise ValueError("a scanner end cannot supply an inferred photo edge")
+        if (self.size is not None and not self.plan.width_controls
+                or len(self.anchors) != n-1 or len(self.chains) != 2 or len(self.reverse) != 2
                 or len(self.original_cells) < len(sites)
                 or any(tuple(r.ordinal for r in row) != expected for row in orders)
                 or any(not r.separate_from_stock for r in sites)
@@ -105,7 +126,8 @@ def interior_probe_plan(runs, windows, template, shape, short, work):
 
 
 def measure_interior_order(source, shape, query, occupancy, template, stock, plan, walls, blocks,
-                           inventory, kernels, work, replay):
+                           inventory, kernels, work, replay, *, partition, cross_traces, hull,
+                           stripe_intervals, stripe_medians, minimum_length, edges, raw):
     guard = kernels[0]//2
     windows = tuple((a+guard, b-guard) for a, b in zip(
         (0, *(y for _, y in plan.cores)), (*(x for x, _ in plan.cores), shape[0]), strict=True))
@@ -113,15 +135,35 @@ def measure_interior_order(source, shape, query, occupancy, template, stock, pla
         inventory, kernels, work, replay, windows, interior=plan)
     if measured is None:
         return None
-    return InteriorOrderRead(plan, measured.anchors, measured.samples, measured.chains, measured.reverse)
+    size = measure_interior_size(source, shape, query, template, stock, plan, walls, blocks, partition, inventory,
+        kernels, measured.rail_limits, cross_traces, hull, stripe_intervals, stripe_medians, minimum_length, work,
+        None if replay is None else replay.size)
+    order = InteriorOrderRead(plan, measured.anchors, measured.samples, measured.chains, measured.reverse, size)
+    ends = measure_stock_ends(source, shape, query, template.frame_width_px.minimum, edges, raw, stock,
+        measured.rail_limits, kernels, order.chains, work, replay, interior=order)
+    return replace(order, terminals=ends) if ends else order
 
 
-def refute_observed_wall(plan, roles, fits, edges, guard, limit, length):
+def refute_observed_wall(order, roles, fits, edges, guard, limit, length):
     """A persistent anchor must not cross a fully observed neighboring stock band."""
     from .native_material_compartments import refute_material_compartment_role
     from .template_model import SequenceBindingUse
 
+    plan = order.plan
     spent = 0
+    for read in order.terminals:
+        index = len(fits[0].role_bindings)-1 if read.high else 0
+        edge = edges.get(read.edge_id)
+        if read.face is None or edge is None or edge.physical_line_region is None:
+            continue
+        cost = (256+32*len(edge.physical_line_region.vertices))*(2+len(fits))
+        if spent+cost > limit:
+            return None, spent
+        spent += cost
+        fact = exterior_conflict((read.face,), roles.compartments, index, edge,
+            tuple(f.role_bindings[index] for f in fits), guard, fits)
+        if fact is not None:
+            return fact, spent
     for index, binding in enumerate(fits[0].role_bindings):
         if binding is None:
             continue

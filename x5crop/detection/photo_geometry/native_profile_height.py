@@ -241,8 +241,21 @@ def _height(rays, original, normal, prior, radius):
     return FiniteInterval(lo, min(hi, prior.maximum))
 
 
+def _disjoint_field(original, left, right, size):
+    """Keep every original track. Fill the interior and both margins at one broad footprint per site."""
+    from .native_separated_rim import _transverse_chords
+    if size < 1 or not original or not left < original[0] <= original[-1] < right:
+        return ()
+    extra = _transverse_chords(original, size)
+    if not extra:
+        return ()
+    first = range(original[0]-size, math.floor(left), -size)
+    last = range(original[-1]+size, math.ceil(right), size)
+    return (*reversed(first), *sorted((*original, *extra)), *last)
+
+
 def measure_profile_height(source, shape, query, template, partition, traces, walls, blocks, hull, kernels,
-                           rails, width, work, replay, *, dark_surround=False):
+                           rails, width, work, replay, *, dark_surround=False, interior=None):
     if width is None or width.evidence is None or not traces or template.frame_height_px is None:
         return None
     size = len(traces)+len(walls)+len(width.sites)
@@ -252,6 +265,13 @@ def measure_profile_height(source, shape, query, template, partition, traces, wa
     radius = (wide-1)//2
     normal = shape[1]
     span = partition.compartments[1].source_normal_extent_px
+    if interior is not None:
+        if dark_surround or not interior.width_controls:
+            return None
+        # The full stock runs are alternative edge positions. The smaller
+        # sampling cores alone cannot determine the common photo interior.
+        span = FiniteInterval(min(span.minimum, interior.runs[0][0]-.5),
+                              max(span.maximum, interior.runs[1][1]-.5))
     guard = radius+.5+normal*.5*math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
     minimum = template.frame_width_px.minimum
     left, right = span.maximum-minimum+guard, span.minimum+minimum-guard
@@ -259,7 +279,15 @@ def measure_profile_height(source, shape, query, template, partition, traces, wa
     if (len(original) < 2*SPATIAL_SUPPORT_REGION_COUNT or not 1 < local//2 < radius
             or local <= step or any(a >= b for a, b in zip(original, original[1:]))):
         return None
-    group = tuple(t for x, y in zip(original, original[1:]) for t in (x, (x+y)//2)) + (original[-1],)
+    if interior is None:
+        group = tuple(t for x, y in zip(original, original[1:]) for t in (x, (x+y)//2)) + (original[-1],)
+    else:
+        maximum = 1+math.ceil((right-left)/(2*radius+1))
+        if not work.reserve(Stage.STOCK_OPTICAL_RIM_PLAN, 4096+256*maximum, 8192+512*maximum):
+            return None
+        group = _disjoint_field(original, left, right, 2*radius+1)
+        if not group or len(group) > maximum:
+            return None
     floor, ceiling, depth = strip_background(walls)
     offset = (min(depth)-wide)//step*step
     stop = math.ceil((max(s.prefix_depth for w in walls for s in w.sides)+4*wide)/step)*step

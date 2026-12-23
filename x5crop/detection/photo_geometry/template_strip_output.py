@@ -98,9 +98,18 @@ def has_projected_scan(divider):
             and len(scan.intervals) == len(divider.roles.compartments) and divider.direction == 1)
 
 
-def closing_height(divider):
-    """Independent size only. An interrupted wall cannot supply an output interval."""
-    stock = getattr(getattr(divider, 'connected_optical', None), 'tapered_stock', None)
+def independent_strip_height(divider):
+    """An interrupted band or reserved position can supply size, never an output interval."""
+    optical = getattr(divider, 'connected_optical', None)
+    order = getattr(optical, 'interior_order', None)
+    if order is not None:
+        if (order.size is None or not order.size.complete or divider.direction != 1
+                or order.plan.ordinal != divider.roles.reserved_interior
+                or len(order.plan.spans)+1 != len(divider.roles.compartments)
+                or divider.width_evidence != order.size.width.evidence):
+            return None
+        return order.size.height
+    stock = getattr(optical, 'tapered_stock', None)
     rim = getattr(stock, 'closing_rim', None)
     if (rim is None or rim.measured_height_px is None or stock.gap.closing is None
             or divider.direction != 1 or len(stock.gap.cores)+2 != len(divider.roles.compartments)):
@@ -118,7 +127,7 @@ def strip_review_only(divider, common, authority):
             and authority is not None and common.placement_id == authority.placement_id and not common.budget_supported
             and (authority.state == EvidenceState.UNAVAILABLE and isinstance(strip_scan(divider), StripScanProtection)
                  or authority.state == EvidenceState.SUPPORTED and (
-                     has_projected_scan(divider) or closing_height(divider) is not None)))
+                     has_projected_scan(divider) or independent_strip_height(divider) is not None)))
 
 
 def strip_witnesses_covered(scan, divider):

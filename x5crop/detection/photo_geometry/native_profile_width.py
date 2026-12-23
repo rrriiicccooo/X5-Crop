@@ -164,8 +164,8 @@ def _brackets(query, template, source_id, cores, sites, radius, depth, midline, 
 
 
 def measure_profile_width(source, shape, query, template, cores, walls, blocks, rgb, kernels, rails, work, replay,
-                          *, missing=None):
-    """Only the first and last wall-bounded photos. Never select a pair by fitted size."""
+                          *, missing=None, interior=None):
+    """The wall layout selects the controls before reading any positive face."""
     local, wide, step = kernels
     r, radius = local//2, (wide-1)//2
     traces = query.trace_positions_px
@@ -176,7 +176,7 @@ def measure_profile_width(source, shape, query, template, cores, walls, blocks, 
             or not 0 < r < radius or reach < broad or traces[0] < radius or traces[-1]+radius >= shape[1]
             or any(b-a <= 2*radius for a, b in zip(traces, traces[1:]))):
         return None
-    controls = width_controls(template.count, missing)
+    controls = width_controls(template.count, missing) if interior is None else interior.width_controls
     if not controls:
         return None
     bins = tuple((math.ceil(a/step), b//step) for a, b in cores)
@@ -242,7 +242,8 @@ def measure_profile_width(source, shape, query, template, cores, walls, blocks, 
     # When a ramp is admissible the strong step can be anywhere in
     # the first kernel. Keep the whole broad read on every face.
     depth = (small if missing is None else broad)*step
-    read = _brackets(query, template, work.source_id, cores, tuple(sites), radius, depth, (shape[1]-1)*.5,
+    bounds = cores if interior is None else interior.complete_runs
+    read = _brackets(query, template, work.source_id, bounds, tuple(sites), radius, depth, (shape[1]-1)*.5,
                      controls)
     if source is None and read != replay:
         raise ValueError("profile width changed its measured sites or brackets on replay")

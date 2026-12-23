@@ -195,6 +195,9 @@ class DividerOrdinalMeasurement:
         profile = getattr(optical, "profile_stock", None)
         if profile is not None and profile.width is not None:
             return profile.width.evidence
+        order = getattr(optical, "interior_order", None)
+        if order is not None and order.size is not None and order.size.complete:
+            return order.size.width.evidence
         if self.stripe_width_ready:
             return optical.stripe_width.evidence
         width = None if optical is None else optical.width or optical.terminal_width
@@ -401,6 +404,10 @@ class DividerOrdinalMeasurement:
         reserved = None if literal is None else literal.reserved
         tapered = None if self.connected_optical is None else self.connected_optical.tapered_stock
         interior_order = None if self.connected_optical is None else self.connected_optical.interior_order
+        if interior_order is not None and interior_order.size is not None and (
+                any(wall in (1, 2, 3) for _, wall in self.connected_optical.bounded_scene_read.shared_wall_cells)
+                or any(i in (2, 3) for row in self.partition.unassigned for i in row.intersected_ordinals)):
+            raise ValueError("the independent interior size overlaps unassigned content")
         if (self.roles.reserved_interior != (None if interior_order is None else interior_order.plan.ordinal)
                 or interior_order is not None and self.roles != NativeOrdinalRoleEvidence(
                     1, self.partition.compartments, self.roles.original_witnesses,

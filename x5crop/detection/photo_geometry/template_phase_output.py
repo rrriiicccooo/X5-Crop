@@ -30,7 +30,7 @@ from .native_projected_scan import ProjectedScanProtection
 from .template_projected_output import projected_transverse
 from .template_strip_output import (
     StripMemberProtection, TailWidth, alternative_obligations, has_projected_scan,
-    closing_height, covered_strip_rows, strip_prior_supported,
+    independent_strip_height, covered_strip_rows, strip_prior_supported,
     strip_history_protection, strip_scan, strip_supports, strip_work,
     enclosing_obligations, is_enclosing_strip, measured_strip_windows, strip_history, strip_witnesses_covered,
 )
@@ -1841,7 +1841,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         if signed_strip_grid_candidate(member.input_fit, current, texture_partition, registered_input.separator_bands):
             registered = current
     if (unprojected and registered is None and material_qualification_bands is None
-            and (transverse_scan or closing_height(transverse_partition) is not None
+            and (transverse_scan or independent_strip_height(transverse_partition) is not None
                  or transverse_partition is not None and transverse_partition.interleaved_scene_order
                  or separated_partition is not None and separated_partition.separated_size_ready)):
         # The early mapping keeps its original bindings. Recompute its own
@@ -3473,7 +3473,7 @@ def phase_output_ordinal_source(compartments, divider, guarded=None):
     if divider is not None and (divider.guarded_aperture_ready or divider.terminal_aperture_ready or divider.partition_width_ready
                                                         or divider.short_end_domain is not None
                                 or guarded is None and (_coverage_stock(divider) is not None or strip_scan(divider) is not None
-                                                        or has_projected_scan(divider) or closing_height(divider) is not None
+                                                        or has_projected_scan(divider) or independent_strip_height(divider) is not None
                                                         or divider.separated_size_ready or divider.bracketed_size is not None
                                                         or InteriorScanProtection.from_divider(divider) is not None
                                                         or divider.transverse_size is not None)):
@@ -3659,7 +3659,7 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
     if isinstance(strip_scan(divider), ProjectedScanProtection):
         rim = strip_scan(divider)
     if rim is None:
-        rim = closing_height(divider)
+        rim = independent_strip_height(divider)
     if divider is not None and divider.separated_scenes is not None:
         rim = divider.separated_scenes.rim
     if divider is not None and divider.bracketed_size is not None:
