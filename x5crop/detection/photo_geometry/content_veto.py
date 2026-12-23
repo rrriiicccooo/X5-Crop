@@ -53,6 +53,9 @@ def _preceding_content(qualification, count, placement, polygons, index, identit
         return None
     if tuple(row.required_source_footprint for row in proof.outputs) != polygons:
         from .direct_composition import compose_source
+        from .output_model import OutputFootprint
+        if not all(isinstance(row, OutputFootprint) for row in proof.outputs):
+            return None
         if not proof.outputs or tuple(row.required_source_footprint
                 for row in compose_source(proof.outputs).windows) != polygons:
             return None

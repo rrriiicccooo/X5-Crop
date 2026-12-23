@@ -1,7 +1,6 @@
 """Common-output authority must cover every H interpretation before selection."""
 
 from dataclasses import replace
-from types import SimpleNamespace
 import unittest
 
 from tools.tests.template_test_support import (
@@ -227,12 +226,7 @@ class CommonHSelectionContractTest(unittest.TestCase):
         self.assertEqual(len(output.member_budgets), 2)
         budget = common_direct_use_budget_assessment(output)
         self.assertEqual(budget.state, EvidenceState.CONTRADICTED)
-        # The existing Gate fixture reads these output facts, not placement type.
-        gate_output = SimpleNamespace(
-            enclosing_support_aperture_risk=None, saturation_facts=output.saturation_facts,
-            source_authority_supported=output.source_authority_supported,
-        )
-        fact = _selected_output_gate_fact(gate_output, budget, code="direct_use_budget")
+        fact = _selected_output_gate_fact(output, budget, code="direct_use_budget")
         self.assertEqual(fact.state, EvidenceState.CONTRADICTED)
         self.assertEqual(fact.gap, GateGap.DIRECT_USE_BUDGET_EXCEEDED)
 

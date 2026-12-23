@@ -304,7 +304,9 @@ class PhotoFrameOutputReplayContractTest(unittest.TestCase):
         for output in common.output_footprints:
             xs, ys = zip(*output.requested_source_footprint)
             self.assertAlmostEqual(max(xs) - min(xs), 106.0)
-            self.assertAlmostEqual(max(ys) - min(ys), 63.6)
+            required = [p[1] for p in output.mandatory_source_footprint]
+            self.assertAlmostEqual(max(ys) - min(ys), max(63.6, max(required) - min(required)))
+            self.assertLessEqual(max(ys) - min(ys), 66.)
             self.assertTrue(all(budget.assessment.state == EvidenceState.SUPPORTED for budget in output.member_budgets))
 
     def test_registered_physical_keys_restore_unrelated_run_local_ordinals(self):

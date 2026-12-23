@@ -1104,17 +1104,13 @@ class GoldAccuracyContractTest(unittest.TestCase):
             validate_proposal_coverage(record, report)
 
     def test_retained_placements_allow_multiple_gold_positives_and_unknown(self) -> None:
-        gold = [[0.0, 0.0], [560.0, 0.0], [560.0, 560.0], [0.0, 560.0]]
+        gold = [[5., 10.], [370., 10.], [370., 240.], [5., 240.]]
         record = {
             "sample_id": "retained-set", "format_id": "120-66", "count": 1,
             "confirmed_geometry": _directional_geometry(gold),
         }
         primary = typed_read_model(retained_proposal_fixture("best"))
-        _add_fixed_size_metadata(primary["output_footprints"][0])
-        primary["output_footprints"][0]["required_source_footprint"] = gold
         runner = typed_read_model(retained_proposal_fixture("runner"))
-        _add_fixed_size_metadata(runner["output_footprints"][0])
-        runner["output_footprints"][0]["required_source_footprint"] = [[-1.0, -1.0], [561.0, -1.0], [561.0, 561.0], [-1.0, 561.0]]
         lane = {
             "placement_proposal": primary,
             "alternative_placement_proposals": [runner],
@@ -1139,8 +1135,6 @@ class GoldAccuracyContractTest(unittest.TestCase):
         self.assertEqual(summary["task_set_state_counts"], {"multiple_safe": 1})
         self.assertEqual(summary["safe_with_placement_ambiguity_task_ids"], ["retained-set"])
         conditional = typed_read_model(retained_proposal_fixture("conditional"))
-        _add_fixed_size_metadata(conditional["output_footprints"][0])
-        conditional["output_footprints"][0]["required_source_footprint"] = gold
         three_labels = _retained_placement_gold_labels(record, {
             **lane, "alternative_placement_proposals": [runner, conditional],
             "conditional_proposal_placement_id": conditional["placement_id"],
@@ -1158,7 +1152,8 @@ class GoldAccuracyContractTest(unittest.TestCase):
         self.assertEqual(_retained_placement_summary([analysis])["safe_with_placement_ambiguity_task_ids"], [])
         analysis["cross_failure_kind"] = "non_equivalent_fits"
         self.assertEqual(_retained_placement_summary([analysis])["safe_with_placement_ambiguity_task_ids"], ["retained-set"])
-        primary["output_footprints"][0]["required_source_footprint"] = [[10.0, 0.0], [560.0, 0.0], [560.0, 560.0], [10.0, 560.0]]
+        # Keep the typed recipes intact. A confirmed corner now exceeds the actual window.
+        record["confirmed_geometry"] = _directional_geometry([[5., 2.79], *gold[1:]])
         runner.update(typed_read_model(retained_proposal_fixture("runner", generated=False)))
         analysis["retained_placement_gold_labels"] = _retained_placement_gold_labels(record, lane)
         summary = _retained_placement_summary([analysis])

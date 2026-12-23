@@ -118,7 +118,7 @@ class CommonOutputContractTest(unittest.TestCase):
         self.assertAlmostEqual(
             common.requested_source_footprint[2][1]
             - common.requested_source_footprint[1][1],
-            common.fixed_size.output_height_px,
+            common.fixed_size.maximum_height_px,
         )
         self.assertTrue(any(not edge.within_limit for member in common.member_budgets for edge in member.assessment.edge_assessments))
 

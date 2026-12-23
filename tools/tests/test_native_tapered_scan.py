@@ -91,7 +91,7 @@ class ConnectedScanTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             replace(changed, intervals=(scan.intervals[0], *changed.intervals[1:]))
         windows = [Row(required_source_footprint=((a-.5, 1.), (b-.5, 100.)),
-                       fixed_size=Row(output_width_px=scan.maximum_width_px)) for a, b in scan.column_ranges]
+                       fixed_size=Row(maximum_width_px=scan.maximum_width_px)) for a, b in scan.column_ranges]
         self.assertTrue(scan.covers_windows(windows))
         windows[2].required_source_footprint = ((first-.51, 30.),)
         self.assertFalse(scan.covers_windows(windows))

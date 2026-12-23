@@ -307,13 +307,15 @@ class NativeMemberReviewReportingContractTest(unittest.TestCase):
                 source_output_count=3, read_proof=_read_common_proof)
 
     def test_gold_consumes_only_explicit_review_references_and_own_budget_records(self):
+        from x5crop.detection.photo_geometry.direct_composition import compose_source
         lane, common, portfolio = _ordinary_fixture()
         gold = _gold(common)
         labels = _retained_placement_gold_labels(gold, lane)
         self.assertEqual([item['role'] for item in labels],
             ['primary', 'native_member_review', 'native_member_review', 'common_output'])
         for reference, label in zip(portfolio.reviews, labels[1:-1], strict=True):
-            self.assertEqual(label['output_footprints'], typed_read_model(native_member_review_outputs(common, reference)))
+            plan = compose_source(native_member_review_outputs(common, reference))
+            self.assertEqual(label['output_footprints'], typed_read_model(plan.windows))
             self.assertEqual(label['direct_use_budget_assessments'], typed_read_model(reference.direct_use_budget_assessments))
             self.assertEqual(label['budget_state'], 'passed')
             self.assertIsNone(label['acceptability_features'])

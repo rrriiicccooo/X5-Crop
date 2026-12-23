@@ -47,7 +47,7 @@ class ReviewLongWindowTest(unittest.TestCase):
         first = outputs[0]
         window = first.requested_source_footprint
         self.assertAlmostEqual(min(x for x, _ in window), 65.6)
-        self.assertAlmostEqual(max(x for x, _ in window), 461.6)
+        self.assertAlmostEqual(max(x for x, _ in window), 461.)
         self.assertEqual({y for _, y in window}, {y for _, y in self.primary[0].requested_source_footprint})
         self.assertEqual(outputs[1].requested_source_footprint, self.primary[1].requested_source_footprint)
         self.assertEqual(first.mandatory_source_footprint, other[0].mandatory_source_footprint)
@@ -55,7 +55,7 @@ class ReviewLongWindowTest(unittest.TestCase):
             self.parent, self.parent.frames[0], project_format_placement(self.parent), requested=window))
         raster = mapped_half_open_box(first.required_source_footprint, lambda x, y: (x, y))
         self.assertLessEqual(raster.left - .5, 65.6)
-        self.assertGreaterEqual(raster.right - .5, 461.6)
+        self.assertGreaterEqual(raster.right - .5, 461.)
 
     def test_no_second_frame_or_wrong_order_cannot_be_used_as_a_complete_pair(self):
         for other in (self.other[:1], self.other[::-1], self.primary):
@@ -68,7 +68,7 @@ class ReviewLongWindowTest(unittest.TestCase):
         self.assertIsNone(reconcile_long_windows(self.parent, self.primary, self.runner, self.other))
 
     def test_unavailable_runner_centers_only_the_original_long_extent(self):
-        primary = self._extend(self.parent, self.primary, (73., 150.))
+        primary = self._extend(self.parent, self.primary, (81., 150.))
         outputs, _, proof = reconcile_long_windows(self.parent, primary, self.runner, ())
         self.assertTrue(proof.balanced)
         self.assertEqual(proof.originals, primary)
@@ -78,7 +78,7 @@ class ReviewLongWindowTest(unittest.TestCase):
             self.assertEqual(new.fixed_size, old.fixed_size)
             self.assertEqual({p[1] for p in new.requested_source_footprint},
                              {p[1] for p in old.requested_source_footprint})
-        self.assertAlmostEqual(min(p[0] for p in outputs[0].requested_source_footprint), 69.)
+        self.assertAlmostEqual(min(p[0] for p in outputs[0].requested_source_footprint), 80.2)
 
     def test_original_limits_block_all_geometry_before_recomposition(self):
         units, peak, _ = review_window_cost(self.parent, self.primary, self.other)

@@ -558,7 +558,7 @@ class IndependentCrossRunnerReviewContractTest(unittest.TestCase):
         self.assertEqual([item['role'] for item in labels],
                          ['primary', 'native_endpoint', 'projection_input', 'independent_cross_runner'])
         self.assertEqual(labels[-1]['geometry_conformance'], 'safe')
-        self.assertEqual(labels[-1]['output_footprints'], typed_read_model(runner.proposal.output_footprints))
+        self.assertEqual(labels[-1]['output_footprints'], typed_read_model(runner.proposal.composition.windows))
         analysis = {**label_fixture._analysis(labels), 'count': 1}
         _retained_placement_summary((analysis,))
         self.assertIn('independent_cross_runner', {example.role for example in _examples((analysis,))})

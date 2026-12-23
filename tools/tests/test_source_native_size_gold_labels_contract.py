@@ -3,6 +3,8 @@
 from copy import deepcopy
 from dataclasses import replace
 from functools import lru_cache
+
+from x5crop.detection.photo_geometry.direct_composition import compose_source
 import unittest
 from unittest.mock import patch
 
@@ -78,7 +80,7 @@ def _source_review(*, expanded_parent=False):
 
 
 def _gold_fixture(review):
-    outputs = typed_read_model(_source_review().output_footprints)
+    outputs = typed_read_model(compose_source(_source_review().output_footprints).windows)
     geometry = _directional_geometry(deepcopy(outputs[0]["required_source_footprint"]))
     first_frame = geometry["frames"][0]
     geometry["count"] = len(outputs)
@@ -128,7 +130,7 @@ class SourceNativeSizeGoldLabelsContractTest(unittest.TestCase):
         self.assertEqual([item["role"] for item in labels], ["primary", "source_size_review"])
         self.assertEqual(labels[-1]["geometry_conformance"], "safe")
         self.assertEqual(labels[-1]["budget_state"], "passed")
-        self.assertEqual(labels[-1]["output_footprints"], typed_read_model(review.output_footprints))
+        self.assertEqual(labels[-1]["output_footprints"], typed_read_model(compose_source(review.output_footprints).windows))
         self.assertIsNone(labels[-1]["acceptability_features"])
         self.assertEqual(_examples((_analysis(labels),)), ())
         summary = _retained_placement_summary((_analysis(labels),))
@@ -177,8 +179,8 @@ class SourceNativeSizeGoldLabelsContractTest(unittest.TestCase):
         labels = _retained_placement_gold_labels(gold,lane)
         self.assertEqual([item['role'] for item in labels],
                          ['primary','source_size_review','common_output'])
-        self.assertEqual(labels[1]['output_footprints'],lane['source_native_size_review']['output_footprints'])
-        self.assertEqual(labels[2]['output_footprints'],lane['common_h_output']['output_footprints'])
+        self.assertEqual(labels[1]['output_footprints'], typed_read_model(compose_source(_source_review().output_footprints).windows))
+        self.assertEqual(labels[2]['output_footprints'], typed_read_model(attempt.common_output.composition.windows))
         self.assertEqual(_examples((_analysis(labels),)),())
         _retained_placement_summary((_analysis(labels),))
         borrowed=deepcopy(labels)

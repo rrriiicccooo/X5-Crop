@@ -619,11 +619,11 @@ class TemplateOutputReprojectionContractTest(unittest.TestCase):
         requested = output.requested_source_footprint
         self.assertAlmostEqual(
             max(x for x, _ in requested) - min(x for x, _ in requested),
-            output.fixed_size.output_width_px,
+            output.fixed_size.maximum_width_px,
         )
         self.assertAlmostEqual(
             max(y for _, y in requested) - min(y for _, y in requested),
-            output.fixed_size.output_height_px,
+            output.fixed_size.maximum_height_px,
         )
 
     def test_raw_joint_line_is_projected_at_reachable_native_reference(self) -> None:

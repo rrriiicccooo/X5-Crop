@@ -165,10 +165,10 @@ def build_template_gate(
         if not unsafe_saturations
         else failure_fact(
             GateGap.OUTPUT_FOOTPRINT_UNAVAILABLE,
-            detail=";".join(
+            detail=";".join(dict.fromkeys(
                 f"{fact.authority_side.value}:{fact.kind.value}"
                 for fact in unsafe_saturations
-            ),
+            )),
         )
     )
     budgets = tuple(

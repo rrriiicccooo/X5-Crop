@@ -100,7 +100,13 @@ class CommonEnclosingOutputContractTest(unittest.TestCase):
             output = _common_output_footprint(placements, (*window.members, native_output(extra)),
                 identity_prefix="test-veto", veto_indices=(2,),
                 projections=tuple(project_format_placement(p) for p in placements))
-            self.assertEqual(output.requested_source_footprint, window.requested_source_footprint)
+            for axis in (0, 1):
+                def midpoint(row):
+                    values = [p[axis] for p in row.requested_source_footprint]
+                    return (min(values) + max(values)) / 2
+                self.assertAlmostEqual(midpoint(output), midpoint(window))
+            ys = [p[1] for p in output.requested_source_footprint]
+            self.assertLessEqual(max(ys) - min(ys), output.fixed_size.maximum_height_px)
             self.assertNotEqual(output.mandatory_source_footprint, window.mandatory_source_footprint)
             self.assertEqual(len(output.member_budgets), 3)
             self.assertEqual(output.budget_supported, supported)

@@ -423,7 +423,7 @@ def _selected_output_gate_fact(
 ):
     aperture_state = (
         EvidenceState.NOT_APPLICABLE
-        if output.enclosing_support_aperture_risk is None
+        if getattr(output, "enclosing_support_aperture_risk", None) is None
         else output.enclosing_support_aperture_risk.aperture_authority_state
     )
     reconstruction = SimpleNamespace(

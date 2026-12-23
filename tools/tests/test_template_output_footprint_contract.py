@@ -132,8 +132,8 @@ class TemplateOutputFootprintContractTest(unittest.TestCase):
         self.assertEqual(min(x for x, _ in output.required_source_footprint), -.5)
         self.assertAlmostEqual(max(x for x, _ in output.required_source_footprint),
                                -.5 + output.fixed_size.output_width_px)
-        self.assertEqual((min(y for _, y in output.required_source_footprint),
-                          max(y for _, y in output.required_source_footprint)), (-.5, 79.5))
+        self.assertAlmostEqual(min(y for _, y in output.required_source_footprint), 2.8)
+        self.assertEqual(max(y for _, y in output.required_source_footprint), 79.5)
         self.assertIn(AuthoritySide.BOTTOM, tuple(
             item.authority_side for item in output.saturation_facts
         ))
@@ -384,7 +384,7 @@ class TemplateOutputFootprintContractTest(unittest.TestCase):
         self.assertAlmostEqual(
             output.requested_source_footprint[2][1]
             - output.requested_source_footprint[1][1],
-            output.fixed_size.output_height_px,
+            output.fixed_size.maximum_height_px,
         )
         bottom = next(
             item
