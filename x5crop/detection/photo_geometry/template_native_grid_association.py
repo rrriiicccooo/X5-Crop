@@ -345,7 +345,7 @@ def _input_fingerprint(phase, width, compartment_bounds, terminal_width, global_
         global_authority,
         None if grid is None else (grid.state, grid.prior_id, grid.phase_anchor_role_indices,
             grid.phase_anchor_observation_ids, grid.inferred_adjacency_ordinals, grid.unobserved_frame_ordinals),
-        None if direct is None else tuple((f.role_index, f.observation_id, f.state, f.bases,
+        None if direct is None else tuple((f.role_index, f.observation_id, f.evidence_group_id, f.state, f.bases,
             f.independent_support_region_count, f.trace_coordinates_px, f.width_excluded_material_conflict_ids)
             for f in direct.facts),
         None if inference is None else (inference.state, inference.inferred_role_indices,
@@ -503,6 +503,33 @@ def _independent_native_system(phase, anchors, facts_by_role, compartment_bounds
             native_expressions, native_ids, tuple(constraints))
 
 
+def _nested_bracket(fit, left, right):
+    """The entire smaller acquisition must also be present on the other edge."""
+    from .model import SPATIAL_SUPPORT_REGION_COUNT, independent_spatial_support_count
+
+    a, b = left.trace_coordinates_px, right.trace_coordinates_px
+    if len(a) == len(b):
+        return False
+    common, full = (a, b) if len(a) < len(b) else (b, a)
+    # These are sorted distinct original rays. Consume in lockstep without
+    # choosing a favourable intersection or interpolating a missing ray.
+    remaining = iter(full)
+    if (len(common) < 4 or any(t not in remaining for t in common)
+            or independent_spatial_support_count(full, common) != SPATIAL_SUPPORT_REGION_COUNT
+            or 2*(common[-1]-common[0]) < full[-1]-full[0]
+            or not 2*common[1] < full[0]+full[-1] < 2*common[-2]):
+        return False
+    # Even the closest pair of original positions must leave room for
+    # the widest frame. The two individual advances are checked separately
+    # against the full Grid and native envelopes, including unpaired rays.
+    lo = fit.role_bindings[left.role_index].full_position_interval_px
+    hi = fit.role_bindings[right.role_index].full_position_interval_px
+    if fit.template.direction == -1:
+        lo, hi = hi, lo
+    return hi.minimum-lo.maximum > max(fit.template.frame_width_px.maximum,
+                                      fit.pitch_fit.frame_width_px.maximum) + _EPSILON
+
+
 def _bracketed_native_roles(fit, ordinals, facts):
     """One wholly unobserved interior frame between two original full-height anchors."""
     from .model import SPATIAL_SUPPORT_REGION_COUNT
@@ -531,7 +558,8 @@ def _bracketed_native_roles(fit, ordinals, facts):
         else:
             left, right = (facts[i] for i in pair)
             if (left.observation_id != right.observation_id and left.evidence_group_id != right.evidence_group_id
-                    and left.trace_coordinates_px == right.trace_coordinates_px):
+                    and (left.trace_coordinates_px == right.trace_coordinates_px
+                         or _nested_bracket(fit, left, right))):
                 result.update(pair)
     return result
 

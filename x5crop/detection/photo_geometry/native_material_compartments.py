@@ -163,26 +163,30 @@ def observe_material_side_bridge(
             or exterior.dtype != np.bool_ or material.dtype != np.bool_
             or not 0 < short_kernel <= long_kernel):
         return None
-    missing_exterior = np.flatnonzero(~exterior)
-    present_material = np.flatnonzero(material)
-    if not len(missing_exterior) or not len(present_material):
+    if not len(row):
         return None
-    exterior_last = int(missing_exterior[0] - 1)
-    material_first = int(present_material[0])
-    intervening = np.arange(exterior_last + 1, material_first)
-    if not (0 <= exterior_last and 0 < len(intervening) <= short_kernel
-            and long_kernel <= intervening[0] <= intervening[-1] <= len(row) - long_kernel):
+    # An all-true exterior or all-false material also gives index zero,
+    # which cannot have a valid two-sided transition.
+    first = int(exterior.argmin())
+    material_first = int(material.argmax())
+    count = material_first-first
+    # The last exterior pixel occurs in every left flank. The first
+    # material pixel enters every right flank iff count < long_kernel.
+    if not (0 < count <= short_kernel and count < long_kernel
+            and long_kernel <= first <= material_first-1 <= len(row)-long_kernel):
         return None
-    observed = FiniteInterval(exterior_last - .5, material_first + .5)
+    observed = FiniteInterval(first-1.5, material_first+.5)
     if not (original_side_interval.minimum <= observed.minimum and observed.maximum <= original_side_interval.maximum):
         return None
-    for center in intervening:
-        if not (np.any(exterior[center - long_kernel:center])
-                and np.any(material[center:center + long_kernel])):
-            return None
+    # Remove the common prefix only when twice the entire original
+    # uint16 column sum is exact in float64. Each side retains every tap.
+    exact = 2*len(row)*65535 <= 2**53
     for kernel in (short_kernel, long_kernel):
-        response = _signed_flank_contrast(row[:, None, :], kernel)
-        if not np.all(response[intervening - kernel, 0] >= NATIVE_CODE):
+        origin = first-kernel if exact else 0
+        stop = material_first-1+kernel
+        response = _signed_flank_contrast(row[origin:stop, None, :], kernel)
+        offset = first-kernel-origin
+        if not np.all(response[offset:offset+count, 0] >= NATIVE_CODE):
             return None
     return observed
 

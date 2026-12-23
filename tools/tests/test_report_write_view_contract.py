@@ -490,6 +490,17 @@ class ReportWriteViewContractTest(unittest.TestCase):
             with patch.object(outputs, setting, 1):
                 self.assertEqual(b"".join(outputs._encode_shared_report_sections(record)), expected)
 
+    def test_interior_stock_reads_keep_exact_json_including_failed_and_escaped_reads(self):
+        text = "a03b" * outputs._MIN_RASTER_LENGTH
+        optical = {"interior_pair": {"scan": {"terminal_rgb_hex": text}},
+                   "interior_order": {"terminals": [{"rgb_hex": text}, {"rgb_hex": text+'"' }],
+                                      "transverse_end": {"original_rgb_hex": text},
+                                      "size": {"extra_medians_hex": text}}}
+        record = {"photo_geometry": {"lanes": [{"native_divider_ordinals": {"connected_optical": optical}}]}}
+        chunks = outputs._encode_shared_report_sections(record)
+        self.assertEqual(b"".join(chunks), _json_text(record).encode("utf-8"))
+        self.assertEqual(chunks.count(text.encode("ascii")), 4)
+
     def test_large_raster_inside_shared_proof_preserves_whole_record_and_failure_atomicity(self):
         text = "F" * outputs._MIN_RASTER_LENGTH
         stage = {"photo_span_reads": [{"twice_tiled_median_rgb_hex": text}]}

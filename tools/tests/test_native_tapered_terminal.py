@@ -17,6 +17,7 @@ from x5crop.detection.photo_geometry.native_compartment_work import NativeCompar
 from x5crop.detection.photo_geometry.native_interior_divider import (
     DividerSideSite, InteriorDividerRead, _common_rise, entry_conflict,
 )
+from x5crop.detection.photo_geometry.native_interior_terminal import interior_end_conflict, measure_interior_end
 from x5crop.detection.photo_geometry.native_tapered_terminal import _face, exterior_conflict, measure_stock_ends
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis as Basis
 from x5crop.detection.photo_geometry.template_model import ContactRelation, SequenceBindingUse as Use
@@ -65,6 +66,71 @@ class StockEndsTest(unittest.TestCase):
     def _divider_sites(self):
         return tuple(DividerSideSite(role, t, 447 if role == 2 else 377, '00'*6, True)
                      for t in self.traces for role in (1, 2))
+
+    def _transverse_end(self, high, replay=None, visits=10**8):
+        work = NativeCompartmentBudget('scan', 'lane', available_value_visits=visits,
+                                       persistent_input_bytes=0, maximum_temporary_bytes=10**8)
+        limits = (np.array((59000,)*3+(-1000,)*3), np.array((61000,)*3+(1000,)*3),
+                  np.full(3, 58000), np.full(3, 57000))
+        chains = tuple((Row(cell=Box(t-4, 180, t+5, 192)),) for t in self.traces[0:4])
+        order = Row(terminals=(Row(high=not high, face=object()),), plan=Row(maximum_gap_px=150.),
+                    chains=chains[:2], reverse=chains[2:])
+        read = measure_interior_end(self.source if replay is None else None, (512, 61), self.query, order,
+            self.edges, self.raw, Row(planes=((1., 0., 0., -1000.),)), limits, (12, 24, 3), work, replay)
+        return read, work.steps
+
+    def test_transverse_stock_requires_a_real_continuous_cut_and_picture_on_the_inside(self):
+        for high, key in ((False, Id('end:64')), (True, Id('end:447'))):
+            edge = self.edges[key]
+            self.raw[edge.transition_ids[0]].polarity *= -1
+            read, steps = self._transverse_end(high)
+            self.assertEqual((read.edge_id, read.stock_depth), (key, (66, 87)))
+            self.assertEqual(self._transverse_end(high, read), (read, steps))
+            self.assertIsNone(self._transverse_end(high, visits=0)[0])
+            with self.assertRaises(ValueError):
+                self._transverse_end(high, replace(read, stock_depth=(66, 88)))
+            pixels = self.source[::-1] if high else self.source
+            for region, value in (((slice(64, 88), 17), 19000), ((81, 30), 19000),
+                                  ((slice(88, 125), slice(None)), 1000), ((slice(30, 42), 21), 19000)):
+                before = pixels[region].copy()
+                pixels[region] = value
+                self.assertIsNone(self._transverse_end(high)[0].edge_id)
+                pixels[region] = before
+            peak = self.raw[edge.transition_ids[-1]]
+            peak.physical_position_interval_px = Span.exact(peak.canonical_coordinate_px)
+            self.assertIsNone(self._transverse_end(high)[0].edge_id)
+
+    def test_transverse_end_cannot_override_a_moved_anchor_or_an_inclusive_model_limit(self):
+        read, _ = self._transverse_end(True)
+        key = Id('end:447')
+        edge = self.edges[key]
+        span = edge.full_position_interval_px = Span(439., 455.)
+        line = Row(physical_position_offset_px=Span.exact(0.), observation_id=key, reference_trace_px=30.,
+                   physical_line_region=edge.physical_line_region, sequence_connection_constraint=None)
+        binding = Row(use=Use.PHASE_ANCHOR, observation_id=key, line_evidence=line, full_position_interval_px=span)
+        fit = Row(role_bindings=(None, binding), model_full_role_intervals_px=(span, span))
+        other = Row(**vars(fit))
+        roles = Row(positions_by_transition={k: (v.trace_coordinate_px, v.physical_position_interval_px)
+                    for k, v in self.raw.items()}, compartments=(Row(source_normal_extent_px=Span(300., 511.5)),))
+
+        def check(limit=10**7):
+            return interior_end_conflict(read, roles, (fit, other), self.edges, 6., limit, 512)
+
+        conflict, cost = check()
+        self.assertEqual(conflict.possible_photo_position, Span(300., 424.5))
+        self.assertEqual(check(cost), (conflict, cost))
+        self.assertIsNone(check(cost-1)[0])
+        other.model_full_role_intervals_px = (span, Span(430.5, 455.))
+        self.assertIsNone(check()[0])
+        other.model_full_role_intervals_px = (span, span)
+        line.physical_position_offset_px = Span.exact(-1.)
+        self.assertIsNone(check()[0])
+        line.physical_position_offset_px = Span.exact(0.)
+        other.role_bindings = (None, None)
+        self.assertIsNone(check()[0])
+        other.role_bindings = (None, binding)
+        binding.use = Use.LOCAL_REFINEMENT
+        self.assertIsNone(check()[0])
 
     def test_divider_rise_needs_both_sides_and_every_original_peak(self):
         key = Id('end:447')

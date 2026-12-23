@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 import math
+import re
 
 import numpy as np
 
@@ -91,9 +92,12 @@ def _rgb_bytes(pixels):
     return np.asarray(pixels, dtype="<u2").tobytes().hex()
 
 
+_LOWER_HEX = re.compile("[0-9a-f]*")
+
+
 def _validate_rgb(encoded, shape):
     size = math.prod(shape) * 3
-    if len(encoded) != 4 * size or encoded.strip("0123456789abcdef"):
+    if type(encoded) is not str or len(encoded) != 4 * size or _LOWER_HEX.fullmatch(encoded) is None:
         raise ValueError("optical compartment lost registered original RGB")
 
 

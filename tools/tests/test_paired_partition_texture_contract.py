@@ -20,7 +20,10 @@ from x5crop.detection.photo_geometry.native_paired_partition_texture import (
     _texture_supported, _wall_side_cells,
 )
 from x5crop.detection.photo_geometry.native_film_material import paired_stock_color_planes
-from x5crop.detection.photo_geometry.native_material_compartments import NativeMaterialCompartment
+from x5crop.detection.photo_geometry.native_material_compartments import (
+    NativeMaterialCompartment, observe_material_side_bridge,
+)
+from x5crop.detection.photo_geometry.native_exterior_cross_support import _signed_flank_contrast, NATIVE_CODE
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis as Basis
 
 
@@ -30,6 +33,33 @@ def budget(visits=10**7):
 
 
 class PairedPartitionTextureTest(unittest.TestCase):
+    def test_bridge_only_reads_complete_flanks_and_preserves_signed_thresholds(self):
+        rng = np.random.default_rng(175)
+        size = 512
+        for first in (24, 233, size-30):
+            for short, long in ((1, 3), (6, 6), (6, 24)):
+                for count in range(short+2):
+                    stop = first+count
+                    for contrast in (256, 257, 258, 65535):
+                        rgb = rng.integers(0, 65536, (size, 3), dtype=np.uint16)
+                        rgb[first-long:first] = contrast
+                        rgb[first:min(size, stop+long)] = 0
+                        before = np.arange(size) < first
+                        after = np.arange(size) >= stop
+                        interval = FiniteInterval(first-1.5, stop+.5)
+                        expected = None
+                        if (0 < count <= short and stop-1 <= size-long
+                                and all(before[i-long:i].any() and after[i:i+long].any()
+                                        for i in range(first, stop))
+                                and all(np.all(_signed_flank_contrast(rgb[:, None, :], k)[first-k:stop-k]
+                                               >= NATIVE_CODE) for k in (short, long))):
+                            expected = interval
+                        self.assertEqual(observe_material_side_bridge(rgb, before, after, interval,
+                            short_kernel=short, long_kernel=long), expected)
+        for outside, inside in ((np.ones(size, bool), after), (before, np.zeros(size, bool))):
+            self.assertIsNone(observe_material_side_bridge(rgb, outside, inside, interval,
+                              short_kernel=6, long_kernel=24))
+
     def test_rail_reads_keep_original_row_order_and_validate_skipped_pixels(self):
         pixels = np.arange(7*101*3, dtype='>u2').reshape(7, 101, 3)
         encoded = _rgb_bytes(pixels)
@@ -40,7 +70,7 @@ class PairedPartitionTextureTest(unittest.TestCase):
         wall = Record(material=pixels[:, :, 0], sides=sides)
         self.assertEqual(rail_read_visits((wall,), 101), 7*(24*101+128+512*26))
         bad = encoded[:600]+'?'+encoded[601:]
-        for data in (bad, encoded[12:]):
+        for data in (bad, encoded[12:], encoded[:600]+'A'+encoded[601:], encoded[:-1]+'\n'):
             with self.assertRaisesRegex(ValueError, 'original RGB'):
                 _rail_limits((wall,), (data,), 101, 3, 6)
 

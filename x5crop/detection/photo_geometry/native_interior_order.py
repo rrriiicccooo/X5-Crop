@@ -9,6 +9,7 @@ from .native_guarded_scene_rays import GuardedSceneRay
 from .native_neighboring_stock import StockRailAnchor, measure_stock_chains
 from .native_interior_size import InteriorSizeRead, measure_interior_size
 from .native_interior_divider import entry_conflict
+from .native_interior_terminal import InteriorEndRead, interior_end_conflict, measure_interior_end
 from .native_tapered_terminal import StockEndRead, exterior_conflict, measure_stock_ends
 
 
@@ -75,12 +76,16 @@ class InteriorOrderRead:
     reverse: tuple[tuple[GuardedSceneRay, ...], ...]
     size: InteriorSizeRead | None = None
     terminals: tuple[StockEndRead, ...] = ()
+    transverse_end: InteriorEndRead | None = None
 
     def __post_init__(self):
         n = len(self.plan.spans)+1
         expected = tuple(i for i in range(1, n+1) if i != self.plan.ordinal)
         orders = self.chains+self.reverse
         sites = tuple(r for row in orders for r in row)
+        if self.transverse_end is not None and (len(self.terminals) != 1 or self.terminals[0].face is None
+                or self.terminals[0].high == self.transverse_end.high):
+            raise ValueError("a transverse terminal needs a separate signed proof at the opposite end")
         if self.terminals and (self.size is None or not self.size.complete
                 or tuple(t.high for t in self.terminals) != tuple(sorted({t.high for t in self.terminals}))
                 or any(t.face is not None and t.face.photo_contact is not None for t in self.terminals)):
@@ -142,7 +147,12 @@ def measure_interior_order(source, shape, query, occupancy, template, stock, pla
     order = InteriorOrderRead(plan, measured.anchors, measured.samples, measured.chains, measured.reverse, size)
     ends = measure_stock_ends(source, shape, query, template.frame_width_px.minimum, edges, raw, stock,
         measured.rail_limits, kernels, order.chains, work, replay, interior=order)
-    return replace(order, terminals=ends) if ends else order
+    if not ends:
+        return order
+    order = replace(order, terminals=ends)
+    transverse = measure_interior_end(source, shape, query, order, edges, raw, stock, measured.rail_limits,
+        kernels, work, None if replay is None else replay.transverse_end)
+    return replace(order, transverse_end=transverse) if transverse is not None else order
 
 
 def refute_observed_wall(order, roles, fits, edges, guard, limit, length):
@@ -152,6 +162,10 @@ def refute_observed_wall(order, roles, fits, edges, guard, limit, length):
 
     plan = order.plan
     conflict, spent = entry_conflict(order, roles, fits, edges, guard, limit)
+    if conflict is not None:
+        return conflict, spent
+    conflict, charge = interior_end_conflict(order.transverse_end, roles, fits, edges, guard, limit-spent, length)
+    spent += charge
     if conflict is not None:
         return conflict, spent
     for read in order.terminals:

@@ -420,6 +420,35 @@ def _typed_source(
 
 
 class NativeGridAssociationContractTests(unittest.TestCase):
+    def test_nested_original_rays_keep_full_intervals_and_require_all_three_regions(self):
+        phase = _two_relation_phase()
+        direct = phase.direct_role_binding_authority
+        full = (1, 3, 5, 7, 9, 11, 13, 15, 17)
+        common = (3, 5, 9, 11, 15)
+
+        def evidence(a, b):
+            return replace(phase, direct_role_binding_authority=replace(direct, facts=tuple(
+                replace(f, trace_coordinates_px=a if f.role_index == 1 else b) for f in direct.facts)))
+
+        for a, b in ((full, common), (common, full)):
+            measured = evidence(a, b)
+            proof = native.assess_native_grid_association(measured)
+            self.assertTrue(proof.matches_inputs(measured, None))
+            self.assertEqual(proof.state, EvidenceState.SUPPORTED)
+            self.assertEqual(proof.lp_solve_count, 2)
+            for f in proof.facts:
+                self.assertIsNotNone(f.stock_projection)
+                endpoint = f.end if f.relation_ordinal == 1 else f.next_start
+                self.assertEqual(f.stock_projection.response_px, endpoint.native_full_interval_px)
+            self.assertFalse(proof.matches_inputs(evidence(a, (3, 5, 9, 12, 15)), None))
+        for rejected in ((3, 5, 9, 12, 15), (1, 3, 13, 15), (5, 7, 9, 11), (1, 9, 17)):
+            proof = native.assess_native_grid_association(evidence(full, rejected))
+            self.assertFalse(any(f.stock_projection for f in proof.facts))
+        bindings = list(phase.best.role_bindings)
+        bindings[1] = replace(bindings[1], full_position_interval_px=FiniteInterval(190., 240.))
+        wider = replace(evidence(full, common), best=replace(phase.best, role_bindings=tuple(bindings)))
+        self.assertFalse(any(f.stock_projection for f in native.assess_native_grid_association(wider).facts))
+
     def test_bracketed_unobserved_frame_retains_both_full_native_departures(self):
         phase = _two_relation_phase()
         original = phase.best
