@@ -189,6 +189,9 @@ class DividerOrdinalMeasurement:
         if self.separated_scenes is not None and self.separated_scenes.measured_width is not None:
             return self.separated_scenes.measured_width.evidence
         optical = self.connected_optical
+        field = getattr(getattr(optical, 'tapered_stock', None), 'closing_field', None)
+        if field is not None and field.protection is not None:
+            return field.protection.measured
         projected = getattr(getattr(optical, 'projected_scan', None), 'protection', None)
         if projected is not None and projected.crossings and not self.partition.unassigned:
             return projected.measured

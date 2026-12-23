@@ -12,6 +12,7 @@ from .model import (
 from .native_aperture_raster import _material_bands
 from .native_aperture_rim import NativeRimHeightRead
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
+from .native_closing_field import ClosingFieldRead, measure_closing_field
 from .native_closing_scenes import measure_closing_scenes
 from .native_closing_stock import ClosingStockContact, closing_contact
 from .native_compartment_work import NativeCompartmentStage as Stage
@@ -92,6 +93,7 @@ class TaperedStockRead:
     closing_rim: NativeRimHeightRead | None = None
     closing_advance: ClosingAdvance | None = None
     wall_continuations: tuple[WallContinuation, ...] = ()
+    closing_field: ClosingFieldRead | None = None
 
     def __post_init__(self):
         n = len(self.gap.cores)+2
@@ -104,6 +106,16 @@ class TaperedStockRead:
                        for r in self.wall_continuations)):
             raise ValueError("a continuation requires a distinct through wall with the original measured order")
         advance = self.closing_advance
+        if self.closing_field is not None:
+            field = self.closing_field.protection
+            suppliers = {(r.role_index, r.face_id, r.edge_id, r.partner_id) for r in self.wall_continuations}
+            if advance is None or field is not None and (
+                    field.advance != advance or field.shared != self.gap.shared or field.guard != local//2
+                    or any((v.role_index, v.face_id, v.edge_id, v.peer_id) not in suppliers for v in field.limits)
+                    or len(field.intervals) != n or self.closing_rim is None
+                    or field.height_ids != self.closing_rim.observation_ids
+                    or field.height != self.closing_rim.measured_height_px):
+                raise ValueError("closing field lost its original gap, height or paired advance")
         if advance is not None and (not closing or not self.closing_rim or self.closing_rim.measured_height_px is None
                 or advance.slot+1 != self.gap.ordinal or advance.band_ids[1:] != self.gap.band_ids
                 or advance.band_ids[0] != self.gap.closing.reference.band_ids[advance.slot-1]
@@ -441,7 +453,7 @@ def _separate_from_neighbor(ray, chains, ordinal, width, guard, transverse):
 
 def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap, walls, blocks,
                            inventory, kernels, maximum_gap, work, replay, *, bands, edges, raw, measurements,
-                           cross_traces, partition, all_colors=None, cells=None):
+                           cross_traces, partition, all_colors=None, cells=None, fields=(), stripe=None):
     """Spread the search across the strip. Neither search centers nor a chain alone can assign an edge."""
     count, width = template.count, template.frame_width_px.minimum
     if gap.closing is not None:
@@ -449,7 +461,7 @@ def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap,
                                           stock, all_colors, kernels, maximum_gap, work, replay, inventory.original_medians)
         if measured is None:
             return None
-        samples, chains, later, planes = measured
+        samples, chains, later, planes, rails = measured
         anchors = tuple(StockRailAnchor(w.support, w.sides) for w in walls)
         rim = None if cells is None else measure_strip_rim(source, shape, query, template,
             cross_traces, partition, walls, planes[0], work, None if replay is None else replay.closing_rim,
@@ -459,8 +471,12 @@ def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap,
         continuations = () if rim is None or rim.measured_height_px is None or template.direction != 1 else (
             measure_wall_continuations(source, shape, query, gap, walls, blocks, kernels, bands, edges,
                                        raw, measurements, work, None if replay is None else replay.wall_continuations))
+        field = measure_closing_field(source, shape, query, template, gap, walls, fields, stripe, rails, kernels,
+            partition, rim, advance, work, None if replay is None else replay.closing_field,
+            continuations=continuations, edges=edges, traces=cross_traces)
         return TaperedStockRead(gap, samples, chains, anchors, kernels, later, (), None,
-                                 closing_rim=rim, closing_advance=advance, wall_continuations=continuations)
+                                 closing_rim=rim, closing_advance=advance, wall_continuations=continuations,
+                                 closing_field=field)
     start = gap.cores[0][0]-width*(1+int(gap.ordinal == 1))
     stop = gap.cores[-1][1]+width*(1+int(gap.ordinal == count-1))
     step = (stop-start)/(count-1)

@@ -786,6 +786,12 @@ def _check_paired_advances(members, divider, edge_count, band_count):
                 raise ValueError("paired advances changed their source, roles or signed gap")
         association = member.native_grid_association
         if association is not None:
+            field = getattr(getattr(stock, 'closing_field', None), 'protection', None)
+            if field is not None:
+                fit = member.phase_assessment.best
+                if (association.native_compartment_bounds != (field.grid_bounds(fit) if association.variable_count else ())
+                        or member.work.native_grid_input_scan_bound < 512+130*len(fit.role_bindings)):
+                    raise ValueError("inferred end lost the independently continued stock wall or its charge")
             for fact in association.facts:
                 projection = fact.stock_projection
                 entrance = expected if fact.relation_ordinal == 1 and isinstance(expected, PairedAdvance) else None
@@ -978,8 +984,9 @@ def read_common_phase_selection(lane, *, read_proof):
     measured = (divider is not None and (divider.interior_size is not None or divider.transverse_size is not None
                 or isinstance(strip_scan(divider), ProjectedScanProtection) or independent_strip_height(divider) is not None
                 or getattr(optical, "profile_stock", None) is not None and optical.profile_stock.height is not None
-                or getattr(optical, "tapered_stock", None) is not None and optical.tapered_stock.scan is not None
-                    and optical.tapered_stock.scan.protection is not None
+                or getattr(optical, "tapered_stock", None) is not None and any(
+                    v is not None and v.protection is not None
+                    for v in (optical.tapered_stock.scan, optical.tapered_stock.closing_field))
                 or divider.registered_scan is not None or divider.signed_strip_order is not None or divider.interleaved_scene_order
                 or divider.bracketed_size is not None or divider.short_end_domain is not None
                 or divider.separated_scenes is not None and divider.separated_scenes.measured_width is not None))

@@ -27,6 +27,7 @@ from .native_profile_surround import SurroundProtection
 from .native_profile_tail import TailScanProtection, tail_cuts
 from .native_tapered_scan import TaperedScanProtection
 from .native_interior_field import InteriorFieldProtection
+from .native_closing_field import ClosingFieldProtection
 from .native_projected_scan import ProjectedScanProtection
 from .template_projected_output import projected_transverse
 from .template_strip_output import (
@@ -601,7 +602,7 @@ def _member_retained_bytes(proof, role_count):
         + 4096 * len(proof.optical_original_outputs)
         + (0 if proof.strip_protection is None else 4096 + 1024*len(proof.guarded_optical_intervals)
            + (256*len(proof.strip_protection.scan.cuts)
-              if isinstance(proof.strip_protection.scan, InteriorFieldProtection) else 0)
+              if isinstance(proof.strip_protection.scan, (InteriorFieldProtection, ClosingFieldProtection)) else 0)
            + 768*len(proof.strip_protection.local_coordinates)
            + 128*sum(len(p) for p in (*proof.strip_protection.alternate_mandatory,
                                       *proof.strip_protection.enclosing_mandatory)))
@@ -1048,6 +1049,9 @@ def _guarded_window_cost(outputs, scan=None):
         # Both rebuilt windows use exactly four measured vertices. The
         # original polygons are traversed only to verify containment.
         return 8192 + 16384*len(outputs) + 256*sum(vertices), 16384 + 2*space
+    if isinstance(scan, ClosingFieldProtection):
+        # One measured rectangle per photo, no convex hull or intermediate window.
+        return 8192+6144*len(outputs)+256*sum(vertices), 16384+2*space
     if isinstance(scan, InteriorFieldProtection):
         return 8192+2*visits, 16384+2*space
     if isinstance(scan, TaperedScanProtection):
@@ -1527,6 +1531,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     guarded_scene_aperture_faces = ()
     separated_protection = None
     strip_protection = None
+    closing_pending = False
     width_before_partition = bracketed = bracketed_protection = None
     short_plan = short_end_protection = None
     native_before = (0, 0) if direct_role_input_preparation is None else (
@@ -1673,6 +1678,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
 
     def result():
         nonlocal compartment_role_conflicts, work
+        if closing_pending and strip_protection is None:
+            gaps.append(PhaseMemberOutputGap.PHASE_GEOMETRY_UNAVAILABLE)
         if ((ordinal_roles is not None or terminal_protections) and not work.native_compartment_check_work_units and gaps
                 and not compartment_role_conflicts
                 and not outputs and PhaseMemberOutputGap.WORK_BOUND_EXCEEDED not in gaps):
@@ -2367,6 +2374,15 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     if ordinals:
         compartment_grid_bounds = () if compartment is None else compartment.grid_role_bounds(fit)
         terminal_width = None
+        field = strip_scan(transverse_partition)
+        if isinstance(field, ClosingFieldProtection) and compartment is None and end_partition is None:
+            checks = 512+128*len(fit.role_bindings)
+            if current_work_units()+pending_work+checks > available_work_units:
+                gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
+                detail = "continued wall Grid input work bound exceeded"
+                return result()
+            work = replace(work, native_grid_input_scan_bound=work.native_grid_input_scan_bound+checks)
+            compartment_grid_bounds = field.grid_bounds(fit)
         if end_partition is not None:
             checks = 256 + 64 * len(fit.role_bindings)
             if current_work_units() + pending_work + checks > available_work_units:
@@ -2466,7 +2482,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     strip = strip_scan(texture_partition or transverse_partition)
     lengths = ()
     local_coordinates = ()
-    if (strip is not None and not gaps and pair is None and bracketed is None and whole_photo_coverage is None
+    closing_check = (isinstance(strip, ClosingFieldProtection)
+                     and set(gaps) == {PhaseMemberOutputGap.PHASE_GEOMETRY_UNAVAILABLE})
+    if (strip is not None and (not gaps or closing_check) and pair is None and bracketed is None and whole_photo_coverage is None
             and width_completion is None and (cross.status == CrossFitStatus.UNRESOLVED
                 or (is_enclosing_strip(strip) or isinstance(strip, InteriorFieldProtection))
                 and cross.status == CrossFitStatus.RESOLVED)):
@@ -2477,9 +2495,18 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 or extra_bytes+chain_bytes <= maximum_photo_support_temporary_bytes)):
             work = replace(work, guarded_coverage_work_units=charge,
                            peak_temporary_bytes=max(work.peak_temporary_bytes, extra_bytes+chain_bytes))
-            if strip_supports(strip, assessed, member_cross_context, width):
+            from .template_closing_field import closing_continuity
+
+            if (strip_supports(strip, assessed, member_cross_context, width)
+                    and (not isinstance(strip, ClosingFieldProtection)
+                         or closing_check and closing_continuity(strip, assessed, adjacency))):
                 lengths, local_coordinates = strip_history_protection(strip, history, refuted_removed_faces,
-                    propagation, assessed, width, native_grid)
+                    propagation, assessed, width, native_grid, member_cross_context)
+                if closing_check and lengths:
+                    # Only defer the single shared seam. A failed placement must
+                    # still report its unresolved sign, including on early returns.
+                    closing_pending = True
+                    gaps.clear()
     if bracketed is not None:
         direct = assessed.direct_role_binding_authority
         if (not gaps and direct is not None and direct.state == EvidenceState.SUPPORTED
@@ -2724,6 +2751,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 if lengths:
                     placement = measured_placement
                     strip_protection = protected
+                    if closing_pending:
+                        detail = "gap sign remains unresolved, both photos retain the complete measured envelope"
                 if isinstance(whole_photo_coverage, SeparatedProtection):
                     separated_protection = whole_photo_coverage
                 if isinstance(whole_photo_coverage, (BracketedProtection, InteriorScanProtection, TransverseScanProtection)):
@@ -2821,15 +2850,19 @@ def _raster_window_starts(members, size_proof, slots):
 
 
 def measured_strip_heights(members):
-    return tuple((scan if isinstance(scan, InteriorFieldProtection) else
+    return tuple((scan if isinstance(scan, (InteriorFieldProtection, ClosingFieldProtection)) else
                   DirectFrameHeightObservation(scan.height_ids, scan.height))
                  if m.strip_protection is not None and isinstance(scan := m.strip_protection.scan,
-                    (TaperedScanProtection, ProjectedScanProtection, InteriorFieldProtection))
+                    (TaperedScanProtection, ProjectedScanProtection, InteriorFieldProtection, ClosingFieldProtection))
                  else None for m in members)
 
 
 def _validate_named_common_windows(outputs, members, size_proof, slots):
     if size_proof is not None and not size_proof.placement_member_indices:
+        if size_proof.original_field_widths != tuple(m.cross_context.output_source_geometry.width_state.extent_projection_px()
+                for m in members if m.strip_protection is not None
+                and isinstance(m.strip_protection.scan, ClosingFieldProtection)) and size_proof.state == EvidenceState.SUPPORTED:
+            raise ValueError("closing field changed a member's original width")
         for index, member in enumerate(members):
             context = member.cross_context
             if context is None or context.terminal_protection is None:
@@ -3002,7 +3035,8 @@ class CompletePhaseOutputProof:
                         or proof.work.peak_temporary_bytes < max(space, 65536+32768*len(protection.scan.intervals))
                         or (protection.original_lengths, protection.local_coordinates) != strip_history_protection(
                             protection.scan, history, proof.refuted_removed_faces, proof.adjacency_propagation,
-                            proof.phase_assessment, proof.source_frame_width_authority, proof.native_grid_association)):
+                            proof.phase_assessment, proof.source_frame_width_authority, proof.native_grid_association,
+                            proof.cross_context)):
                     raise ValueError("strip protection lost the measured history or projection work")
             if proof.separated_protection is not None and (
                     proof.guarded_optical_intervals != proof.separated_protection.with_original_models(
@@ -3301,19 +3335,31 @@ def _contained_ordinal_witness_counts(proof, evidence):
         if len(spans) != len(compartments):
             return None
         intervals = tuple((span, FiniteInterval(-.5, evidence.source_shape[1] - .5)) for span in spans)
-    elif isinstance(strip, InteriorFieldProtection):
+    elif isinstance(strip, (InteriorFieldProtection, ClosingFieldProtection)):
         size = proof.source_size_proof
         compartments = evidence.partition.compartments
         witnesses, direction = evidence.roles.original_witnesses, evidence.roles.direction
         intervals = strip.intervals
         checks = (aggregate_cost+128*len(proof.members)+512*len(proof.common_member_keys)*(1+len(compartments))
                   +128*len(witnesses)+256*len(evidence.partition.unassigned)+512*len(compartments))
+        if isinstance(strip, ClosingFieldProtection):
+            checks += 128*len(proof.members)*(1+len(strip.limits))
+            if proof.work_units+checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS:
+                return None
+            for member in proof.members:
+                grid = member.native_grid_association
+                if grid is None:
+                    continue
+                fit = member.phase_assessment.best
+                if (grid.native_compartment_bounds != (strip.grid_bounds(fit) if grid.variable_count else ())
+                        or member.work.native_grid_input_scan_bound < 512+130*len(fit.role_bindings)):
+                    return None
         if (proof.work_units+checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS or direction != 1 or not size.field_controls
                 or size.measured_compartment_height != DirectFrameHeightObservation(strip.height_ids, strip.height)
                 or size.measured_compartment_width is None or size.measured_compartment_width != evidence.width_evidence
                 or any(not p.width_px.contains(size.source_geometry.fixed_output_size.frame_width_px)
                        for p in size.measured_compartment_width.pairs)
-                or any(bool(part.witness_indices) == (part.ordinal == strip.reserved) for part in compartments)
+                or any(bool(part.witness_indices) == (part.ordinal == getattr(strip, 'reserved', None)) for part in compartments)
                 or any(m.strip_protection is None for m in proof.members if m.physical_refutation is None)
                 or not strip_witnesses_covered(strip, evidence)):
             return None

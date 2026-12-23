@@ -461,11 +461,17 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
         if admission.current_source_domain_admitted is False or admission.original_source_domain_admitted is False:
             return unavailable(PhaseMemberOutputGap.SOURCE_DOMAIN_UNAVAILABLE,
                 'qualified phase member lacks complete safe output')
-        if adjacency.state != EvidenceState.SUPPORTED:
+        from .template_closing_field import ClosingFieldProtection, closing_continuity
+
+        shared = strip_protection is not None and isinstance(strip_protection.scan, ClosingFieldProtection)
+        if shared and not closing_continuity(strip_protection.scan, phase, adjacency):
+            return unavailable(PhaseMemberOutputGap.PHASE_GEOMETRY_UNAVAILABLE,
+                'the closing seam lost its exact pair or another relation is unresolved')
+        if not shared and adjacency.state != EvidenceState.SUPPORTED:
             return unavailable(PhaseMemberOutputGap.NATIVE_ADJACENCY_CONTRADICTED
                 if adjacency.state == EvidenceState.CONTRADICTED else PhaseMemberOutputGap.PHASE_GEOMETRY_UNAVAILABLE,
                 'qualified phase member lacks complete safe output')
-        if conditional_phase_geometry_failure(phase) is not None:
+        if not shared and conditional_phase_geometry_failure(phase) is not None:
             return unavailable(PhaseMemberOutputGap.PHASE_GEOMETRY_UNAVAILABLE,
                 'qualified phase member lacks complete safe output')
         if width is not None and width.state == EvidenceState.CONTRADICTED:
@@ -490,13 +496,15 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
         if strip_protection is not None:
             from .template_strip_output import (
                 InteriorFieldProtection, enclosing_obligations, measured_strip_windows, strip_original_placement, strip_supports,
-                covered_strip_rows, strip_prior_supported,
+                alternative_obligations, covered_strip_rows, strip_prior_supported,
             )
             from .template_output import template_direct_use_budget_assessment
 
             scan = strip_protection.scan
             original = None if placement is None else strip_original_placement(scan, placement, cross_context)
             if (placement is None or source_reconciliation is not None or not optical_original_outputs
+                    or shared and strip_protection.alternate_mandatory != alternative_obligations(
+                        scan, original, optical_original_outputs, cross_context)
                     or isinstance(scan, InteriorFieldProtection) and strip_protection.alternate_mandatory != tuple(
                         row.mandatory_source_footprint for row in optical_original_outputs)
                     or len(outputs) != fit.template.count or any(not row.source_authority_supported for row in outputs)

@@ -164,19 +164,28 @@ def _brackets(query, template, source_id, cores, sites, radius, depth, midline, 
 
 
 def measure_profile_width(source, shape, query, template, cores, walls, blocks, rgb, kernels, rails, work, replay,
-                          *, missing=None, interior=None):
+                          *, missing=None, interior=None, closing=None):
     """The wall layout selects the controls before reading any positive face."""
     local, wide, step = kernels
     r, radius = local//2, (wide-1)//2
     traces = query.trace_positions_px
     reach = math.ceil((template.pitch_px.maximum-template.frame_width_px.minimum)/step)
     small, broad = math.ceil(local/step), math.ceil(wide/step)
-    if (len(cores) < 3 or len(cores)+1+int(missing is not None) != template.count
+    if (len(cores) < 3 or len(cores)+1+int(missing is not None or closing is not None) != template.count
             or template.direction != 1 or not traces
             or not 0 < r < radius or reach < broad or traces[0] < radius or traces[-1]+radius >= shape[1]
             or any(b-a <= 2*radius for a, b in zip(traces, traces[1:]))):
         return None
     controls = width_controls(template.count, missing) if interior is None else interior.width_controls
+    if closing is not None:
+        # The two outermost enclosed frames of the uninterrupted prefix.
+        # Only their four original walls are colour controls. Keep strict
+        # sharp departures, including both wings of each full colour field.
+        if interior is not None or missing is not None or not 5 <= closing <= len(cores):
+            return None
+        indices = (0, 1, closing-3, closing-2)
+        cores, walls, blocks = (tuple(items[i] for i in indices) for items in (cores, walls, blocks))
+        controls = ((2, 0), (closing-1, 2))
     if not controls:
         return None
     bins = tuple((math.ceil(a/step), b//step) for a, b in cores)
@@ -188,12 +197,13 @@ def measure_profile_width(source, shape, query, template, cores, walls, blocks, 
     n = len(traces)
     area = (2*radius+1)*step
     cells = n*sum(b-a for a, b in bins)
-    wall_area = 0 if interior is not None else sum(b-a for a, b in cores)*shape[1]
+    shared = interior is not None or closing is not None
+    wall_area = 0 if shared else sum(b-a for a, b in cores)*shape[1]
     scratch = 32768+64*wall_area+512*(cells+4*n*span)+128*area*cells
     if not work.reserve(Stage.MATERIAL_FACE_PLAN,
             16384+128*wall_area+512*((area+1)*cells+4*n*(span+n)), scratch):
         return None
-    colors = blocks if interior is not None else tuple(
+    colors = blocks if shared else tuple(
         source[a:b] if source is not None else _read_rgb(code, (b-a, shape[1]))
         for code, (a, b) in zip(blocks, cores, strict=True))
     base = np.concatenate([rgb[:, a:b] for a, b in bins], axis=1)*.5

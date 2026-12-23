@@ -76,7 +76,9 @@ def _probe_pair(source, replay, saved, work, live, query, i, bounds, transverse,
         area = (bottom-top)*(right-left)
         keep = 2048+12*area
         scratch = live+keep+512*area+2048*len(seen)
-        if not work.reserve(Stage.INTERIOR_SCENE_READ, 8192+1536*area, scratch, retain=keep):
+        # The mask touches every pixel. Structure tensors and sorting only
+        # visit actual candidate sites. Prepay each pass before entering it.
+        if not work.reserve(Stage.INTERIOR_SCENE_READ, 8192+192*area, scratch, retain=keep):
             return None
         if source is None:
             if replay is None or len(saved) >= len(replay.original_cells):
@@ -88,7 +90,12 @@ def _probe_pair(source, replay, saved, work, live, query, i, bounds, transverse,
             raise ValueError("overlapping original scene rows disagree")
         previous = rgb[-(h-1):].copy()
         saved.append(_rgb_bytes(rgb))
-        sites = _structure_sites(rgb, _windows(rgb, h, w, 1, floor, rails[-1]), h, w)
+        possible = _windows(rgb, h, w, 1, floor, rails[-1])
+        if not len(possible):
+            continue
+        if not work.reserve(Stage.INTERIOR_SCENE_READ, 8192+64*area+1536*len(possible), scratch):
+            return None
+        sites = _structure_sites(rgb, possible, h, w)
         x, y = sites.T
         shift = np.maximum(np.abs(y+left-middle), np.abs(y+left+w-middle))*slope+guard
         # Sort only actual measurements. A missed or late pair can only withhold the proof.
@@ -253,4 +260,4 @@ def measure_closing_scenes(source, shape, query, occupancy, template, gap, walls
         return None
     if source is None and len(saved) != len(replay.original_cells):
         raise ValueError("unexpected sliding scene samples")
-    return tuple(saved), complete, later, planes
+    return tuple(saved), complete, later, planes, rails

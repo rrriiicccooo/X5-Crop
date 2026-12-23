@@ -190,6 +190,9 @@ When it has to estimate a photo's position between two others, it also checks ho
 on both sides can differ from their predicted positions.
 Both crops still include any area that could belong to either photo. If the safe crop remains uncertain,
 the entire scan goes to review.
+X5 Crop also checks the edges of the entire scan and verifies the width using two photos with clear gaps
+on both sides. Even when it cannot tell whether two photos touch, it can export the whole strip if the same
+set of fixed crop windows protects every photo in all remaining layouts.
 If the transition from film base to photo is gradual, the program checks both sides in the original scan
 and accounts for the range of possible edge positions when checking the gap between photos.
 If a gap is visible only in places, X5 Crop can measure photo height elsewhere on the same strip

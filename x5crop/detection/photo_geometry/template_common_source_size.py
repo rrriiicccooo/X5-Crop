@@ -8,6 +8,7 @@ from enum import Enum
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from .output_model import OutputBoundaryUse
 from .native_interior_field import InteriorFieldProtection
+from .native_closing_field import ClosingFieldProtection
 from .source_geometry import SourceScanGeometry
 from .template_cross import calibrate_source_frame_height
 from .template_cross_model import CrossFitStatus
@@ -54,6 +55,7 @@ class CommonSourceSizeProof:
     measured_compartment_height: DirectFrameHeightObservation | None = None
     placement_member_indices: tuple[int, ...] = ()
     field_controls: tuple[DirectFrameWidthObservation, ...] = ()
+    original_field_widths: tuple[FiniteInterval, ...] = ()
     state: EvidenceState = field(init=False)
 
     def __post_init__(self) -> None:
@@ -71,6 +73,8 @@ class CommonSourceSizeProof:
                 or len(set(self.member_keys)) != len(self.member_keys)
                 or any(not scope or type(ordinal) is not int or ordinal < 0 for scope, ordinal in self.member_keys)
                 or len(self.conditional_extents) != len(self.member_keys)
+                or self.original_field_widths and (not self.field_controls
+                    or len(self.original_field_widths) != len(self.member_keys))
                 or not indices and len(self.placement_ids) != len(self.member_keys)
                 or self.initial_source_geometry.width_state.observation_ids
                 or self.initial_source_geometry.height_state.observation_ids
@@ -97,6 +101,8 @@ class CommonSourceSizeProof:
             if expected != self.source_geometry:
                 raise ValueError("common source size changed its native measurements")
             size = expected.fixed_output_size
+            if any(not p.contains(size.frame_width_px) for p in self.original_field_widths):
+                raise ValueError("the combined field width contradicts an original member width")
             if self.field_controls and not _compatible_field_widths(
                     self.field_controls, self.measured_compartment_width.pairs, size.frame_width_px):
                 raise ValueError("measured strip lost a width family or its independent controls")
@@ -150,7 +156,7 @@ def common_source_size_work_bound(phases, contexts, observation_count, *, compar
     field_work = sum(4096 + 128*(len(read.cuts)+len(c.registration_observation_ids)
                      +len(c.solver_top_observation_ids)+len(c.solver_bottom_observation_ids)
                      +sum(len(b.trace_coordinates_px) for b in c.competition.best.direct_bindings))
-                     for c, read in zip(contexts, strip_heights) if isinstance(read, InteriorFieldProtection)
+                     for c, read in zip(contexts, strip_heights) if isinstance(read, (InteriorFieldProtection, ClosingFieldProtection))
                      and c is not None and c.competition.best is not None)
     return (128 + 2 * len(phases) + 4 * pair_bound ** 2 * bool(field_work)
         + 2 * pair_bound ** 2 + compartment_bound + original_work + field_work
@@ -202,9 +208,10 @@ def prove_common_source_size(initial, member_keys, placement_ids, phases, contex
     height_complete = True
     missing = False
     extents = []
+    prior_widths = []
     work = common_source_size_work_bound(phases, contexts, len(observations), compartment_width=compartment_width,
                                        original_widths=original_widths, strip_heights=strip_heights)
-    field = next((s for s in strip_heights if isinstance(s, InteriorFieldProtection)), None)
+    field = next((s for s in strip_heights if isinstance(s, (InteriorFieldProtection, ClosingFieldProtection))), None)
     complete_field = field is not None and all(s == field for s in strip_heights)
     physical = initial.width_state.extent_projection_px()
     for index, (phase, context) in enumerate(zip(phases, contexts, strict=True)):
@@ -227,6 +234,15 @@ def prove_common_source_size(initial, member_keys, placement_ids, phases, contex
         source = context.source_scan_geometry if terminal is None else terminal.output_source
         height_state = source.height_state
         if strip_heights and (read := strip_heights[index]) is not None:
+            if isinstance(read, ClosingFieldProtection):
+                from .template_closing_field import closing_source
+
+                if (read.measured != compartment_width or source.height_state.observation_ids
+                        or source != context.initial_source_scan_geometry):
+                    raise ValueError("closing field changed the original width or height source")
+                prior_widths.append(source.width_state.extent_projection_px())
+                source = closing_source(read, source)
+                read = DirectFrameHeightObservation(read.height_ids, read.height)
             if isinstance(read, InteriorFieldProtection):
                 from .template_interior_field import separated_side
 
@@ -287,9 +303,10 @@ def prove_common_source_size(initial, member_keys, placement_ids, phases, contex
         size = source.fixed_output_size
         if (any(intervals is None or not intervals[0].contains(size.frame_width_px, epsilon=1e-8)
                 or not intervals[1].contains(size.frame_height_px, epsilon=1e-8) for intervals in extents)
+                or any(not p.contains(size.frame_width_px) for p in prior_widths)
                 or complete_field and not _compatible_field_widths(controls, width_source.pairs, size.frame_width_px)):
             gaps.append(CommonSourceSizeGap.CONDITIONAL_SIZE_CONFLICT)
             source = None
     return CommonSourceSizeProof(tuple(member_keys), tuple(placement_ids), initial, width_pairs, height, tuple(extents),
         source, tuple(gaps), work, measured_compartment_width=width_source, measured_compartment_height=height_source,
-        field_controls=controls)
+        field_controls=controls, original_field_widths=tuple(prior_widths) if complete_field and controls else ())

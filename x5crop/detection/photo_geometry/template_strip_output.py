@@ -12,6 +12,7 @@ from .native_projected_scan import ProjectedScanProtection
 from .native_strip_scan import StripScanProtection
 from .native_tapered_scan import TaperedScanProtection
 from .native_interior_field import InteriorFieldProtection
+from .native_closing_field import ClosingFieldProtection
 from .output_model import OutputBoundaryUse
 from .template_cross_model import (
     CrossFailureKind, CrossFitStatus, CrossHeightInferenceBasis, CrossLongitudinalProjectionFailureKind,
@@ -31,7 +32,7 @@ def strip_scan(divider):
         return order.field.protection
     read = getattr(optical, 'strip_scan', None) or getattr(optical, 'exterior_strip', None)
     if getattr(optical, "tapered_stock", None) is not None:
-        read = optical.tapered_stock.scan
+        read = optical.tapered_stock.scan or getattr(optical.tapered_stock, 'closing_field', None)
     if getattr(optical, "profile_stock", None) is not None:
         surround = getattr(optical.profile_stock, "surround", None)
         if surround is not None:
@@ -149,6 +150,16 @@ def strip_witnesses_covered(scan, divider):
                 contains(i, divider.roles.original_witnesses[item.witness_index][0])
                 for i in item.intersected_ordinals):
             return False
+    if isinstance(scan, ClosingFieldProtection):
+        optical = divider.connected_optical
+        stock = optical.tapered_stock
+        shared = optical.bounded_scene_read.shared_wall_cells
+        return (stock.closing_field.protection == scan and scan.measured == divider.width_evidence
+                and len(shared) == len(divider.partition.unassigned)
+                and all(contains(i, divider.roles.original_witnesses[item.witness_index][0])
+                        for (_, wall), item in zip(shared, divider.partition.unassigned, strict=True)
+                        for i in (wall, wall+1))
+                and all(contains(r.ordinal, r.cell) for chain in stock.chains+stock.flanks for r in chain))
     if isinstance(scan, InteriorFieldProtection):
         optical = divider.connected_optical
         order = optical.interior_order
@@ -189,6 +200,13 @@ def strip_work(history, context, scan):
     vertices = sum(len(b.line_evidence.physical_line_region.vertices) for b in bound
                    if b.line_evidence and b.line_evidence.physical_line_region)
     roles = len(history[-1].role_bindings)
+    if isinstance(scan, ClosingFieldProtection):
+        rays = sum(len(b.trace_coordinates_px) for pair in (context.competition.best, context.competition.runner_up)
+                   if pair for b in pair.direct_bindings)
+        return (8192+128*(rays+len(scan.cuts)+len(context.membership_scope_states)
+                +len(context.registration_observation_ids)+len(context.solver_top_observation_ids)
+                +len(context.solver_bottom_observation_ids))+128*roles*len(history)+64*vertices
+                +64*len(bound)*(1+len(history)))
     if isinstance(scan, InteriorFieldProtection):
         pair = context.competition.best
         rays = sum(len(b.trace_coordinates_px) for b in pair.direct_bindings) if pair else 0
@@ -423,6 +441,10 @@ def _tapered_supports(scan, phase, context, width):
 
 
 def strip_supports(scan, phase, context, width):
+    if isinstance(scan, ClosingFieldProtection):
+        from .template_closing_field import closing_supports
+
+        return closing_supports(scan, phase, context, width)
     if isinstance(scan, InteriorFieldProtection):
         from .template_interior_field import field_supports
 
@@ -455,7 +477,11 @@ def strip_supports(scan, phase, context, width):
                  and _ordered_faces(scan, phase.best, phase.direct_role_binding_authority)))
 
 
-def strip_history_protection(scan, history, refuted, propagation, phase, width, association):
+def strip_history_protection(scan, history, refuted, propagation, phase, width, association, context=None):
+    if isinstance(scan, ClosingFieldProtection):
+        from .template_closing_field import closing_history
+
+        return (() if refuted or context is None else closing_history(scan, history, association, context)), ()
     if isinstance(scan, InteriorFieldProtection):
         from .template_interior_field import field_history
 
@@ -614,7 +640,11 @@ def enclosing_obligations(scan, placement, originals):
 
 
 def strip_output_source(scan, source, *, context=None):
-    """Consume one independently measured H. Neither recorded Cross pair measures it."""
+    """Consume independent strip measurements and preserve the original Cross source for replay."""
+    if isinstance(scan, ClosingFieldProtection):
+        from .template_closing_field import closing_source
+
+        return closing_source(scan, source)
     if isinstance(scan, InteriorFieldProtection):
         from .template_interior_field import separated_side
 
@@ -632,14 +662,14 @@ def strip_output_source(scan, source, *, context=None):
 
 def strip_original_placement(scan, placement, context):
     """Keep the pre-measurement size for replay of both original projections."""
-    if not isinstance(scan, (TaperedScanProtection, ProjectedScanProtection, InteriorFieldProtection)):
+    if not isinstance(scan, (TaperedScanProtection, ProjectedScanProtection, InteriorFieldProtection, ClosingFieldProtection)):
         return placement
     return replace(placement, source_scan_geometry=context.output_source_geometry)
 
 
 def measured_strip_windows(scan, placement, originals, *, replay_source=None, intervals=(), context=None):
     """Rebuild candidate windows with the independent measured height, preserving both parent projections."""
-    if not isinstance(scan, (TaperedScanProtection, ProjectedScanProtection, InteriorFieldProtection)):
+    if not isinstance(scan, (TaperedScanProtection, ProjectedScanProtection, InteriorFieldProtection, ClosingFieldProtection)):
         return placement, originals
     from .template_output import _fixed_source_window, template_direct_use_budget_assessment
 
@@ -664,6 +694,12 @@ def measured_strip_windows(scan, placement, originals, *, replay_source=None, in
             raise ValueError("strip replay changed the measured source geometry")
         source = replay_source
     measured = replace(placement, source_scan_geometry=source)
+    if isinstance(scan, ClosingFieldProtection):
+        from .template_closing_field import closing_windows
+
+        rows = closing_windows(scan, measured, originals, intervals)
+        budgets = tuple(template_direct_use_budget_assessment(measured, row) for row in rows)
+        return measured, rows if scan.preserves_originals(measured, rows, budgets) else ()
     if isinstance(scan, ProjectedScanProtection):
         from .template_projected_output import condition_projected_rows
 
@@ -685,7 +721,7 @@ def covered_strip_rows(scan, measured, resized, intervals):
 
     if not intervals or not resized:
         return ()
-    if isinstance(scan, ProjectedScanProtection):
+    if isinstance(scan, (ProjectedScanProtection, ClosingFieldProtection)):
         return resized
     return _cover_measured_intervals(measured, resized, intervals)
 
@@ -714,6 +750,18 @@ def alternative_obligations(scan, placement, originals, context, *, intervals=()
         return ()
     if is_enclosing_strip(scan):
         return ()
+    if isinstance(scan, ClosingFieldProtection):
+        from .template_closing_field import exterior_obligations
+
+        band = exterior_obligations(scan, context)
+        if band is None:
+            return ()
+        # A local pair entirely on scanner background cannot extrapolate a
+        # photo across the roll. Preserve all of its actual trace readings.
+        axis = int(scan.width_axis == BoundaryAxis.Y)
+        return tuple(row.mandatory_source_footprint+tuple((t, y) if not axis else (y, t)
+                     for y in (band.minimum, band.maximum) for t in (x.minimum, x.maximum))
+                     for row, (x, _) in zip(originals, scan.intervals, strict=True))
     if isinstance(scan, InteriorFieldProtection):
         from .template_interior_field import original_field_obligations
 
@@ -742,7 +790,8 @@ def alternative_obligations(scan, placement, originals, context, *, intervals=()
 @dataclass(frozen=True, slots=True)
 class StripMemberProtection:
     scan: (StripScanProtection | ExteriorStripProtection | ProfileScanProtection | TailScanProtection
-           | SurroundProtection | TaperedScanProtection | ProjectedScanProtection | InteriorFieldProtection)
+           | SurroundProtection | TaperedScanProtection | ProjectedScanProtection | InteriorFieldProtection
+           | ClosingFieldProtection)
     original_lengths: tuple[FiniteInterval, ...]
     alternate_mandatory: tuple[tuple[tuple[float, float], ...], ...]
     enclosing_mandatory: tuple[tuple[tuple[float, float], ...], ...] = ()

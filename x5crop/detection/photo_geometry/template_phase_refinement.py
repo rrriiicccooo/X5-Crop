@@ -1085,15 +1085,20 @@ def conditional_phase_geometry_failure(
     result: PhaseFitResult,
 ) -> tuple[PhaseFailureKind, str] | None:
     """Assess one given interpretation without declaring a discrete winner."""
-    direct = result.direct_role_binding_authority
-    nominal = result.calibrated_nominal_grid_evidence
-    inferred = tuple(item for item in result.adjacency_observation_coverage
-                     if item.normal_inference_required)
     continuity = next((item for item in result.adjacency_continuity_observations
                        if item.kind == AdjacencyContinuityKind.UNRESOLVED), None)
     if continuity is not None:
         return (PhaseFailureKind.ADJACENCY_CONTINUITY_UNRESOLVED,
                 continuity.reason or "adjacency continuity is unresolved")
+    return conditional_phase_support_failure(result)
+
+
+def conditional_phase_support_failure(result: PhaseFitResult) -> tuple[PhaseFailureKind, str] | None:
+    """All phase prerequisites independent of the observed sign at a material interface."""
+    direct = result.direct_role_binding_authority
+    nominal = result.calibrated_nominal_grid_evidence
+    inferred = tuple(item for item in result.adjacency_observation_coverage
+                     if item.normal_inference_required)
     if direct is not None and direct.state != EvidenceState.SUPPORTED:
         return (
             PhaseFailureKind.SEPARATOR_MATERIAL_CONFLICT

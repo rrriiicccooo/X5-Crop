@@ -915,10 +915,11 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         saved_rgbs = (scan_end.leader_rgb_hex, *saved_rgbs)
     hull = np.asarray(planes)
     walls, divider_rgbs = [], []
-    # Keep the already verified RGB fields for the three interior controls.
+    # Keep the already verified RGB fields for independent width controls.
     # Charge the full decoded size even when production only holds source views.
     interior_fields = []
-    share_fields = interior_plan is not None and bool(interior_plan.width_controls) and bool(cross_traces)
+    share_fields = bool(cross_traces) and (interior_plan is not None and bool(interior_plan.width_controls)
+        or partial is not None and partial.closing is not None and 5 <= partial.ordinal <= len(cores))
     if share_fields:
         keep = 8192+512*len(cores)+6*shape[1]*sum(b-a for a, b in cores)
         if not GuardedDividerEvidenceWork(work, *scope_work).reserve(
@@ -1061,7 +1062,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             measured = measure_tapered_stock(source, shape, query, occupancy, template, stock, partial, walls,
                 divider_rgbs, scene_read, kernels, maximum_gap, additional, None if replay is None else replay.tapered_stock,
                 bands=bands, edges=all_edges, raw=raw, measurements=measurements, cross_traces=cross_traces,
-                partition=partition, all_colors=stock_colors, cells=cells)
+                partition=partition, all_colors=stock_colors, cells=cells, fields=interior_fields,
+                stripe=(stripe_intervals, stripe_medians))
             if measured is None:
                 return None
             from .native_partition_scene_inventory import clear_wall_traces
