@@ -60,11 +60,15 @@ class ClosingFieldTest(unittest.TestCase):
             fit.role_bindings[role] = edge
             self.assertEqual(scan.grid_bounds(fit), ())
             fit.role_bindings[role] = None
-        for index in ((slice(None), 4), (12, 15), (slice(19, None), slice(None))):
-            before = pixels.copy()
-            pixels[index] = not pixels[index].all()
-            self.assertIsNone(limit())
-            pixels[:] = before
+        for defect, index, value in (
+                ('no through column', (slice(None), 4), False),
+                ('broken central rectangle', (12, 15), False),
+                ('missing far edge', (slice(19, None), slice(None)), True)):
+            with self.subTest(defect=defect):
+                wall.material = pixels.copy()
+                wall.material[index] = value
+                self.assertIsNone(limit())
+        wall.material = pixels
         peer.observation_id = Id('another')
         self.assertEqual(scan.grid_bounds(fit), ())
         self.assertIsNone(limit())
