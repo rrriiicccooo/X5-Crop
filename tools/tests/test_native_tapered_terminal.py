@@ -44,6 +44,7 @@ class StockEndsTest(unittest.TestCase):
                 reference_trace_px=30., canonical_position_px=x, transition_ids=peaks, trace_coordinates_px=self.traces,
                 measurement_basis=Basis.DIRECT_TRACE, raw_evidence_group_id=None, sequence_connection_constraint=None,
                 physical_line_region=PhysicalLineRegion(30., ((float(x), 0.),)),
+                full_position_interval_px=Span(x-8., x+8.),
                 effective_full_position_interval_px=Span(x-8., x+8.), position_protection_interval_px=None,
                 full_direction_interval_degrees=Span(-1., 1.))
             for i, t in enumerate((19, 41)):
@@ -131,6 +132,43 @@ class StockEndsTest(unittest.TestCase):
         other.role_bindings = (None, binding)
         binding.use = Use.LOCAL_REFINEMENT
         self.assertIsNone(check()[0])
+
+    def test_transverse_veto_only_rejects_the_exact_new_local_binding_beyond_the_guard(self):
+        for high, x, index in ((False, 64, 0), (True, 447, 9)):
+            read, _ = self._transverse_end(high)
+            key = Id(f'end:{x}')
+            edge = self.edges[key]
+            line = Row(physical_position_offset_px=Span.exact(0.), observation_id=key, reference_trace_px=30.,
+                       physical_line_region=edge.physical_line_region, sequence_connection_constraint=None)
+            binding = Row(use=Use.LOCAL_REFINEMENT, observation_id=key, line_evidence=line,
+                          full_position_interval_px=edge.full_position_interval_px)
+            roles = Row(positions_by_transition={k: (v.trace_coordinate_px, v.physical_position_interval_px)
+                        for k, v in self.raw.items()}, compartments=(None,)*5)
+
+            def veto(i=index, guard=6.):
+                return read.local_limit.excludes_local(roles, i, edge, binding, guard)
+
+            self.assertTrue(veto())
+            self.assertFalse(veto(9-index))
+            self.assertFalse(veto(guard=14.5))
+            for obj, field, value in (
+                    (binding, 'observation_id', Id('other')), (binding, 'use', Use.PHASE_ANCHOR),
+                    (binding, 'full_position_interval_px', Span(0., 511.)),
+                    (line, 'physical_position_offset_px', Span.exact(-1.)),
+                    (line, 'sequence_connection_constraint', object()),
+                    (edge, 'position_protection_interval_px', Span(0., 511.)),
+                    (edge, 'transition_ids', edge.transition_ids[:-1])):
+                old = getattr(obj, field)
+                setattr(obj, field, value)
+                self.assertFalse(veto())
+                setattr(obj, field, old)
+            peak = edge.transition_ids[0]
+            roles.positions_by_transition.pop(peak)
+            self.assertFalse(veto())
+            roles.positions_by_transition[peak] = (8, Span.exact(x))
+            self.assertFalse(veto())
+            with self.assertRaises(ValueError):
+                replace(read.local_limit, peaks=read.local_limit.peaks[::-1])
 
     def test_divider_rise_needs_both_sides_and_every_original_peak(self):
         key = Id('end:447')

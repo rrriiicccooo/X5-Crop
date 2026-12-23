@@ -102,10 +102,15 @@ def _complete_profile(source, shape, query, template, stock, plan, kernels, inte
     return rgb, rgb[missing].astype('<u4', copy=False).tobytes().hex()
 
 
-def measure_interior_size(source, shape, query, template, stock, plan, walls, blocks, partition, inventory,
+def measure_interior_size(source, shape, query, template, stock, plan, walls, fields, partition, inventory,
                           kernels, rails, traces, hull, intervals, encoded, minimum, work, replay, *, edges, raw):
     if not plan.width_controls or not traces:
         return None
+    if (len(fields) != len(plan.cores) or len(walls) != len(fields)
+            or any(rgb.shape != (b-a, shape[1], 3) or rgb.dtype != np.uint16
+                   or wall.first != a or len(wall.material) != b-a
+                   for (a, b), rgb, wall in zip(plan.cores, fields, walls, strict=True))):
+        raise ValueError("interior controls lost their original wall fields")
     if not work.reserve(Stage.MATERIAL_FACE_PLAN, 4096+128*(len(partition.unassigned)+len(inventory.shared_wall_cells)),
                         8192):
         return None
@@ -117,13 +122,13 @@ def measure_interior_size(source, shape, query, template, stock, plan, walls, bl
     if profile is None:
         return None
     rows, extra = profile
-    width = measure_profile_width(source, shape, query, template, plan.cores, walls, blocks, rows, kernels,
+    width = measure_profile_width(source, shape, query, template, plan.cores, walls, fields, rows, kernels,
         rails, work, None if replay is None else replay.width, interior=plan)
-    height = measure_profile_height(source, shape, query, template, partition, traces, walls, blocks, hull, kernels,
+    height = measure_profile_height(source, shape, query, template, partition, traces, walls, fields, hull, kernels,
         rails, width, work, None if replay is None else replay.height, interior=plan)
     entry = None
     if height is not None and height.measured_height_px is not None:
-        entry = measure_entry_divider(source, shape, query, template, plan, walls, blocks, rows, kernels,
+        entry = measure_entry_divider(source, shape, query, template, plan, walls, fields, rows, kernels,
             rails, width, edges, raw, work, None if replay is None else replay.entry)
     result = InteriorSizeRead(extra, width, height, entry)
     if source is None and result != replay:

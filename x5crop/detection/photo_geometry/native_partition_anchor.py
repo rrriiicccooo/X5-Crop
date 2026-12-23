@@ -125,9 +125,14 @@ def _scene_side(roles, index):
 
 
 def _reference_range(roles, edge, variants, index):
+    raw = tuple(roles.positions_by_transition.get(t) for t in edge.transition_ids)
+    return reference_range_from_peaks(edge, raw, variants, index)
+
+
+def reference_range_from_peaks(edge, raw, variants=(), index=None):
+    """The original peak envelope at the line reference, optionally including bound models."""
     reference = edge.reference_trace_px
     traces = edge.trace_coordinates_px
-    raw = tuple(roles.positions_by_transition.get(t) for t in edge.transition_ids)
     if (any(row is None for row in raw) or tuple(row[0] for row in raw) != traces
             or tuple(sorted(set(traces))) != traces or len(traces) < 4 or not traces[1]+.5 < reference < traces[-2]-.5):
         return None

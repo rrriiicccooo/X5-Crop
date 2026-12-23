@@ -80,7 +80,7 @@ def _common_rise(traces, sites, edges, raw, support):
     return chosen.observation_id
 
 
-def measure_entry_divider(source, shape, query, template, plan, walls, blocks, rows, kernels, rails,
+def measure_entry_divider(source, shape, query, template, plan, walls, colors, rows, kernels, rails,
                           width, edges, raw, work, replay):
     local, wide, step = kernels
     traces = query.trace_positions_px
@@ -101,14 +101,12 @@ def measure_entry_divider(source, shape, query, template, plan, walls, blocks, r
     peaks = sum(1+len(e.transition_ids)+(0 if e.physical_line_region is None
                 else len(e.physical_line_region.vertices)) for e in edges.values())
     retain = 8192+2*n*(1024+12*broad*step*(2*radius+1))
-    scratch = 65536+32*area*shape[1]+256*pixels+256*(n+peaks)
-    if not work.reserve(Stage.MATERIAL_FACE_PLAN, 8192+128*(area*shape[1]+n*(pixels+peaks+n)),
+    scratch = 65536+256*pixels+256*(n+peaks)
+    if not work.reserve(Stage.MATERIAL_FACE_PLAN, 8192+128*n*(pixels+peaks+n),
                         scratch+retain, retain=retain):
         return None
     bins = tuple((math.ceil(a/step), b//step) for a, b in plan.cores)
     base = np.concatenate([rows[:, a:b] for a, b in bins], axis=1)*.5
-    colors = tuple(source[a:b] if source is not None else _read_rgb(code, (b-a, shape[1]))
-                   for code, (a, b) in zip(blocks, plan.cores, strict=True))
     # Only read a new patch if this very cut is absent from the width
     # measurement. A failed width check stays failed.
     known = {s.trace: s for s in width.sites if s.role_index == 2}

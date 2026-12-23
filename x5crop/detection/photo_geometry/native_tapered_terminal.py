@@ -7,6 +7,7 @@ import numpy as np
 from scipy.ndimage import label
 
 from ...domain import Box, FiniteInterval, ObservationId
+from .line_observations import PhysicalLineRegion
 from .model import BoundaryEvidenceState, NATIVE_CODE, SPATIAL_SUPPORT_REGION_COUNT
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_film_material import _distance
@@ -48,6 +49,53 @@ def _direct(edge, high):
             and edge.measurement_basis == Basis.DIRECT_TRACE and edge.raw_evidence_group_id is None
             and edge.sequence_connection_constraint is None and edge.physical_line_region is not None
             and edge.full_direction_interval_degrees is not None)
+
+
+@dataclass(frozen=True, slots=True)
+class TransverseEndLimit:
+    """A veto for a new local line only. A prior anchor needs its complete model history."""
+    high: bool
+    edge_id: ObservationId
+    trace: int
+    stock_limit: float
+    native: FiniteInterval
+    region: PhysicalLineRegion
+    peaks: tuple[tuple[ObservationId, int, FiniteInterval], ...]
+
+    def __post_init__(self):
+        if (type(self.high) is not bool or not isinstance(self.edge_id, ObservationId)
+                or type(self.trace) is not int or not math.isfinite(self.stock_limit)
+                or not isinstance(self.native, FiniteInterval) or not isinstance(self.region, PhysicalLineRegion)
+                or type(self.peaks) is not tuple or len(self.peaks) < 4
+                or any(not isinstance(p, ObservationId) or type(t) is not int or not isinstance(x, FiniteInterval)
+                       for p, t, x in self.peaks)
+                or len({p for p, _, _ in self.peaks}) != len(self.peaks)
+                or tuple(t for _, t, _ in self.peaks) != tuple(sorted({t for _, t, _ in self.peaks}))
+                or not self.peaks[1][1]+.5 < self.trace < self.peaks[-2][1]-.5):
+            raise ValueError("the transverse stock limit needs the complete original edge")
+
+    def excludes_local(self, roles, index, edge, binding, guard):
+        if (index != (2*len(roles.compartments)-1 if self.high else 0)
+                or binding.use != SequenceBindingUse.LOCAL_REFINEMENT or binding.observation_id != self.edge_id
+                or edge.observation_id != self.edge_id or edge.reference_trace_px != self.trace
+                or edge.physical_line_region != self.region
+                or not _direct(edge, self.high) or not math.isfinite(guard) or guard <= 0
+                or edge.transition_ids != tuple(p for p, _, _ in self.peaks)
+                or edge.trace_coordinates_px != tuple(t for _, t, _ in self.peaks)
+                or any(roles.positions_by_transition.get(p) != (t, x) for p, t, x in self.peaks)):
+            return False
+        line = binding.line_evidence
+        if (line is None or line.observation_id != self.edge_id or line.reference_trace_px != self.trace
+                or line.sequence_connection_constraint is not None or line.physical_line_region != edge.physical_line_region
+                or line.physical_position_offset_px != FiniteInterval.exact(0.)):
+            return False
+        spans = [self.native, binding.full_position_interval_px, edge.full_position_interval_px,
+                 edge.effective_full_position_interval_px]
+        if edge.position_protection_interval_px is not None:
+            spans.append(edge.position_protection_interval_px)
+        if self.high:
+            return min(p.minimum for p in spans)-guard > self.stock_limit+1e-7
+        return max(p.maximum for p in spans)+guard < self.stock_limit-1e-7
 
 
 def _plan(high, length, traces, width, edges, raw):

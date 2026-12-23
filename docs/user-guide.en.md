@@ -167,6 +167,7 @@ It can rule out a layout that places the same edge inside the image on both phot
 It also checks both sides of the first gap to avoid mistaking the start of the second photo for the end of the first.
 When enough measurements line up across the strip, X5 Crop checks the spacing on both sides of the
 unclear frame. It also checks whether a continuous band of film base separates the end photo from the scan edge.
+If it confirms that separation, it excludes that scan edge when filling in a missing edge to measure photo width.
 A dark stretch alone cannot establish a blank exposure
 or a crop boundary. The strip stays in Review if X5 Crop cannot confirm that every photo is protected.
 When X5 Crop confirms the scan edges and finds continuous film base at the leader and in every gap,

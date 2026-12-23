@@ -404,6 +404,12 @@ class DividerOrdinalMeasurement:
         reserved = None if literal is None else literal.reserved
         tapered = None if self.connected_optical is None else self.connected_optical.tapered_stock
         interior_order = None if self.connected_optical is None else self.connected_optical.interior_order
+        if interior_order is not None and (limit := interior_order.local_limit) is not None:
+            length, normal = self.source_shape
+            stop = interior_order.transverse_end.stock_depth[1]
+            if (limit.trace != (normal-1)*.5 or not stop < length
+                    or limit.stock_limit != (length-stop if limit.high else stop)-.5):
+                raise ValueError("terminal stock limit changed its original source coordinates")
         if interior_order is not None and interior_order.size is not None and (
                 any(wall in (1, 2, 3) for _, wall in self.connected_optical.bounded_scene_read.shared_wall_cells)
                 or any(i in (2, 3) for row in self.partition.unassigned for i in row.intersected_ordinals)):
@@ -412,7 +418,8 @@ class DividerOrdinalMeasurement:
                 or interior_order is not None and self.roles != NativeOrdinalRoleEvidence(
                     1, self.partition.compartments, self.roles.original_witnesses,
                     self.roles.original_scene_parents, self.roles.raw_position_records,
-                    allow_scene_role_refutation=False, reserved_interior=interior_order.plan.ordinal)):
+                    allow_scene_role_refutation=False, reserved_interior=interior_order.plan.ordinal,
+                    transverse_end_limit=interior_order.local_limit)):
             raise ValueError("unobserved interior acquired an unrelated role or edge permission")
         if (tapered is None and self.roles.clear_wall_traces
                 or self.roles.tapered_face_order != (None if tapered is None else tapered.face_order)

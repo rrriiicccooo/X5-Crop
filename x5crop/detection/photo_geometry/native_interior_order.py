@@ -78,6 +78,10 @@ class InteriorOrderRead:
     terminals: tuple[StockEndRead, ...] = ()
     transverse_end: InteriorEndRead | None = None
 
+    @property
+    def local_limit(self):
+        return None if self.transverse_end is None else self.transverse_end.local_limit
+
     def __post_init__(self):
         n = len(self.plan.spans)+1
         expected = tuple(i for i in range(1, n+1) if i != self.plan.ordinal)
@@ -133,7 +137,7 @@ def interior_probe_plan(runs, windows, template, shape, short, work):
 
 def measure_interior_order(source, shape, query, occupancy, template, stock, plan, walls, blocks,
                            inventory, kernels, work, replay, *, partition, cross_traces, hull,
-                           stripe_intervals, stripe_medians, minimum_length, edges, raw):
+                           stripe_intervals, stripe_medians, minimum_length, edges, raw, fields):
     guard = kernels[0]//2
     windows = tuple((a+guard, b-guard) for a, b in zip(
         (0, *(y for _, y in plan.cores)), (*(x for x, _ in plan.cores), shape[0]), strict=True))
@@ -141,7 +145,7 @@ def measure_interior_order(source, shape, query, occupancy, template, stock, pla
         inventory, kernels, work, replay, windows, interior=plan)
     if measured is None:
         return None
-    size = measure_interior_size(source, shape, query, template, stock, plan, walls, blocks, partition, inventory,
+    size = measure_interior_size(source, shape, query, template, stock, plan, walls, fields, partition, inventory,
         kernels, measured.rail_limits, cross_traces, hull, stripe_intervals, stripe_medians, minimum_length, work,
         None if replay is None else replay.size, edges=edges, raw=raw)
     order = InteriorOrderRead(plan, measured.anchors, measured.samples, measured.chains, measured.reverse, size)

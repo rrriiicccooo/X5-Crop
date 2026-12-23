@@ -188,13 +188,14 @@ def measure_profile_width(source, shape, query, template, cores, walls, blocks, 
     n = len(traces)
     area = (2*radius+1)*step
     cells = n*sum(b-a for a, b in bins)
-    wall_area = sum(b-a for a, b in cores)*shape[1]
+    wall_area = 0 if interior is not None else sum(b-a for a, b in cores)*shape[1]
     scratch = 32768+64*wall_area+512*(cells+4*n*span)+128*area*cells
     if not work.reserve(Stage.MATERIAL_FACE_PLAN,
             16384+128*wall_area+512*((area+1)*cells+4*n*(span+n)), scratch):
         return None
-    colors = tuple(source[a:b] if source is not None else _read_rgb(code, (b-a, shape[1]))
-                   for code, (a, b) in zip(blocks, cores, strict=True))
+    colors = blocks if interior is not None else tuple(
+        source[a:b] if source is not None else _read_rgb(code, (b-a, shape[1]))
+        for code, (a, b) in zip(blocks, cores, strict=True))
     base = np.concatenate([rgb[:, a:b] for a, b in bins], axis=1)*.5
     references = []
     for t in traces:

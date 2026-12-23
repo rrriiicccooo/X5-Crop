@@ -915,6 +915,15 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         saved_rgbs = (scan_end.leader_rgb_hex, *saved_rgbs)
     hull = np.asarray(planes)
     walls, divider_rgbs = [], []
+    # Keep the already verified RGB fields for the three interior controls.
+    # Charge the full decoded size even when production only holds source views.
+    interior_fields = []
+    share_fields = interior_plan is not None and bool(interior_plan.width_controls) and bool(cross_traces)
+    if share_fields:
+        keep = 8192+512*len(cores)+6*shape[1]*sum(b-a for a, b in cores)
+        if not GuardedDividerEvidenceWork(work, *scope_work).reserve(
+                NativeCompartmentStage.MATERIAL_FACE_PLAN, 4096+128*len(cores), keep, retain=keep):
+            return None
     stock_limits = None
     bounded_scene = bool(literal_origins or paired_origins or end_spans)
     if bounded_scene:
@@ -976,6 +985,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         else:
             attached_origins += int(_seed_attached(face, windows, (first, past), wall, classified, local))
         divider_rgbs.append(_rgb_bytes(rgb) if replay is None else saved_rgbs[index])
+        if share_fields:
+            interior_fields.append(rgb)
     if (attached_origins != (len(paired_origins) if paired_samples is not None else 1)
             or paired_samples is not None and extra_start != len(stock_colors)):
         return None
@@ -1035,12 +1046,14 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             measured = measure_interior_order(source, shape, query, occupancy, template, stock, interior_plan,
                 walls, divider_rgbs, scene_read, kernels, additional, None if replay is None else replay.interior_order,
                 partition=partition, cross_traces=cross_traces, hull=hull, stripe_intervals=stripe_intervals,
-                stripe_medians=stripe_medians, minimum_length=minimum_length, edges=all_edges, raw=raw)
+                stripe_medians=stripe_medians, minimum_length=minimum_length, edges=all_edges, raw=raw,
+                fields=tuple(interior_fields))
             if measured is None:
                 return None
             roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
                 tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
-                allow_scene_role_refutation=False, reserved_interior=interior_plan.ordinal)
+                allow_scene_role_refutation=False, reserved_interior=interior_plan.ordinal,
+                transverse_end_limit=measured.local_limit)
             read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
                 bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, interior_order=measured)
             return read, (), partition, roles

@@ -13,7 +13,7 @@ from .native_material_compartments import (
 )
 from .native_overlap_partner import NativeOverlapPartnerExclusion
 from .native_scan_end_model import ScanEndFaces
-from .native_tapered_terminal import StockEndFace, exterior_conflict
+from .native_tapered_terminal import StockEndFace, TransverseEndLimit, exterior_conflict
 from .native_paired_roles import (
     DividerScenePair, InteriorSceneSideRead, PairedScannerBoundary, divider_span_conflict, interior_width_conflict,
     registered_exterior_conflict,
@@ -87,8 +87,14 @@ class NativeOrdinalRoleEvidence:
     stock_end_faces: tuple[StockEndFace, ...] = ()
     clear_wall_traces: tuple[tuple[int, int, FiniteInterval], ...] = ()
     reserved_interior: int | None = None
+    transverse_end_limit: TransverseEndLimit | None = None
 
     def __post_init__(self):
+        if self.transverse_end_limit is not None and (
+                self.reserved_interior is None or not isinstance(self.transverse_end_limit, TransverseEndLimit)
+                or any(self.positions_by_transition.get(p) != (t, x)
+                       for p, t, x in self.transverse_end_limit.peaks)):
+            raise ValueError("a transverse terminal veto must belong to its measured interior order")
         if self.reserved_interior is not None and (
                 type(self.reserved_interior) is not int or self.direction != 1 or self.reserved_prefix
                 or self.allow_scene_role_refutation or self.complete_optical_compartments
@@ -240,9 +246,12 @@ class NativeOrdinalRoleEvidence:
 
     def contradicts_local_binding(self, template, index, edge, binding, guard):
         """A later local completion cannot place a raw edge across its original stock wall."""
-        if (self.reserved_prefix or self.reserved_interior is not None or edge is None or guard is None or template.direction != self.direction
+        if (self.reserved_prefix or edge is None or guard is None or template.direction != self.direction
                 or template.count != len(self.compartments) or edge.observation_id != binding.observation_id):
             return False
+        if self.reserved_interior is not None:
+            return (self.transverse_end_limit is not None
+                    and self.transverse_end_limit.excludes_local(self, index, edge, binding, guard))
         if self.tapered_face_order is not None:
             from .native_tapered_faces import reversed_raw_face
             if reversed_raw_face(self.tapered_face_order, index, edge, binding):

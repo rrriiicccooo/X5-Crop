@@ -6,15 +6,15 @@ import math
 import numpy as np
 from scipy.ndimage import label
 
-from ...domain import FiniteInterval, ObservationId
+from ...domain import FiniteInterval
 from .model import NATIVE_CODE
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_film_material import _distance
 from .native_material_compartments import NativeCompartmentRoleRefutation
 from .native_paired_exterior import _coordinates
-from .native_partition_anchor import _reference_range
-from .native_tapered_terminal import _direct
+from .native_partition_anchor import _reference_range, reference_range_from_peaks
+from .native_tapered_terminal import TransverseEndLimit, _direct
 from .template_model import SequenceBindingUse
 
 
@@ -22,13 +22,18 @@ from .template_model import SequenceBindingUse
 class InteriorEndRead:
     high: bool
     original_rgb_hex: str
-    edge_id: ObservationId | None
+    local_limit: TransverseEndLimit | None
     stock_depth: tuple[int, int] | None
+
+    @property
+    def edge_id(self):
+        return None if self.local_limit is None else self.local_limit.edge_id
 
     def __post_init__(self):
         if (type(self.high) is not bool or not self.original_rgb_hex or len(self.original_rgb_hex) % 12
+                or self.local_limit is not None and not isinstance(self.local_limit, TransverseEndLimit)
                 or (self.edge_id is None) != (self.stock_depth is None)
-                or self.stock_depth is not None and (not isinstance(self.edge_id, ObservationId)
+                or self.stock_depth is not None and (self.local_limit.high != self.high
                     or type(self.stock_depth) is not tuple or len(self.stock_depth) != 2
                     or any(type(d) is not int for d in self.stock_depth)
                     or not 0 < self.stock_depth[0] < self.stock_depth[1])):
@@ -165,7 +170,8 @@ def measure_interior_end(source, shape, query, order, edges, raw, stock, rails, 
     units = sum(1+len(e.transition_ids)+(0 if e.physical_line_region is None
                 else len(e.physical_line_region.vertices)) for e in edges.values())
     cost = 8192+64*(area+samples)+128*(broad*width+units*(1+len(traces)))+16*facets*(cells+broad*width+2)
-    keep = 8192+12*area
+    cost += 128*(1+len(traces)**2)
+    keep = 8192+12*area+512*len(traces)
     scratch = 65536+96*area+64*samples+32*facets*(cells+width+1)+512*units
     if not work.reserve(Stage.TERMINAL_STOCK_COLOR, cost, scratch+keep, retain=keep):
         return None
@@ -177,7 +183,16 @@ def measure_interior_end(source, shape, query, order, edges, raw, stock, rails, 
         pixels = (source[::-1] if high else source)[:depth, traces[0]-radius:traces[-1]+radius+1]
     result = _stock_cut(pixels, traces, center, rails, np.asarray(stock.planes), kernels)
     key = None if result is None else _registered_end(high, length, traces, center, edges, raw, result[0])
-    read = InteriorEndRead(high, _rgb_bytes(pixels), key, None if key is None else result[1])
+    limit = None
+    if key is not None:
+        edge = edges[key]
+        peaks = tuple((p, raw[p].trace_coordinate_px, raw[p].physical_position_interval_px)
+                      for p in edge.transition_ids)
+        native = reference_range_from_peaks(edge, tuple((t, x) for _, t, x in peaks))
+        if native is not None:
+            boundary = (length-result[1][1] if high else result[1][1])-.5
+            limit = TransverseEndLimit(high, key, center, boundary, native, edge.physical_line_region, peaks)
+    read = InteriorEndRead(high, _rgb_bytes(pixels), limit, None if limit is None else result[1])
     if source is None and read != replay:
         raise ValueError("terminal stock cut changed its recorded extent or original peak identity")
     return read

@@ -305,7 +305,7 @@ def measure_profile_height(source, shape, query, template, partition, traces, wa
     bins = (stop-offset)//step
     area = (2*radius+1)*(stop-offset)
     total = 2*(n+m)*area
-    stored = sum(len(block) for block in blocks)
+    stored = 0 if interior is not None else sum(len(block) for block in blocks)
     keep = 16384+n*(4096+24*area)
     visits = (32768+8*stored+384*total+64*n*offset*(2*radius+1)
               +n*bins*(4096+256*len(hull)+256*math.ceil(wide/step))+1024*n*n)
@@ -316,7 +316,8 @@ def measure_profile_height(source, shape, query, template, partition, traces, wa
         raise ValueError("missing original and supplemental profile height readings")
     controls = []
     for block, wall in zip(blocks, walls, strict=True):
-        pixels = (source[wall.first:wall.first+len(wall.material)] if source is not None
+        pixels = (block if interior is not None else
+                  source[wall.first:wall.first+len(wall.material)] if source is not None
                   else _read_rgb(block, (len(wall.material), normal)))
         center = len(pixels)//2
         strip = pixels[center-radius:center+radius+1].transpose(1, 0, 2)

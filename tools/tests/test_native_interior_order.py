@@ -136,6 +136,8 @@ class InteriorOrderTest(unittest.TestCase):
             replace(self.roles, complete_optical_compartments=True)
         with self.assertRaises(ValueError):
             replace(self.roles, allow_scene_role_refutation=True)
+        with self.assertRaises(ValueError):
+            replace(self.roles, transverse_end_limit=object())
         self.assertEqual(self.roles.optical_grid_limits, ())
         self.assertEqual(self.roles.role_conflicts((self.fit(1),), {self.key: self.edge},
             transition_guard_px=2, work_limit=10**6), ((), 0))
