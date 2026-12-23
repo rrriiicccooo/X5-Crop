@@ -8,6 +8,7 @@ from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_guarded_scene_rays import GuardedSceneRay
 from .native_neighboring_stock import StockRailAnchor, measure_stock_chains
 from .native_interior_size import InteriorSizeRead, measure_interior_size
+from .native_interior_divider import entry_conflict
 from .native_tapered_terminal import StockEndRead, exterior_conflict, measure_stock_ends
 
 
@@ -137,7 +138,7 @@ def measure_interior_order(source, shape, query, occupancy, template, stock, pla
         return None
     size = measure_interior_size(source, shape, query, template, stock, plan, walls, blocks, partition, inventory,
         kernels, measured.rail_limits, cross_traces, hull, stripe_intervals, stripe_medians, minimum_length, work,
-        None if replay is None else replay.size)
+        None if replay is None else replay.size, edges=edges, raw=raw)
     order = InteriorOrderRead(plan, measured.anchors, measured.samples, measured.chains, measured.reverse, size)
     ends = measure_stock_ends(source, shape, query, template.frame_width_px.minimum, edges, raw, stock,
         measured.rail_limits, kernels, order.chains, work, replay, interior=order)
@@ -150,7 +151,9 @@ def refute_observed_wall(order, roles, fits, edges, guard, limit, length):
     from .template_model import SequenceBindingUse
 
     plan = order.plan
-    spent = 0
+    conflict, spent = entry_conflict(order, roles, fits, edges, guard, limit)
+    if conflict is not None:
+        return conflict, spent
     for read in order.terminals:
         index = len(fits[0].role_bindings)-1 if read.high else 0
         edge = edges.get(read.edge_id)

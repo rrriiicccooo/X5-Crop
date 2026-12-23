@@ -7,6 +7,7 @@ import numpy as np
 
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_film_material import twice_rgb_medians
+from .native_interior_divider import InteriorDividerRead, measure_entry_divider
 from .native_profile_height import ProfileHeightRead, measure_profile_height
 from .native_profile_width import ProfileWidthRead, measure_profile_width
 from .native_stock_partition import _stock_trace_sampling, intersect_stock_stripes
@@ -18,9 +19,11 @@ class InteriorSizeRead:
     extra_medians_hex: str
     width: ProfileWidthRead | None
     height: ProfileHeightRead | None
+    entry: InteriorDividerRead | None = None
 
     def __post_init__(self):
-        if (len(self.extra_medians_hex) % 24 or self.height is not None
+        if (self.entry is not None and not self.complete
+                or len(self.extra_medians_hex) % 24 or self.height is not None
                 and (self.width is None or self.width.evidence is None)
                 or self.width is not None and (
                     any(s.role_index not in (2, 3, 4, 5) for s in self.width.sites)
@@ -34,12 +37,15 @@ class InteriorSizeRead:
 
 
 def _face_rows(cores, controls, kernels, template, count):
-    """All control colours and only the four inward profiles consumed by measure_profile_width."""
+    """All control colours, the four width profiles and the opposite side of the first wall."""
     _, broad, step = kernels
     span = math.ceil((template.pitch_px.maximum-template.frame_width_px.minimum)/step)+math.ceil(broad/step)
     requested = np.zeros(count, dtype=bool)
     for first, past in cores:
         requested[math.ceil(first/step):past//step] = True
+    center = sum(cores[0])//(2*step)
+    if center-span+1 >= 0:
+        requested[center-span+1:center+1] = True
     for _, left in controls:
         for high in (False, True):
             a, b = cores[left+int(high)]
@@ -97,7 +103,7 @@ def _complete_profile(source, shape, query, template, stock, plan, kernels, inte
 
 
 def measure_interior_size(source, shape, query, template, stock, plan, walls, blocks, partition, inventory,
-                          kernels, rails, traces, hull, intervals, encoded, minimum, work, replay):
+                          kernels, rails, traces, hull, intervals, encoded, minimum, work, replay, *, edges, raw):
     if not plan.width_controls or not traces:
         return None
     if not work.reserve(Stage.MATERIAL_FACE_PLAN, 4096+128*(len(partition.unassigned)+len(inventory.shared_wall_cells)),
@@ -115,7 +121,11 @@ def measure_interior_size(source, shape, query, template, stock, plan, walls, bl
         rails, work, None if replay is None else replay.width, interior=plan)
     height = measure_profile_height(source, shape, query, template, partition, traces, walls, blocks, hull, kernels,
         rails, width, work, None if replay is None else replay.height, interior=plan)
-    result = InteriorSizeRead(extra, width, height)
+    entry = None
+    if height is not None and height.measured_height_px is not None:
+        entry = measure_entry_divider(source, shape, query, template, plan, walls, blocks, rows, kernels,
+            rails, width, edges, raw, work, None if replay is None else replay.entry)
+    result = InteriorSizeRead(extra, width, height, entry)
     if source is None and result != replay:
         raise ValueError("interior measurement changed its source profiles, positions or height")
     return result

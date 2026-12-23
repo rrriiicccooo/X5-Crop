@@ -148,6 +148,24 @@ class NativeTextureBatchContractTest(unittest.TestCase):
         self.assertEqual(copied_values, [18, 14] * (duplicates + 1))
         self.assertEqual(result, tuple(measure_native_background_texture(field, q) for q in queries))
 
+    def test_equal_shape_costs_are_local_to_one_plan_and_each_region_is_measured(self):
+        from x5crop.detection.photo_geometry import native_texture_batch as batch
+        field = _field()
+        query = NativeBackgroundTextureQuery("window", BoundaryAxis.X, 90, 22, field.source_extent, 6, 2, 5)
+        queries = tuple(replace(query, boundary_coordinate_px=x) for x in (22, 52, 96, 165, 223, 268))
+        plan = plan_native_texture_batch(queries)
+        self.assertEqual(len(plan.runs), len(queries))
+        one = plan_native_texture_batch((query,))
+        with patch.object(batch, 'paired_profile_peak_bytes', wraps=batch.paired_profile_peak_bytes) as peaks:
+            self.assertTrue(plan.numeric_domain_supported)
+            self.assertEqual(plan.pixel_query_count, sum(q.pixel_query_count for q in queries))
+            self.assertEqual(peaks.call_count, 1)
+            self.assertEqual(plan.peak_temporary_bytes, one.peak_temporary_bytes)
+            self.assertEqual(peaks.call_count, 2)
+        result = measure_native_texture_batch(field, plan)
+        self.assertEqual(result, tuple(measure_native_background_texture(field, q) for q in queries))
+        self.assertGreater(len({v.left_texture_mean for v in result}), 1)
+
     def test_complete_union_and_capped_tiles_have_identical_raw_and_coherent_results(self):
         field = _field()
         for axis in BoundaryAxis:

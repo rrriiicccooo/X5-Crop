@@ -14,9 +14,12 @@ from x5crop.detection.photo_geometry.native_stock_photo_contact import grid_end_
 from x5crop.detection.photo_geometry.template_direct_role_authority import DirectRoleAuthorityBasis
 from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import _rgb_bytes
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
+from x5crop.detection.photo_geometry.native_interior_divider import (
+    DividerSideSite, InteriorDividerRead, _common_rise, entry_conflict,
+)
 from x5crop.detection.photo_geometry.native_tapered_terminal import _face, exterior_conflict, measure_stock_ends
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis as Basis
-from x5crop.detection.photo_geometry.template_model import SequenceBindingUse as Use
+from x5crop.detection.photo_geometry.template_model import ContactRelation, SequenceBindingUse as Use
 
 
 class StockEndsTest(unittest.TestCase):
@@ -58,6 +61,69 @@ class StockEndsTest(unittest.TestCase):
             self.chains, work, None if replay is None else Row(terminals=replay),
             measurements=getattr(self, "measurements", ()), interior=interior)
         return reads, work.steps
+
+    def _divider_sites(self):
+        return tuple(DividerSideSite(role, t, 447 if role == 2 else 377, '00'*6, True)
+                     for t in self.traces for role in (1, 2))
+
+    def test_divider_rise_needs_both_sides_and_every_original_peak(self):
+        key = Id('end:447')
+        sites = self._divider_sites()
+        edge = self.edges[key]
+
+        def read(rows=sites):
+            return _common_rise(self.traces, rows, self.edges, self.raw, Span(392., 410.))
+
+        self.assertEqual(read(), key)
+        self.assertIsNone(read(tuple(s for s in sites if s.role_index == 2 or s.trace > 19)))
+        self.assertIsNone(read(sites[:-1]))
+        self.assertIsNone(read(sites[:-1]+(replace(sites[-1], cut=421),)))
+        self.assertIsNone(read(sites[:-1]+(replace(sites[-1], confirmed=False),)))
+        peak = self.raw[edge.transition_ids[0]]
+        peak.polarity = -1
+        self.assertIsNone(read())
+        peak.polarity = 1
+        self.edges[Id('sibling')] = Row(**{**vars(edge), 'observation_id': Id('sibling'), 'polarity': -1})
+        self.assertIsNone(read())
+        del self.edges[Id('sibling')]
+        edge.transition_ids = (edge.transition_ids[1],)+edge.transition_ids[1:]
+        self.assertIsNone(read())
+
+    def test_entry_refutation_keeps_full_anchor_and_shared_peer_in_every_variant(self):
+        key = Id('end:447')
+        edge = self.edges[key]
+        span = edge.full_position_interval_px = Span(439., 455.)
+        line = Row(physical_position_offset_px=Span.exact(0.), observation_id=key, reference_trace_px=30.,
+                   physical_line_region=edge.physical_line_region, sequence_connection_constraint=None)
+        binding = Row(use=Use.PHASE_ANCHOR, observation_id=key, line_evidence=line, full_position_interval_px=span)
+        fit = Row(role_bindings=(None, binding, None), model_full_role_intervals_px=(span,)*3, adjacency_relations=())
+        contact = ContactRelation(1, Id('contact'), key, key, Span(-10., -5.), -7., (key,))
+        peer = Row(role_bindings=(None, binding, binding), model_full_role_intervals_px=(span, span, Span(422., 456.)),
+                   adjacency_relations=(contact,))
+        roles = Row(positions_by_transition={k: (v.trace_coordinate_px, v.physical_position_interval_px)
+                    for k, v in self.raw.items()}, compartments=(Row(source_normal_extent_px=Span(-.5, 430.)),)*5)
+        order = Row(size=Row(entry=InteriorDividerRead(self._divider_sites(), key)),
+                    anchors=(Row(support=Span(392., 410.)),))
+
+        def check(limit=10**7):
+            return entry_conflict(order, roles, (fit, peer), self.edges, 2., limit)
+
+        conflict, cost = check()
+        self.assertEqual(conflict.native_position, Span(422., 456.))
+        self.assertEqual(conflict.possible_photo_position, Span(-.5, 410.))
+        self.assertEqual(check(cost-1), (None, 0))
+        self.assertEqual(check(cost), (conflict, cost))
+        peer.model_full_role_intervals_px = (span, span, Span(412., 456.))
+        self.assertIsNone(check()[0])
+        peer.model_full_role_intervals_px = (span,)*3
+        binding.use = Use.LOCAL_REFINEMENT
+        self.assertIsNone(check()[0])
+        binding.use = Use.PHASE_ANCHOR
+        line.physical_position_offset_px = Span.exact(1.)
+        self.assertIsNone(check()[0])
+        line.physical_position_offset_px = Span.exact(0.)
+        peer.role_bindings = (None, binding, None)
+        self.assertIsNone(check()[0])
 
     def test_reserved_interior_requires_four_independent_scene_reads_and_a_whole_stock_kernel(self):
         mask = np.zeros((80, 61), dtype=bool)

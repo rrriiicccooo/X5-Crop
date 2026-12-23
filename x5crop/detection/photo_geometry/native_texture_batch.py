@@ -93,25 +93,44 @@ class NativeTextureBatchPlan:
     runs: tuple[_ProfileRun, ...]
 
     @cached_property
+    def _run_bounds(self) -> tuple[bool, int, int]:
+        # Only geometry determines the scalar domain, profile work and
+        # workspace. Reuse the released sort slots, never a pixel result.
+        costs = {}
+        capacity = len(self.runs)//2
+        total = peak = 0
+        for run in self.runs:
+            key = (run.axis_stop-run.axis_start, run.maximum_height, run.maximum_query_height,
+                   run.trace_width, run.gap_px, run.coherent_enabled)
+            bounds = costs.get(key)
+            if bounds is None:
+                if not run.numeric_domain_supported:
+                    return False, 0, 0
+                bounds = run.value_visits, run.peak_bytes
+                if len(costs) < capacity:
+                    costs[key] = bounds
+            total += bounds[0]
+            peak = max(peak, bounds[1])
+        return True, total, peak
+
+    @property
     def numeric_domain_supported(self) -> bool:
-        return all(run.numeric_domain_supported for run in self.runs)
+        return self._run_bounds[0]
 
     @cached_property
     def pixel_query_count(self) -> int:
         if not self.numeric_domain_supported:
             return 0
-        return (sum(run.value_visits for run in self.runs)
+        return (self._run_bounds[1]
                 + sum(4 * query.window_px for query in self.queries if query.observable)
                 + sum(4*(query.window_px-2*query.gap_px) for query in self.queries
                       if query.coherent_observable)
                 + sum(_splice_value_visits(run, self.queries[index])
                       for run in self.runs for index in run.query_indices))
 
-    @cached_property
+    @property
     def peak_temporary_bytes(self) -> int:
-        if not self.numeric_domain_supported:
-            return 0
-        return max((run.peak_bytes for run in self.runs), default=0)
+        return self._run_bounds[2]
 
 
 def _source_key(query: NativeBackgroundTextureQuery) -> tuple[object, ...]:
@@ -149,7 +168,9 @@ def plan_native_texture_batch(
     indices: list[int] = []
     source_key = None
     lower = upper = height = width = 0
+    previous_shape = limit = None
     def finish_run():
+        nonlocal previous_shape, limit
         coherent = any(queries[index].coherent_observable for index in indices)
         gap = queries[indices[0]].gap_px
         # Whole overlapping unions avoid repeating luma and mean fields for
@@ -159,12 +180,15 @@ def plan_native_texture_batch(
         tile_height = height
         if coherent:
             tile_height = max(height+halo, upper-lower)
-            try:
-                tile_height = min(tile_height, coherent_profile_max_tile_height(width, gap))
-            except CoherentTextureDomainExceeded:
-                # The plan records a refused arithmetic domain. It never
-                # reads a successful raw/coherent prefix on the caller's behalf.
-                pass
+            if previous_shape != (width, gap):
+                previous_shape = width, gap
+                try:
+                    limit = coherent_profile_max_tile_height(width, gap)
+                except CoherentTextureDomainExceeded:
+                    # Domain admission still checks every run before pixel access.
+                    limit = None
+            if limit is not None:
+                tile_height = min(tile_height, limit)
         return _ProfileRun(tuple(indices), lower, upper, tile_height, width, gap, coherent, height)
 
     for key, (start, stop), index in ordered:

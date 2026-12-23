@@ -164,6 +164,7 @@ If a frame in the middle of the strip shows no clear image, X5 Crop checks the p
 ends and keeps the frame count you specified. It can use two earlier photos with clear edges to check
 the dimensions and look for film base between the scan edge and the photo.
 It can rule out a layout that places the same edge inside the image on both photos.
+It also checks both sides of the first gap to avoid mistaking the start of the second photo for the end of the first.
 A dark stretch alone cannot establish a blank exposure
 or a crop boundary. The strip stays in Review if X5 Crop cannot confirm that every photo is protected.
 When X5 Crop confirms the scan edges and finds continuous film base at the leader and in every gap,
