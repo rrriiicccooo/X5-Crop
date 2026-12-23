@@ -338,6 +338,16 @@ def _bound_separator(fit, ordinal):
         and b.use == SequenceBindingUse.PHASE_ANCHOR and b.observation_id == key for index, key in required)
 
 
+def interior_wall_bounds(plan, parts, ordinal):
+    """Both photographed sides, including the entire uncertainty of every shared contact."""
+    if not 1 <= ordinal < len(parts) or plan.ordinal in (ordinal, ordinal+1):
+        return None
+    before, after = parts[ordinal-1:ordinal+1]
+    left, past = plan.spans[ordinal-1]
+    return FiniteInterval(min(left-.5, *(p.minimum for _, p in after.original_trace_bounds)),
+                          max(past-.5, *(p.maximum for _, p in before.original_trace_bounds)))
+
+
 def refute_aggregate_wall(divider, fits, edges, measurements, guard, limit):
     """Only a complete wall between two independently occupied photos is eligible."""
     tapered = divider.connected_optical.tapered_stock
@@ -390,10 +400,7 @@ def refute_aggregate_wall(divider, fits, edges, measurements, guard, limit):
         else:
             if not all(_bound_separator(f, ordinal) for f in fits):
                 continue
-            # Include both complete domains of every uncertain wall contact.
-            left, past = interior.plan.spans[ordinal-1]
-            wall = FiniteInterval(min(left-.5, *(p.minimum for _, p in after.original_trace_bounds)),
-                                  max(past-.5, *(p.maximum for _, p in before.original_trace_bounds)))
+            wall = interior_wall_bounds(interior.plan, parts, ordinal)
         conflict = _aggregate_wall_position(index, edge, fits, _aggregate_positions(edge, measurements),
             before, after, wall, guard)
         if conflict is not None:

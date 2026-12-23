@@ -404,7 +404,7 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
         if strip_protection is not None and expected_source is not None:
             from .template_strip_output import strip_output_source
 
-            measured = strip_output_source(strip_protection.scan, expected_source)
+            measured = strip_output_source(strip_protection.scan, expected_source, context=cross_context)
             if measured is not expected_source:
                 if placement.source_scan_geometry.geometry_id == expected_source.geometry_id:
                     raise ValueError("independent strip H cannot reuse its unmeasured source identity")
@@ -489,7 +489,7 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                     'qualified output lacks its own direct-role authority')
         if strip_protection is not None:
             from .template_strip_output import (
-                enclosing_obligations, measured_strip_windows, strip_original_placement, strip_supports,
+                InteriorFieldProtection, enclosing_obligations, measured_strip_windows, strip_original_placement, strip_supports,
                 covered_strip_rows, strip_prior_supported,
             )
             from .template_output import template_direct_use_budget_assessment
@@ -497,6 +497,8 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
             scan = strip_protection.scan
             original = None if placement is None else strip_original_placement(scan, placement, cross_context)
             if (placement is None or source_reconciliation is not None or not optical_original_outputs
+                    or isinstance(scan, InteriorFieldProtection) and strip_protection.alternate_mandatory != tuple(
+                        row.mandatory_source_footprint for row in optical_original_outputs)
                     or len(outputs) != fit.template.count or any(not row.source_authority_supported for row in outputs)
                     or native_output is not None or not strip_supports(scan, phase, cross_context, width)
                     or strip_protection.enclosing_mandatory != enclosing_obligations(scan, placement, optical_original_outputs)
@@ -507,6 +509,7 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                     or not guarded_optical_intervals or guarded_optical_intervals != strip_protection.intervals
                     or not (resized := measured_strip_windows(scan, original, optical_original_outputs,
                                                                intervals=guarded_optical_intervals,
+                                                               context=cross_context,
                                                                replay_source=placement.source_scan_geometry)[1])
                     or covered_strip_rows(scan, placement, resized, guarded_optical_intervals) != outputs
                     or tuple(template_direct_use_budget_assessment(placement, row) for row in outputs) != budgets):

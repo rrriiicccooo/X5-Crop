@@ -404,6 +404,11 @@ class DividerOrdinalMeasurement:
         reserved = None if literal is None else literal.reserved
         tapered = None if self.connected_optical is None else self.connected_optical.tapered_stock
         interior_order = None if self.connected_optical is None else self.connected_optical.interior_order
+        if interior_order is not None and interior_order.field is not None:
+            scan = interior_order.field.protection
+            if scan is not None and (scan.source_id, scan.lane_id, scan.source_shape, scan.width_axis) != (
+                    self.source_id, self.lane_id, self.source_shape, self.width_axis):
+                raise ValueError("interior field changed its measured source")
         if interior_order is not None and (limit := interior_order.local_limit) is not None:
             length, normal = self.source_shape
             stop = interior_order.transverse_end.stock_depth[1]

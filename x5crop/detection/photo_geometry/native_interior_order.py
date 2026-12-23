@@ -10,6 +10,7 @@ from .native_neighboring_stock import StockRailAnchor, measure_stock_chains
 from .native_interior_size import InteriorSizeRead, measure_interior_size
 from .native_interior_divider import entry_conflict
 from .native_interior_terminal import InteriorEndRead, interior_end_conflict, measure_interior_end
+from .native_interior_field import InteriorFieldRead, measure_interior_field
 from .native_tapered_terminal import StockEndRead, exterior_conflict, measure_stock_ends
 
 
@@ -77,6 +78,7 @@ class InteriorOrderRead:
     size: InteriorSizeRead | None = None
     terminals: tuple[StockEndRead, ...] = ()
     transverse_end: InteriorEndRead | None = None
+    field: InteriorFieldRead | None = None
 
     @property
     def local_limit(self):
@@ -87,6 +89,20 @@ class InteriorOrderRead:
         expected = tuple(i for i in range(1, n+1) if i != self.plan.ordinal)
         orders = self.chains+self.reverse
         sites = tuple(r for row in orders for r in row)
+        if self.field is not None:
+            scan = self.field.protection
+            if (self.local_limit is None or len(self.terminals) != 1 or self.terminals[0].face is None
+                    or self.size is None or not self.size.complete
+                    or scan is not None and (scan.reserved != self.plan.ordinal or len(scan.intervals) != n
+                        or scan.terminals != (self.terminals[0].edge_id, self.local_limit.edge_id)
+                        or scan.height != self.size.height.measured_height_px
+                        or scan.height_ids != self.size.height.observation_ids)):
+                raise ValueError("measured scan changed its original order, ends or height")
+            if scan is not None:
+                first, past = self.plan.runs[self.plan.ordinal-2]
+                length = scan.intervals[self.plan.ordinal-1][0]
+                if length.minimum > first-.5 or length.maximum < past-.5:
+                    raise ValueError("an unobserved position must keep the complete measured dark run")
         if self.transverse_end is not None and (len(self.terminals) != 1 or self.terminals[0].face is None
                 or self.terminals[0].high == self.transverse_end.high):
             raise ValueError("a transverse terminal needs a separate signed proof at the opposite end")
@@ -156,7 +172,14 @@ def measure_interior_order(source, shape, query, occupancy, template, stock, pla
     order = replace(order, terminals=ends)
     transverse = measure_interior_end(source, shape, query, order, edges, raw, stock, measured.rail_limits,
         kernels, work, None if replay is None else replay.transverse_end)
-    return replace(order, transverse_end=transverse) if transverse is not None else order
+    if transverse is None:
+        return order
+    order = replace(order, transverse_end=transverse)
+    field = measure_interior_field(source, shape, query, template, order, walls, partition, cross_traces,
+                                  kernels, work, None if replay is None else replay.field)
+    if source is None and (replay is None or field != replay.field):
+        raise ValueError("measured scan changed a wall connection, border or visible extent")
+    return replace(order, field=field) if field is not None else order
 
 
 def refute_observed_wall(order, roles, fits, edges, guard, limit, length):

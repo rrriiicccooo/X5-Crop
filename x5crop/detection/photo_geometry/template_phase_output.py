@@ -26,6 +26,7 @@ from .native_profile_scan import ProfileScanProtection
 from .native_profile_surround import SurroundProtection
 from .native_profile_tail import TailScanProtection, tail_cuts
 from .native_tapered_scan import TaperedScanProtection
+from .native_interior_field import InteriorFieldProtection
 from .native_projected_scan import ProjectedScanProtection
 from .template_projected_output import projected_transverse
 from .template_strip_output import (
@@ -599,6 +600,8 @@ def _member_retained_bytes(proof, role_count):
            + proof.width_before_partition.evidence_retained_byte_bound)
         + 4096 * len(proof.optical_original_outputs)
         + (0 if proof.strip_protection is None else 4096 + 1024*len(proof.guarded_optical_intervals)
+           + (256*len(proof.strip_protection.scan.cuts)
+              if isinstance(proof.strip_protection.scan, InteriorFieldProtection) else 0)
            + 768*len(proof.strip_protection.local_coordinates)
            + 128*sum(len(p) for p in (*proof.strip_protection.alternate_mandatory,
                                       *proof.strip_protection.enclosing_mandatory)))
@@ -1045,6 +1048,8 @@ def _guarded_window_cost(outputs, scan=None):
         # Both rebuilt windows use exactly four measured vertices. The
         # original polygons are traversed only to verify containment.
         return 8192 + 16384*len(outputs) + 256*sum(vertices), 16384 + 2*space
+    if isinstance(scan, InteriorFieldProtection):
+        return 8192+2*visits, 16384+2*space
     if isinstance(scan, TaperedScanProtection):
         # Rebuild both fixed windows with the independent H and recheck
         # each budget. Keep the initial projections live throughout.
@@ -2463,7 +2468,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     local_coordinates = ()
     if (strip is not None and not gaps and pair is None and bracketed is None and whole_photo_coverage is None
             and width_completion is None and (cross.status == CrossFitStatus.UNRESOLVED
-                or is_enclosing_strip(strip) and cross.status == CrossFitStatus.RESOLVED)):
+                or (is_enclosing_strip(strip) or isinstance(strip, InteriorFieldProtection))
+                and cross.status == CrossFitStatus.RESOLVED)):
         history = strip_history(member, initial_projection, local, snapshot, propagation, stock_band_completion, fit)
         charge = strip_work(history, member_cross_context, strip)
         extra_bytes = 65536+32768*fit.template.count
@@ -2698,6 +2704,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                     protected = StripMemberProtection(strip, lengths, alternate, enclosing, local_coordinates, transverse)
                     measured_intervals = protected.intervals
                     measured_placement, resized = measured_strip_windows(strip, placement, outputs,
+                                                                        context=member_cross_context,
                                                                         intervals=measured_intervals)
                     included = (covered_strip_rows(strip, measured_placement, resized, measured_intervals)
                                 if all(item.matches_placement(measured_placement)
@@ -2814,9 +2821,10 @@ def _raster_window_starts(members, size_proof, slots):
 
 
 def measured_strip_heights(members):
-    return tuple(DirectFrameHeightObservation(scan.height_ids, scan.height)
+    return tuple((scan if isinstance(scan, InteriorFieldProtection) else
+                  DirectFrameHeightObservation(scan.height_ids, scan.height))
                  if m.strip_protection is not None and isinstance(scan := m.strip_protection.scan,
-                    (TaperedScanProtection, ProjectedScanProtection))
+                    (TaperedScanProtection, ProjectedScanProtection, InteriorFieldProtection))
                  else None for m in members)
 
 
@@ -3163,10 +3171,22 @@ def _contained_ordinal_witness_counts(proof, evidence):
                 or evidence.width_evidence is None
                 or proof.source_size_proof.measured_compartment_width != evidence.width_evidence):
             return None
-    if any(isinstance(c, (ReversedFaceConflict, AggregateStockConflict))
-           for m in proof.members for c in m.compartment_role_conflicts):
-        if (not isinstance(evidence, DividerOrdinalMeasurement) or evidence.connected_optical is None
-                or evidence.connected_optical.tapered_stock is None):
+    aggregate_cost = 0
+    for claim in (c for m in proof.members for c in m.compartment_role_conflicts
+                  if isinstance(c, (ReversedFaceConflict, AggregateStockConflict))):
+        if not isinstance(evidence, DividerOrdinalMeasurement) or evidence.connected_optical is None:
+            return None
+        if evidence.connected_optical.tapered_stock is not None:
+            continue
+        from .native_partition_anchor import interior_wall_bounds
+
+        order = evidence.connected_optical.interior_order
+        aggregate_cost += 128+64*len(evidence.partition.compartments[0].original_trace_bounds)
+        if (proof.work_units+aggregate_cost > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
+                or not isinstance(claim, AggregateStockConflict) or order is None
+                or not isinstance(strip_scan(evidence), InteriorFieldProtection)
+                or claim.wall != interior_wall_bounds(order.plan, evidence.partition.compartments,
+                                                      claim.divider_ordinal)):
             return None
     if any(isinstance(c, TransverseContactConflict) and c.strip_wall_ordinal is not None
            for m in proof.members for c in m.compartment_role_conflicts):
@@ -3281,6 +3301,22 @@ def _contained_ordinal_witness_counts(proof, evidence):
         if len(spans) != len(compartments):
             return None
         intervals = tuple((span, FiniteInterval(-.5, evidence.source_shape[1] - .5)) for span in spans)
+    elif isinstance(strip, InteriorFieldProtection):
+        size = proof.source_size_proof
+        compartments = evidence.partition.compartments
+        witnesses, direction = evidence.roles.original_witnesses, evidence.roles.direction
+        intervals = strip.intervals
+        checks = (aggregate_cost+128*len(proof.members)+512*len(proof.common_member_keys)*(1+len(compartments))
+                  +128*len(witnesses)+256*len(evidence.partition.unassigned)+512*len(compartments))
+        if (proof.work_units+checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS or direction != 1 or not size.field_controls
+                or size.measured_compartment_height != DirectFrameHeightObservation(strip.height_ids, strip.height)
+                or size.measured_compartment_width is None or size.measured_compartment_width != evidence.width_evidence
+                or any(not p.width_px.contains(size.source_geometry.fixed_output_size.frame_width_px)
+                       for p in size.measured_compartment_width.pairs)
+                or any(bool(part.witness_indices) == (part.ordinal == strip.reserved) for part in compartments)
+                or any(m.strip_protection is None for m in proof.members if m.physical_refutation is None)
+                or not strip_witnesses_covered(strip, evidence)):
+            return None
     elif isinstance(strip, (ProfileScanProtection, TailScanProtection, SurroundProtection, ProjectedScanProtection)):
         size = proof.source_size_proof
         compartments = evidence.partition.compartments
@@ -3693,8 +3729,9 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
             size_reserved_bytes += 4096
             return prove_common_source_size(initial, (), (), (), (), ())
         originals = raster_original_widths(members)
+        strip_heights = measured_strip_heights(members)
         work_bound = common_source_size_work_bound(phases, contexts, len(lane.phase_input.observations),
-            compartment_width=compartment_width, original_widths=originals)
+            compartment_width=compartment_width, original_widths=originals, strip_heights=strip_heights)
         size_bytes = 4096 + len(members) * 256 + 512 * max(
             (0 if phase is None else len(phase.best.role_bindings) // 2 for phase in phases), default=0)
         if compartment_width is not None:
@@ -3708,7 +3745,7 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         size_reserved_bytes += size_bytes
         return prove_common_source_size(initial, keys, ids, phases, contexts, lane.phase_input.observations,
             compartment_width=compartment_width, compartment_height=compartment_height, original_widths=originals,
-            strip_heights=measured_strip_heights(members))
+            strip_heights=strip_heights)
 
     size_proof = None if not proofs else source_size(active)
     scope_outputs = []
