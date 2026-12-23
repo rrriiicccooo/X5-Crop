@@ -13,6 +13,7 @@ from .native_strip_scan import StripScanProtection
 from .native_tapered_scan import TaperedScanProtection
 from .native_interior_field import InteriorFieldProtection
 from .native_closing_field import ClosingFieldProtection
+from .native_wall_contacts import divided_contacts, output_intervals
 from .output_model import OutputBoundaryUse
 from .template_cross_model import (
     CrossFailureKind, CrossFitStatus, CrossHeightInferenceBasis, CrossLongitudinalProjectionFailureKind,
@@ -136,10 +137,12 @@ def strip_review_only(divider, common, authority):
 
 
 def strip_witnesses_covered(scan, divider):
+    intervals = output_intervals(scan)
+
     def contains(ordinal, box):
         if not 1 <= ordinal <= len(scan.intervals):
             return False
-        x, y = scan.intervals[ordinal-1]
+        x, y = intervals[ordinal-1]
         return (x.minimum <= box.top-.5 < box.bottom-.5 <= x.maximum
                 and y.minimum <= box.left-.5 < box.right-.5 <= y.maximum)
 
@@ -150,15 +153,21 @@ def strip_witnesses_covered(scan, divider):
                 contains(i, divider.roles.original_witnesses[item.witness_index][0])
                 for i in item.intersected_ordinals):
             return False
-    if isinstance(scan, ClosingFieldProtection):
+    if isinstance(scan, (ClosingFieldProtection, TaperedScanProtection)):
         optical = divider.connected_optical
         stock = optical.tapered_stock
-        shared = optical.bounded_scene_read.shared_wall_cells
+        if stock is None:
+            return False
+        divided = divided_contacts(scan, divider, stock)
+        if isinstance(scan, ClosingFieldProtection) or divided:
+            shared = optical.bounded_scene_read.shared_wall_cells
+            if (len(shared) != len(divider.partition.unassigned)
+                    or not all(contains(i, divider.roles.original_witnesses[item.witness_index][0])
+                               for (_, wall), item in zip(shared, divider.partition.unassigned, strict=True)
+                               for i in (wall, wall+1) if wall not in divided)):
+                return False
+    if isinstance(scan, ClosingFieldProtection):
         return (stock.closing_field.protection == scan and scan.measured == divider.width_evidence
-                and len(shared) == len(divider.partition.unassigned)
-                and all(contains(i, divider.roles.original_witnesses[item.witness_index][0])
-                        for (_, wall), item in zip(shared, divider.partition.unassigned, strict=True)
-                        for i in (wall, wall+1))
                 and all(contains(r.ordinal, r.cell) for chain in stock.chains+stock.flanks for r in chain))
     if isinstance(scan, InteriorFieldProtection):
         optical = divider.connected_optical
@@ -178,8 +187,7 @@ def strip_witnesses_covered(scan, divider):
                 and scan.crossings == texture.projected_band.crossings
                 and _all_inside(scan.intervals, divider.roles, texture, scan.cut_indices))
     if isinstance(scan, TaperedScanProtection):
-        stock = divider.connected_optical.tapered_stock
-        return (stock is not None and stock.face_order is not None
+        return (stock.face_order is not None
                 and stock.scan is not None and stock.scan.protection == scan
                 and all(contains(r.ordinal, r.cell) for chain in (*stock.chains, *stock.flanks) for r in chain)
                 and all(contains(f.origin.ordinal, f.origin.cell) and contains(f.origin.ordinal, f.outside)
@@ -200,10 +208,12 @@ def strip_work(history, context, scan):
     vertices = sum(len(b.line_evidence.physical_line_region.vertices) for b in bound
                    if b.line_evidence and b.line_evidence.physical_line_region)
     roles = len(history[-1].role_bindings)
+    contacts = (128*(len(scan.intervals)+len(scan.contact_divisions))
+                if isinstance(scan, (ClosingFieldProtection, TaperedScanProtection)) and scan.contact_divisions else 0)
     if isinstance(scan, ClosingFieldProtection):
         rays = sum(len(b.trace_coordinates_px) for pair in (context.competition.best, context.competition.runner_up)
                    if pair for b in pair.direct_bindings)
-        return (8192+128*(rays+len(scan.cuts)+len(context.membership_scope_states)
+        return (8192+contacts+128*(rays+len(scan.cuts)+len(context.membership_scope_states)
                 +len(context.registration_observation_ids)+len(context.solver_top_observation_ids)
                 +len(context.solver_bottom_observation_ids))+128*roles*len(history)+64*vertices
                 +64*len(bound)*(1+len(history)))
@@ -225,7 +235,7 @@ def strip_work(history, context, scan):
         # Include both passes even if no immutable connection is shared.
         models = 128*roles*len(history) if not isinstance(scan, ExteriorStripProtection) else 0
         if isinstance(scan, TaperedScanProtection):
-            models += 8192 + 512*roles*len(history) + 64*vertices + 32*roles*(scan.guard+16)
+            models += 8192 + contacts + 512*roles*len(history) + 64*vertices + 32*roles*(scan.guard+16)
             # The connection producer already verified the joint physical
             # region. Visit its actual vertices and every localization tail.
             models += 16*dense + 64*sum(len(b.line_evidence.effective_physical_line_region.vertices)
@@ -515,7 +525,7 @@ def _strip_history_bounds(scan, history, refuted, local):
     retain_retired = tail or tapered or isinstance(scan, SurroundProtection)
     if is_enclosing_strip(scan) and retired:
         return ()
-    extents = [[x.minimum, x.maximum] for x, _ in scan.intervals]
+    extents = [[x.minimum, x.maximum] for x, _ in output_intervals(scan)]
     t = FiniteInterval(-.5, scan.source_shape[1]-.5) if profile or tapered else scan.intervals[0][1]
     guard = scan.guard if profile or tapered else 0
     seen = set()
@@ -761,7 +771,7 @@ def alternative_obligations(scan, placement, originals, context, *, intervals=()
         axis = int(scan.width_axis == BoundaryAxis.Y)
         return tuple(row.mandatory_source_footprint+tuple((t, y) if not axis else (y, t)
                      for y in (band.minimum, band.maximum) for t in (x.minimum, x.maximum))
-                     for row, (x, _) in zip(originals, scan.intervals, strict=True))
+                     for row, (x, _) in zip(originals, output_intervals(scan), strict=True))
     if isinstance(scan, InteriorFieldProtection):
         from .template_interior_field import original_field_obligations
 
@@ -827,7 +837,7 @@ class StripMemberProtection:
                            for x, cell in zip(self.original_lengths, self.scan.chambers, strict=True))):
                 return ()
             return tuple((x, self.transverse) for x in self.original_lengths)
-        for (x, y), history, points in zip(self.scan.intervals, self.original_lengths,
+        for (x, y), history, points in zip(output_intervals(self.scan), self.original_lengths,
                                           obligations, strict=True):
             if not points or not history.minimum <= x.minimum < x.maximum <= history.maximum:
                 return ()

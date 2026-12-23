@@ -27,6 +27,7 @@ from .native_tapered_faces import TaperedFaceRead, measure_tapered_faces
 from .native_tapered_scan import TaperedScanRead, measure_tapered_scan
 from .native_tapered_terminal import StockEndRead, measure_stock_ends
 from .native_wall_continuation import WallContinuation, measure_wall_continuations
+from .native_wall_contacts import measure_wall_contacts
 from .native_wall_scene import WallSceneRead
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis, SeparatorBandMeasurementBasis as Band
 from .robust_line_fit import intersect_physical_line_regions, physical_line_region_intersection_work_bound
@@ -474,6 +475,7 @@ def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap,
         field = measure_closing_field(source, shape, query, template, gap, walls, fields, stripe, rails, kernels,
             partition, rim, advance, work, None if replay is None else replay.closing_field,
             continuations=continuations, edges=edges, traces=cross_traces)
+        field = measure_wall_contacts(field, walls, inventory, partition, cells, gap.ordinal, kernels, template, work)
         return TaperedStockRead(gap, samples, chains, anchors, kernels, later, (), None,
                                  closing_rim=rim, closing_advance=advance, wall_continuations=continuations,
                                  closing_field=field)
@@ -507,5 +509,6 @@ def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap,
     scan = measure_tapered_scan(source, shape, query, template, walls, rim, terminals, gap, partition,
                                 kernels, work, None if replay is None else replay.scan)
     advance = measure_paired_advance(shape, query, stock, gap, walls, faces, terminals, scan, bands, edges, raw, work)
+    scan = measure_wall_contacts(scan, walls, inventory, partition, cells, gap.ordinal, kernels, template, work)
     return TaperedStockRead(gap, measured.samples, chains, measured.anchors, kernels, flanks,
                             measured.wall_scenes, faces, terminals, rim, scan, advance)

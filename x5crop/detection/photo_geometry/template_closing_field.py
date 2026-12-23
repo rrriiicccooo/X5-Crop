@@ -3,6 +3,7 @@
 from ...domain import EvidenceState, FiniteInterval
 from .model import BoundaryAxis, BoundaryRole, SPATIAL_SUPPORT_REGION_COUNT
 from .native_closing_field import ClosingFieldProtection
+from .native_wall_contacts import output_intervals
 from .output_model import OutputBoundaryUse
 from .source_geometry import SourceScanGeometry
 from .template_adjacency_coverage import AdjacencyCoverageState
@@ -188,7 +189,7 @@ def closing_history(scan, history, association, context):
     fit = history[-1]
     if association is None or association.state != EvidenceState.SUPPORTED:
         return ()
-    spans = [x for x, _ in scan.intervals]
+    spans = [x for x, _ in output_intervals(scan)]
     full = FiniteInterval(-.5, scan.source_shape[1]-.5)
     band = exterior_obligations(scan, context)
     if band is None:

@@ -14,6 +14,7 @@ from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_profile_scan import ProfileBorder, _border
 from .native_separated_coverage import FullScanProtection
 from .native_strip_scan import strip_background
+from .native_wall_contacts import WallContactDivision, validate_divisions
 
 
 def _column_ranges(spans, partial_ordinal, length, maximum_width):
@@ -97,8 +98,10 @@ class TaperedScanProtection(FullScanProtection):
     maximum_width_px: float
     column_ranges: tuple[tuple[int, int], ...]
     through_stock: tuple[ThroughStockColumns | None, ...]
+    contact_divisions: tuple[WallContactDivision, ...] = ()
 
     def __post_init__(self):
+        validate_divisions(self, self.partial_ordinal)
         length, normal = self.source_shape
         if (len(self.through_stock) != len(self.intervals)-1
                 or not 1 <= self.partial_ordinal <= len(self.through_stock)

@@ -848,7 +848,10 @@ opposite margins may be uneven.
 When two lanes share output dimensions, their complete established dimension constraints are retained.
 Conflicting constraints keep the entire source in manual review.
 
-The program prefers positions that preserve the whole photo and keep neighboring photos out of the crop. When the
+The program prefers positions that preserve the whole photo and keep neighboring photos out of the crop.
+When a continuous band of film base separates two photos across the full strip, X5 Crop checks the image
+on each side to reduce how much of a neighboring photo appears in the margin. If the band breaks or an
+edge is ambiguous, both crops keep the uncertain area. When the
 scan establishes the extent of each photo and the gap is too narrow, the margin may include
 part of a neighboring photo. If a common crop size cannot protect every image, the entire scan goes to review.
 When the scan clearly shows both strip ends and the internal dividers, the program can check photo width

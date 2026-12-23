@@ -3204,6 +3204,8 @@ class CommonPhaseOutput:
 
 
 def _contained_ordinal_witness_counts(proof, evidence, windows):
+    from .native_wall_contacts import contact_replay_work, output_intervals
+
     if any(isinstance(c, InteriorProfileConflict)
            for m in proof.members for c in m.compartment_role_conflicts):
         if (not isinstance(evidence, DividerOrdinalMeasurement) or evidence.connected_optical is None
@@ -3345,11 +3347,11 @@ def _contained_ordinal_witness_counts(proof, evidence, windows):
         size = proof.source_size_proof
         compartments = evidence.partition.compartments
         witnesses, direction = evidence.roles.original_witnesses, evidence.roles.direction
-        intervals = strip.intervals
+        intervals = output_intervals(strip)
         checks = (aggregate_cost+128*len(proof.members)+512*len(proof.common_member_keys)*(1+len(compartments))
                   +128*len(witnesses)+256*len(evidence.partition.unassigned)+512*len(compartments))
         if isinstance(strip, ClosingFieldProtection):
-            checks += 128*len(proof.members)*(1+len(strip.limits))
+            checks += 128*len(proof.members)*(1+len(strip.limits)) + contact_replay_work(strip, evidence)
             if proof.work_units+checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS:
                 return None
             for member in proof.members:
@@ -3406,7 +3408,7 @@ def _contained_ordinal_witness_counts(proof, evidence, windows):
         size = proof.source_size_proof
         compartments = evidence.partition.compartments
         witnesses, direction = evidence.roles.original_witnesses, evidence.roles.direction
-        intervals = strip.intervals
+        intervals = output_intervals(strip)
         exterior = isinstance(strip, ExteriorStripProtection)
         if exterior:
             cuts = frozenset(strip.exterior_indices)
@@ -3424,6 +3426,8 @@ def _contained_ordinal_witness_counts(proof, evidence, windows):
         checks = (256*len(proof.members)+512*len(proof.common_member_keys)*(1+len(compartments))
                   +128*len(witnesses)+32*sites
                   +128*len(evidence.partition.unassigned)*len(compartments))
+        if isinstance(strip, TaperedScanProtection):
+            checks += contact_replay_work(strip, evidence)
         if (proof.work_units+checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
                 or size.measured_compartment_height != DirectFrameHeightObservation(strip.height_ids, strip.height)
                 or size.measured_compartment_width is not None or not size.width_pairs

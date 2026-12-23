@@ -12,6 +12,7 @@ from .native_paired_advance import ClosingAdvance
 from .native_profile_scan import ProfileBorder, _border
 from .native_profile_width import ProfileWidthRead, measure_profile_width
 from .native_separated_coverage import FullScanProtection
+from .native_wall_contacts import WallContactDivision, validate_divisions
 from .native_stock_partition import _stock_trace_sampling
 from .native_strip_scan import strip_background
 from .native_tapered_scan import _bonded, _connected_contact
@@ -98,10 +99,12 @@ class ClosingFieldProtection(FullScanProtection):
     guard: int
     limits: tuple[ContinuedWallLimit, ...]
     cuts: tuple[tuple[int, float, float], ...]
+    contact_divisions: tuple[WallContactDivision, ...] = ()
 
     def __post_init__(self):
         length, normal = self.source_shape
         k = self.advance.slot
+        validate_divisions(self, k+1)
         if (not self.source_id or not self.lane_id or type(self.guard) is not int or self.guard <= 0
                 or not 4 <= k <= len(self.intervals)-3
                 or not self.cuts or tuple(t for t, _, _ in self.cuts) != tuple(sorted({t for t, _, _ in self.cuts}))
