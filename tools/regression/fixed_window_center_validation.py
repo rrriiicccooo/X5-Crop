@@ -61,7 +61,12 @@ def validate_fixed_window_center_review(lane, *, source_output_count, source_geo
             prior_peak_temporary_bytes=review.work.plan.prior_peak_temporary_bytes)
         if plan != review.work.plan:
             raise ValueError('window Review changed its original work, source limits or occupied positions')
-        _compare(evaluate_fixed_window_center_review(parent, native, plan), raw, preserved)
+        cross_id = lane.get("cross_runner_proposal_placement_id")
+        alternative = next((tuple(read_proof(o, OutputFootprint) for o in a["output_footprints"])
+                            for a in lane["alternative_placement_proposals"]
+                            if cross_id is not None and a["placement_id"] == cross_id), ())
+        _compare(evaluate_fixed_window_center_review(parent, native, plan, cross_alternative=alternative),
+                 raw, preserved)
     return review
 
 
@@ -73,6 +78,12 @@ def validate_fixed_window_center_context(lane, production, prepared, *, source_o
         prepared=prepared,
         placements=tuple(read_proof(item, FormatPlacement) for item in lane['placement_competition']['placements']))
     original.selected_placement = production['selected_placement_id']
+    cross_id = production.get("cross_runner_proposal_placement_id")
+    original.placement_competition.cross_runner_proposal_placement_id = cross_id
+    for item, raw in zip(original.alternative_placement_proposals,
+                         production['alternative_placement_proposals'], strict=True):
+        if cross_id is not None and item.placement_id == cross_id:
+            item.output_footprints = tuple(read_proof(o, OutputFootprint) for o in raw['output_footprints'])
     proposal = production['placement_proposal']
     original.placement_proposal = SimpleNamespace(placement_id=proposal['placement_id'],
         output_footprints=tuple(read_proof(item, OutputFootprint) for item in proposal['output_footprints']))

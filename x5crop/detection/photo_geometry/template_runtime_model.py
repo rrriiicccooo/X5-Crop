@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import cached_property
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -60,6 +61,7 @@ from .output_model import (
 )
 from .search_model import SequenceAnchorDiscoveryDomain
 from .source_geometry import SourceScanGeometry
+from .direct_composition import DirectPhotoWindow, SourceComposition, compose_selected
 from .template_cross_model import (
     CrossBoundaryFamilyResolution,
     CrossEvidence,
@@ -1464,6 +1466,11 @@ class TemplatePlacementProposal:
     acceptability_features: PlacementAcceptabilityFeatures | None
     failure: DetectionFailureFact | None
 
+    @cached_property
+    def composition(self):
+        from .direct_composition import compose_source
+        return compose_source(self.output_footprints)
+
     def __post_init__(self) -> None:
         if not self.lane_id or not isinstance(self.state, TemplateProposalState):
             raise ValueError("template proposal identity or state is invalid")
@@ -2317,6 +2324,7 @@ class PhotoGeometryDetectionResult:
     output_slot_identities: tuple[OutputSlotIdentity, ...]
     assessment_facts: Mapping[str, TypedAssessment]
     complete_phase_validation_requested: bool = False
+    source_composition: SourceComposition | None = field(init=False)
 
     def __post_init__(self) -> None:
         if type(self.complete_phase_validation_requested) is not bool:
@@ -2400,14 +2408,11 @@ class PhotoGeometryDetectionResult:
         ):
             raise TypeError("detection assessment facts must be typed")
         object.__setattr__(self, "assessment_facts", MappingProxyType(dict(self.assessment_facts)))
+        object.__setattr__(self, "source_composition", compose_selected(self.lane_reconstructions))
 
     @property
-    def output_footprints(self) -> tuple[OutputFootprint | CommonOutputFootprint, ...]:
-        return tuple(
-            output
-            for lane in self.lane_reconstructions
-            for output in lane.output_footprints
-        )
+    def output_footprints(self) -> tuple[DirectPhotoWindow, ...]:
+        return () if self.source_composition is None else self.source_composition.windows
 
     @property
     def direct_use_budget_assessments(self) -> tuple[DirectUseBudgetAssessment, ...]:

@@ -852,10 +852,10 @@ def refute_interior_pair(divider, fits, edges, guard, limit):
     return None, work
 
 
-def covers_interior_pair(proof, divider):
+def covers_interior_pair(proof, divider, *, windows=None):
     """Keep the original source extents and all independent scene cells in the shared windows."""
     pair = divider.connected_optical.interior_pair
-    outputs = proof.common_outputs[::divider.direction]
+    outputs = (proof.common_outputs if windows is None else windows)[::divider.direction]
     if len(outputs) != len(divider.roles.compartments):
         return False
     shared = {}

@@ -76,8 +76,8 @@ def sampling_footprint(authority: Box, source_extent: WorkspaceExtent, *, reques
     from x5crop.geometry.convex import clip_convex_polygon_to_bounds
     polygon = convex_hull(requested if requested is not None else polygon)
     protected = convex_hull(mandatory if mandatory is not None else polygon)
-    size = SourceFixedOutputSize("sampling-fixture", (max(x for x, _ in polygon) - min(x for x, _ in polygon)) / 1.1,
-                               (max(y for _, y in polygon) - min(y for _, y in polygon)) / 1.1)
+    size = SourceFixedOutputSize("sampling-fixture", (max(x for x, _ in polygon) - min(x for x, _ in polygon)) / 1.06,
+                               (max(y for _, y in polygon) - min(y for _, y in polygon)) / 1.06)
     center = ((min(x for x, _ in polygon) + max(x for x, _ in polygon)) / 2.0,
               (min(y for _, y in polygon) + max(y for _, y in polygon)) / 2.0)
     polygon = fixed_output_rectangle(size, BoundaryAxis.X, protected, source_extent, preferred_center=center)

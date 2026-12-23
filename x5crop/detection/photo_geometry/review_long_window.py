@@ -100,7 +100,7 @@ def reconcile_long_windows(parent, originals, runner, other):
                 return None
             protected = convex_hull((*protected, *alternate.mandatory_source_footprint))
         low, high = _range(protected, k)
-        if high - low > original.fixed_size.output_width_px:
+        if high - low > original.fixed_size.maximum_width_px:
             return None
         mandatory.append(protected)
 

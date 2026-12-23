@@ -1055,7 +1055,7 @@ def validate_common_phase_content(selection, lane, production, measurement, *, l
     if len(rows) != 1:
         raise ValueError("common phase selection lost its original content observations")
     content = read_proof(rows[0], ContentOccupancyObservationSet)
-    footprints = tuple(output.required_source_footprint for output in selection.output_footprints)
+    footprints = tuple(output.required_source_footprint for output in selection.composition.windows)
     assessment = content_veto_assessment(selection, footprints, build_content_topology_index(content, layout=layout))
     if (typed_read_model(assessment.facts) != lane["content_veto_facts"]
             or assessment.vetoed and production["selected_placement_id"] == selection.placement_id):

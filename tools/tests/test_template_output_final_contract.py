@@ -275,7 +275,7 @@ class TemplateOutputFinalContractTest(unittest.TestCase):
         )
         self.assertEqual(
             _placement().source_scan_geometry.fixed_output_size.margin_ratio_per_side,
-            0.05,
+            0.03,
         )
         path = (
             Path(__file__).parents[2]

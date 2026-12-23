@@ -700,7 +700,7 @@ def apply_registered_exterior_support(
     if any(placement.cross_fit.boundary_use == OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR for placement in placements):
         assessment = batch.assessments[ordinal - 1]
         scope = assessment.registration.scope
-        if (target_span.width > output.fixed_size.output_width_px or any(
+        if (target_span.width > output.fixed_size.maximum_width_px or any(
                 placement.photo_frame_measurement_scope != scope for placement in placements)):
             return output, (), False
 
@@ -776,7 +776,7 @@ def apply_registered_exterior_support(
             if fresh is None:
                 fresh = scoped_carrier_extent_plan(dimensions, target_span, assessment, batch.scoped_exterior)
             fresh = _admitted_carrier_plan(fresh, placements, ordinal, normal_span,
-                output.fixed_size.output_height_px, maximum_visits, maximum_bytes)
+                output.fixed_size.maximum_height_px, maximum_visits, maximum_bytes)
             prior = next((item for item in reversed(earlier_reads)
                           if isinstance(item, ScopedCarrierExtentRead)
                           and item.frame_ordinal == item.anchor_ordinal == ordinal - 1
@@ -822,7 +822,7 @@ def apply_registered_exterior_support(
                     return rebuilt, reads, True
         rebuilt = reprotected(carrier)
         if rebuilt is None and reads and isinstance(carrier, CarrierExteriorObservation):
-            precise = carrier_color_extent_plan(assessment.registration, carrier, output.fixed_size.output_height_px)
+            precise = carrier_color_extent_plan(assessment.registration, carrier, output.fixed_size.maximum_height_px)
             if (precise is not None
                     and precise.value_visit_bound + sum(item.plan.value_visit_bound for item in reads) <= maximum_visits
                     and precise.temporary_byte_bound + sum(item.retained_byte_bound for item in reads) <= maximum_bytes):
@@ -838,7 +838,7 @@ def apply_registered_exterior_support(
             if prior is not None:
                 neighbor = batch.assessments[ordinal - 2].registration
                 joined = joined_carrier_extent_plan(dimensions, target_span, normal_span,
-                    output.fixed_size.output_height_px, scope, neighbor, prior)
+                    output.fixed_size.maximum_height_px, scope, neighbor, prior)
                 # A neighboring depth schedules a read, never commits the
                 # photograph to that side. Keep every paid attempt. If one
                 # side fails, test the other against the unchanged originals.
@@ -998,7 +998,7 @@ def _pending_optical_frames(batch, placements, frame_indices, outputs):
         axis = 0 if scope.domain.width_axis == BoundaryAxis.X else 1
         coordinates = tuple(point[axis] for point in output.mandatory_source_footprint)
         span = FiniteInterval(min(coordinates), max(coordinates))
-        if (span.width <= output.fixed_size.output_width_px
+        if (span.width <= output.fixed_size.maximum_width_px
                 and any(item.cross_fit.boundary_use == OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR for item in group)
                 and all(item.photo_frame_measurement_scope == scope for item in group)):
             pending.append((ordinal, scope, group, span))

@@ -410,16 +410,19 @@ def fixed_output_rectangle(
     size: SourceFixedOutputSize, width_axis: BoundaryAxis,
     mandatory: ConvexPolygon, source_extent: WorkspaceExtent,
     *, preferred_center: tuple[float, float] | None = None,
+    required_span: tuple[float, float] | None = None,
+    joint_size: tuple[float, float] | None = None,
 ) -> ConvexPolygon:
-    """Contain visible protection, preferring a complete true-source window.
+    """Project a centre into the admissible interval, independently on each axis.
 
-    If containment is impossible, retain the fitted position for Review.
-    The complete mandatory footprint still blocks the output budget.
+    A single member supplies only its lower bounds. A source plan supplies
+    the joint bounds in film order. Excess uncertainty still fails coverage.
     """
     visible = visible_mandatory_footprint(mandatory, source_extent)
     left, top, right, bottom = _polygon_bounds(visible)
-    dimensions = ((size.output_width_px, size.output_height_px) if width_axis == BoundaryAxis.X
-                  else (size.output_height_px, size.output_width_px))
+    order = 1 if width_axis == BoundaryAxis.X else -1
+    w, h = required_span or (right-left, bottom-top)[::order]
+    dimensions = (joint_size or (size.width_for_span(w), size.height_for_span(h)))[::order]
     preferred = preferred_center or ((left + right) / 2.0, (top + bottom) / 2.0)
     centers = []
     for minimum, maximum, dimension, target, source_length in zip(
@@ -427,7 +430,7 @@ def fixed_output_rectangle(
         (source_extent.width, source_extent.height), strict=True,
     ):
         lower, upper = maximum - dimension / 2.0, minimum + dimension / 2.0
-        if lower > upper:
+        if lower > upper + 1.e-8:
             centers.append(target)
             continue
         source_lower = max(lower, dimension / 2.0 - 0.5)
@@ -437,8 +440,14 @@ def fixed_output_rectangle(
         centers.append(min(max(target, lower), upper))
     cx, cy = centers
     dx, dy = dimensions[0] / 2.0, dimensions[1] / 2.0
-    return convex_hull(((cx - dx, cy - dy), (cx + dx, cy - dy),
-                        (cx + dx, cy + dy), (cx - dx, cy + dy)))
+    # Subtracting the half span again can round a tight edge inward by
+    # one ULP. Preserve the actual measured coordinate on a feasible axis.
+    x0, x1, y0, y1 = cx - dx, cx + dx, cy - dy, cy + dy
+    if right - left <= dimensions[0]:
+        x0, x1 = min(x0, left), max(x1, right)
+    if bottom - top <= dimensions[1]:
+        y0, y1 = min(y0, top), max(y1, bottom)
+    return convex_hull(((x0, y0), (x1, y0), (x1, y1), (x0, y1)))
 
 
 def fixed_output_coverage(
@@ -480,6 +489,17 @@ def common_window_basis(members, mandatory, veto_indices):
                              for point in member.mandatory_source_footprint))
 
 
+def visible_spans(mandatory, extent, axis, *, basis=None):
+    """A veto may require more space around the independent centre, never move it."""
+    left, top, right, bottom = _polygon_bounds(visible_mandatory_footprint(mandatory, extent))
+    w, h = right-left, bottom-top
+    if basis is not None and basis != mandatory:
+        x, y, r, b = _polygon_bounds(visible_mandatory_footprint(basis, extent))
+        w = max(x+r-2*left, 2*right-x-r)
+        h = max(y+b-2*top, 2*bottom-y-b)
+    return (w, h) if axis == BoundaryAxis.X else (h, w)
+
+
 def native_window_preference(canonical, mandatory, axis, *, balance_width=False):
     """Keep the Cross preference while balancing an unselected Review's long axis."""
     k = int(axis == BoundaryAxis.Y)
@@ -506,7 +526,7 @@ def _validate_source_requirement(output: OutputFootprint | CommonOutputFootprint
             output.mandatory_source_footprint, output.width_axis, balance_width=output.balanced_review_width)
     if isinstance(output, OutputFootprint) and output.raster_axis_long_start_px is not None:
         preferred = raster_axis_window_center(output.fixed_size, output.width_axis,
-            output.source_extent, output.raster_axis_long_start_px)
+            output.source_extent, output.raster_axis_long_start_px, output.mandatory_source_footprint)
     if output.compartment_window is not None:
         preferred = output.compartment_window.preferred_center(
             output.width_axis, output.fixed_size, output.mandatory_source_footprint)
@@ -515,8 +535,10 @@ def _validate_source_requirement(output: OutputFootprint | CommonOutputFootprint
         if output.enclosing_veto_indices and (output.compartment_window is not None or output.source_size_proof is not None):
             raise ValueError("scoped vetoes cannot reposition a phase window")
         basis = common_window_basis(output.members, basis, output.enclosing_veto_indices)
+    span = None if basis is output.mandatory_source_footprint else visible_spans(
+        output.mandatory_source_footprint, output.source_extent, output.width_axis, basis=basis)
     expected_window = fixed_output_rectangle(output.fixed_size, output.width_axis,
-        basis, output.source_extent, preferred_center=preferred)
+        basis, output.source_extent, preferred_center=preferred, required_span=span)
     if output.requested_source_footprint != expected_window:
         raise ValueError("requested footprint disagrees with the fixed output window")
     if len({fact.authority_side for fact in output.saturation_facts}) != len(output.saturation_facts):
@@ -558,9 +580,9 @@ def _validate_source_requirement(output: OutputFootprint | CommonOutputFootprint
 class OutputFootprint:
     """Physical requirement and a fixed source-axis crop window.
 
-    Mandatory retains the complete feasible physical envelope. Requested is
-    exactly 1.1W by 1.1H; required clips it only at true TIFF boundaries.
-    Diagnostic boundary/support distances never resize the window.
+    Mandatory retains the complete feasible physical envelope. Requested
+    covers its visible extent up to the registered admission limit. Only a
+    true TIFF boundary can clip the resulting requirement.
     """
 
     geometry_id: str
@@ -663,8 +685,9 @@ class OutputFootprint:
         return self.envelope.boundary_use
 
 
-def raster_axis_window_center(size, width_axis, extent, long_start):
-    long_center = long_start.center + size.output_width_px / 2.0
+def raster_axis_window_center(size, width_axis, extent, long_start, mandatory):
+    positions = [p[int(width_axis == BoundaryAxis.Y)] for p in mandatory]
+    long_center = long_start.center + size.width_for_span(max(positions)-min(positions)) / 2.0
     if width_axis == BoundaryAxis.X:
         return long_center, (extent.height - 1) / 2
     return (extent.width - 1) / 2, long_center

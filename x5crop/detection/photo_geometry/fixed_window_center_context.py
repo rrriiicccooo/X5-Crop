@@ -67,7 +67,11 @@ def build_fixed_window_center_review_from_parents(lane, *, source_output_count,
         prior_peak_temporary_bytes=retained + template_placement_peak_temporary_bytes(
             lane.prepared, lane.photo_frame_cross, lane.photo_frame_output_attempt,
             lane.primary_output_qualification))
-    return evaluate_fixed_window_center_review(parent, lane.placement_proposal.output_footprints, plan)
+    cross_id = lane.placement_competition.cross_runner_proposal_placement_id
+    alternative = next((a.output_footprints for a in lane.alternative_placement_proposals
+                        if cross_id is not None and a.placement_id == cross_id), ())
+    return evaluate_fixed_window_center_review(parent, lane.placement_proposal.output_footprints, plan,
+                                             cross_alternative=alternative)
 
 
 def build_fixed_window_center_review(lane, *, source_output_count):

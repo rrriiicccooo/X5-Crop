@@ -62,14 +62,14 @@ the scanner background runs through the patch from edge to edge and checks the f
 If any image detail remains unassigned, check the first frame against the original scan during review.
 If an opaque leader precedes the photos and the last photo extends beyond the scan, X5 Crop checks each photo’s
 starting edge, image detail at both ends, and the gaps between photos. It can write the full set of TIFFs when
-the order is clear and every crop preserves the visible image and passes the fixed-margin checks. Image detail
+the order is clear and every crop preserves the visible image and passes the margin checks. Image detail
 outside the scan cannot be recovered. Each confirmed blank exposure still counts as a frame.
 Once photo order is confirmed, the program can rule out a proposed edge if every possible position and angle
 would cut into the photo in three independently measured regions. The crop must still protect the picture and
-keep the fixed margins under every remaining interpretation.
+keep the required margins under every remaining interpretation.
 On a three-photo scan, the two gaps alone may leave the spacing uncertain. The program can check photo order
 using the continuous film base in both gaps and image detail at one end of the strip. Automatic TIFF export
-requires verified positions, full image protection, and the fixed margins for all three photos.
+requires verified positions, full image protection, and the required margins for all three photos.
 
 When a seam in the film leader looks like a divider, the program checks the continuous film base, the scanner
 background, and image detail in the first photo. If a pair of edges could mark either the photo or the outer
@@ -89,12 +89,12 @@ margins. Content outside the scan cannot be recovered.
 
 If the end of the scan is opaque, the program can follow the continuous film base between photos and check
 where it meets each image. Automatic TIFF export requires verified photo order, full image protection, and
-the fixed margins for every frame.
+the required margins for every frame.
 
 When two edges appear close together at the end of a strip, the program can use the film base color on that
 strip to distinguish the photo edge from the outer edge of the scan. If a measured divider shows that an edge
 faces the wrong way, photo width alone cannot establish it as a missing boundary. Automatic TIFF export
-requires verified positions, full image protection, and fixed margins for every photo.
+requires verified positions, full image protection, and required margins for every photo.
 When several photos share a scan edge, the program reserves enough measurement capacity to check that edge
 across the group before starting individual checks.
 
@@ -138,7 +138,7 @@ X5 Crop exports the full set of TIFFs only if one set of fixed boxes protects ev
 Otherwise, the entire scan goes to review.
 If one side of a gap is unclear, the program can trace the continuous film base toward the image.
 It can confirm that edge only if every measured strip identifies the same transition. All photos must
-still pass the image protection and fixed margin checks.
+still pass the image protection and margin checks.
 When dark photos look similar to the film base, X5 Crop can recheck contrast on both sides of a gap.
 If a thin bright line interrupts the gap near the scan edge, it can trace the film base across adjacent
 rows and check photo order using two independent sets of image details. Uncertain scans still go to review.
@@ -205,7 +205,7 @@ Changes in brightness within a photo can look like a frame edge. X5 Crop can tra
 the gap between photos to rule out positions that would cut into the picture. It can also follow image detail
 toward a gap. If film base or scanner background interrupts the detail, the edge stays under consideration.
 X5 Crop writes TIFFs automatically
-only when every photo on the strip passes the boundary and fixed margin checks.
+only when every photo on the strip passes the boundary and margin checks.
 If only parts of a gap are clear, the program can recheck the film base across the original scan. If a strip
 end is unclear, it can compare the spacing of image details in three regions to rule out positions that would
 cut into a photo. The original scan stays available for review if any crop remains uncertain.
@@ -216,7 +216,7 @@ the edge in the original layout. Automatic output requires one set of safe, fixe
 every remaining layout.
 If an estimated photo position crosses a gap, the program can use verified gaps to recalculate the positions
 of all photos together. A measurement taken on confirmed film base cannot establish a photo's top or bottom
-edge. The fixed margin can still include part of a neighboring photo.
+edge. The margin can still include part of a neighboring photo.
 When both the top and bottom edges can be traced across the strip, X5 Crop checks each against the
 measured strip direction. To verify a gap, it looks for a location where it can sample both sides in full.
 If the gap reaches a narrow black band at the scan edge, the program also checks both edges of that band.
@@ -228,7 +228,7 @@ a position if the opposite edge would cross the entire gap in every case and bot
 on their respective sides.
 If only one edge of an interior photo is known, the program can follow the original scan from the gap
 into the photo. It can rule out an alignment if even the narrowest possible photo would extend through
-confirmed film base in three separate regions. This check applies to the photo itself. The fixed margin
+confirmed film base in three separate regions. This check applies to the photo itself. The margin
 may still include part of a neighboring photo.
 If neither edge of a photo can be located at first, the program can check again using the measured width
 of complete photos in the same arrangement. It accepts a new edge only when a measured gap links it to
@@ -812,7 +812,7 @@ a tilted photo. If the program cannot verify that protection, it sends the whole
 When the fixed crop height covers the entire scanned short axis, confirmed photo order and independently
 measured long-axis bounds can qualify a crop that keeps the full scan height or width. When a measured
 film-base separator reaches the TIFF edge or continuous scanner background, adjacent crops may share
-that film-base area. The fixed-margin rule below applies when the photos are closer together.
+that film-base area. The margin rule below applies when the photos are closer together.
 If every separator reaches the same TIFF edge, X5 Crop checks the scanner background on the opposite side and
 at both ends of the strip to verify the visible extent of each photo.
 When photos are spaced farther apart than expected, X5 Crop checks their spacing and order against measured
@@ -836,23 +836,21 @@ measurement can be checked. Matching provenance alone does not establish boundar
 Holder fill is assessed only after placement by asking whether another W fits beyond either outer. It never searches for
 or centers a placement. Both lanes of 135-dual must be complete.
 
-## Fixed Source-Space Window, Content Protection, and Deskew
+## Margins, image protection, and deskew
 
-Each source TIFF uses one common W/H size. Every Frame requests one fixed window:
-
-```text
-source-space window = 1.1W × 1.1H
-per-side margin = 5%
-```
+X5 Crop aims for a margin of about **3% per side**, measured against the photo width and height.
+It checks every frame and corner on the strip, positions a common crop size for each photo, and writes
+each TIFF directly from the original scan in one pass. When one direction needs more room,
+the other can use narrower margins where safe. This applies to both horizontal and vertical scans.
+Uncertain edges may require wider margins to preserve the full image. Near the end of a scan,
+opposite margins may be uneven.
 
 When two lanes share output dimensions, their complete established dimension constraints are retained.
 Conflicting constraints keep the entire source in manual review.
 
-Once independent evidence establishes the source-wide W/H, the fixed box permits the script to select a position only;
-residual, direction, score, or an insufficient budget cannot change its size.
 The program prefers positions that preserve the whole photo and keep neighboring photos out of the crop. When the
-source establishes the extent of each photo and the available gap is too narrow, the fixed margin may include
-part of a neighboring photo. The crop still protects the whole visible target photo.
+scan establishes the extent of each photo and the gap is too narrow, the margin may include
+part of a neighboring photo. If a common crop size cannot protect every image, the entire scan goes to review.
 When the scan clearly shows both strip ends and the internal dividers, the program can check photo width
 using the first and last frames. Unresolved top or bottom edges or uncertain frame identity keep the entire scan in review.
 If only one side of a divider is clear, the program checks whether that edge connects to the photo side of the film

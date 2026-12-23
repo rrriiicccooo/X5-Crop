@@ -4,9 +4,8 @@ from dataclasses import dataclass
 
 from ...domain import Box
 from ..decision.model import DecisionGateAssessment
+from ..photo_geometry.direct_composition import DirectPhotoWindow
 from ..photo_geometry.output_model import (
-    CommonOutputFootprint,
-    OutputFootprint,
     OutputSlotIdentity,
     ResolvedOutputSlots,
 )
@@ -84,7 +83,7 @@ class FinalDetection:
     @property
     def output_footprints(
         self,
-    ) -> tuple[OutputFootprint | CommonOutputFootprint, ...]:
+    ) -> tuple[DirectPhotoWindow, ...]:
         return (
             self.candidate.output_footprints
             if self.frame_export_eligible

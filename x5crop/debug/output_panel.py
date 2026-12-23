@@ -113,10 +113,6 @@ def protected_output_panel(
         (item.lane_id, item.lane_ordinal): item
         for item in detection.output_slot_identities
     }
-    budgets = {
-        item.geometry_id: item
-        for item in detection.candidate.geometry.direct_use_budget_assessments
-    }
     overlay = Image.new("RGBA", panel.size, (0, 0, 0, 0))
     overlay_draw = ImageDraw.Draw(overlay)
     footprints = output_footprints(detection)
@@ -157,8 +153,8 @@ def protected_output_panel(
             fill=color,
             width=style.frame_line_width,
         )
-        budget = budgets.get(output.geometry_id)
-        if budget is not None and budget.state.value == "contradicted":
+        budget = output.coverage
+        if not output.supported:
             panel = draw_hatched_polygon(
                 panel,
                 final_output,

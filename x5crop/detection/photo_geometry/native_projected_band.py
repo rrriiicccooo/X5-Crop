@@ -118,7 +118,7 @@ class ProjectedBandRead:
         if self.columns is None:
             return False
         first, past = self.columns
-        factor = 1+2*OUTPUT_PROTECTION_SPEC.margin_ratio_per_side
+        factor = OUTPUT_PROTECTION_SPEC.maximum_protected_span_ratio
         return (height.maximum <= self.transverse.width <= height.minimum*factor
                 and len(chains) == 2 and all(chains)
                 and all(first <= r.cell.top < r.cell.bottom <= past
@@ -165,7 +165,7 @@ def _band(profiles, normal, gap, height):
     # extending beyond the shared field. Never discard a fringe defect.
     top, bottom = (limit for _, _, limit in profiles)
     span = normal-top-bottom+2*gap
-    factor = 1+2*OUTPUT_PROTECTION_SPEC.margin_ratio_per_side
+    factor = OUTPUT_PROTECTION_SPEC.maximum_protected_span_ratio
     if (begin >= past or min(top, bottom) <= gap or not height.maximum <= span <= height.minimum*factor):
         return None
     return (begin, past), FiniteInterval(top-gap-.5, normal-bottom+gap-.5)

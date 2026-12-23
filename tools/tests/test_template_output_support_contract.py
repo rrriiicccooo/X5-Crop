@@ -79,10 +79,10 @@ class FixedOutputCenterContractTest(unittest.TestCase):
 
     def test_all_four_true_source_sides_keep_the_complete_fixed_window(self):
         for name, bounds, target, expected in (
-            ("left", (-25, 100, 60, 140), (-5, 120), (-.5, 87, 109.5, 153)),
-            ("right", (350, 100, 430, 140), (405, 120), (289.5, 87, 399.5, 153)),
-            ("top", (100, -20, 140, 30), (120, -5), (65, -.5, 175, 65.5)),
-            ("bottom", (100, 270, 140, 330), (120, 300), (65, 233.5, 175, 299.5)),
+            ("left", (-25, 100, 60, 140), (-5, 120), (-.5, 88.2, 105.5, 151.8)),
+            ("right", (350, 100, 430, 140), (405, 120), (293.5, 88.2, 399.5, 151.8)),
+            ("top", (100, -20, 140, 30), (120, -5), (67, -.5, 173, 63.1)),
+            ("bottom", (100, 270, 140, 330), (120, 300), (67, 235.9, 173, 299.5)),
         ):
             with self.subTest(side=name):
                 actual = self.rectangle(bounds, target)
@@ -118,7 +118,7 @@ class FixedOutputCenterContractTest(unittest.TestCase):
 
     def test_source_shorter_than_fixed_dimension_keeps_legal_clipping_and_size(self):
         actual = self.rectangle((-20, -10, 90, 60), (40, 25), extent=WorkspaceExtent(80, 50))
-        for point, wanted in zip(actual, ((-15, -8), (95, -8), (95, 58), (-15, 58)), strict=True):
+        for point, wanted in zip(actual, ((-13, -6.8), (93, -6.8), (93, 56.8), (-13, 56.8)), strict=True):
             for coordinate, value in zip(point, wanted, strict=True):
                 self.assertAlmostEqual(coordinate, value)
         clipped = clip_convex_polygon_to_bounds(actual, (-.5, -.5, 79.5, 49.5))
@@ -130,7 +130,7 @@ class FixedOutputCenterContractTest(unittest.TestCase):
         actual = self.rectangle((-30, 100, 400, 140), (-10, 120))
         self.assertAlmostEqual((min(x for x, _ in actual) + max(x for x, _ in actual)) / 2.0, -10.0)
         self.assertGreater(399.5 - max(x for x, _ in actual), 0.0)
-        self.assertAlmostEqual(max(x for x, _ in actual) - min(x for x, _ in actual), self.size.output_width_px)
+        self.assertAlmostEqual(max(x for x, _ in actual) - min(x for x, _ in actual), self.size.maximum_width_px)
 
     def test_preferred_center_is_unchanged_when_it_already_contains_source_visible_content(self):
         actual = self.rectangle((100, 100, 180, 140), (140, 120))

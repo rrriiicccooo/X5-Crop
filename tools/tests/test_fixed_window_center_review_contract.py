@@ -146,6 +146,18 @@ class FixedWindowCenterReviewContractTest(unittest.TestCase):
             tuple((output,) for output in original),
         )
 
+    def test_cross_hint_is_only_a_review_reference_and_preserves_pairing(self):
+        parent = _contact_placement()
+        original = _outputs(parent)
+        plan = _plan(parent, original)
+        review = evaluate_fixed_window_center_review(parent, original, plan, cross_alternative=original)
+        self.assertEqual(review.scope, "review_only")
+        self.assertEqual(review.original_output_footprints, original)
+        self.assertEqual(len(review.cross_hints), 2)
+        self.assertEqual(tuple(w.guard.cross for w in review.composition.windows), review.cross_hints)
+        with self.assertRaisesRegex(ValueError, "ordinal"):
+            evaluate_fixed_window_center_review(parent, original, plan, cross_alternative=original[::-1])
+
     def test_true_source_clipping_is_preserved_without_resizing(self):
         parent = _placement()
         lane = _lane()

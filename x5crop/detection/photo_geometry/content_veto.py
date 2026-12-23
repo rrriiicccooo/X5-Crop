@@ -49,9 +49,13 @@ def _preceding_content(qualification, count, placement, polygons, index, identit
         return None
     proof = qualification.evidence
     if (proof is None or proof.placement != placement or not proof.optical_original_outputs
-            or proof.scoped_optical_attempt is None
-            or tuple(row.required_source_footprint for row in proof.outputs) != polygons):
+            or proof.scoped_optical_attempt is None):
         return None
+    if tuple(row.required_source_footprint for row in proof.outputs) != polygons:
+        from .direct_composition import compose_source
+        if not proof.outputs or tuple(row.required_source_footprint
+                for row in compose_source(proof.outputs).windows) != polygons:
+            return None
     coverage = proof.scoped_optical_attempt.coverage
     if coverage is None or coverage.neighboring is None:
         return None
@@ -70,6 +74,7 @@ def content_veto_assessment(
     *,
     primary_qualification=None,
     resolved_slot_count=None,
+    joint_plan=None,
 ) -> ContentVetoAssessment:
     """Veto only when content crosses the crop after fixed-window placement and legal source clipping.
 
@@ -81,10 +86,11 @@ def content_veto_assessment(
     if isinstance(placement, (CommonHOutput, CommonPhaseOutput)):
         if not placement.output_footprints or isinstance(placement, CommonHOutput) and placement.failure is not None:
             raise ValueError("content veto requires a complete common output")
-        expected_footprints = tuple(
-            output.required_source_footprint
-            for output in placement.output_footprints
-        )
+        plan = joint_plan if joint_plan is not None else placement.composition
+        windows = tuple(w for w in plan.windows if w.lane_id == placement.lane_id)
+        if tuple(w.geometry_id for w in windows) != tuple(o.geometry_id for o in placement.output_footprints):
+            raise ValueError("content veto lost common output identities")
+        expected_footprints = tuple(w.required_source_footprint for w in windows)
         if required_source_footprints != expected_footprints:
             raise ValueError("content veto must assess the actual common output")
     if (

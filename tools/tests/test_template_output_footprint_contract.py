@@ -93,7 +93,7 @@ class TemplateOutputFootprintContractTest(unittest.TestCase):
             tuple(base.fixed_size.__dataclass_fields__),
             ("source_geometry_id", "frame_width_px", "frame_height_px", "margin_ratio_per_side"),
         )
-        self.assertEqual(base.fixed_size.margin_ratio_per_side, 0.05)
+        self.assertEqual(base.fixed_size.margin_ratio_per_side, 0.03)
         self.assertEqual(base.width_axis, BoundaryAxis.X)
         self.assertEqual(base.sequence_direction, 1)
         self.assertNotEqual(base.boundary_protections, changed.boundary_protections)

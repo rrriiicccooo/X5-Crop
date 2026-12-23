@@ -384,7 +384,7 @@ class SourceNativeOutputSizeFactoryContractTest(unittest.TestCase):
         self.assertEqual(source.height_state.observation_ids, ())
         self.assertEqual(source.fixed_output_size.frame_width_px, 360.0)
         self.assertEqual(source.fixed_output_size.frame_height_px, 60.0)
-        self.assertEqual(source.fixed_output_size.margin_ratio_per_side, 0.05)
+        self.assertEqual(source.fixed_output_size.margin_ratio_per_side, 0.03)
         self.assertEqual(proof.sizing_source_geometry.frame_spec, source.frame_spec)
         self.assertEqual(proof.sizing_source_geometry.width_state, source.width_state)
         self.assertNotEqual(proof.sizing_source_geometry.height_state, source.height_state)

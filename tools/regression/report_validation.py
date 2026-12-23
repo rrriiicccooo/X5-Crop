@@ -59,7 +59,7 @@ from x5crop.detection.photo_geometry.template_common_output import (
     CompleteCrossHeightCalibration, complete_cross_height_calibration,
 )
 from x5crop.detection.photo_geometry.template_output import common_direct_use_budget_assessment
-from x5crop.detection.photo_geometry.output_model import OutputFootprint, fixed_output_coverage
+from x5crop.detection.photo_geometry.output_model import CommonOutputFootprint, OutputFootprint, fixed_output_coverage
 from x5crop.detection.photo_geometry.template_holder_fill import HolderFillAssessment
 from x5crop.detection.photo_geometry.template_model import TemplateSearchReceipt, TemplateSpec
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry, SourceGeometryReconciliation
@@ -2549,6 +2549,7 @@ def _common_proof_reader(kind):
 
 def _read_common_proof(value: Any, model: type) -> Any:
     """Rehydrate only explicitly allowed current evidence roots for pure owners."""
+    from x5crop.detection.photo_geometry.direct_composition import DirectPhotoWindow
     from x5crop.configuration.model import ResolvedSlotCount
     from x5crop.detection.photo_geometry.native_optical_compartments import NativeOpticalCompartmentProtection
     from x5crop.detection.photo_geometry.coarse_native_association_model import (
@@ -2584,7 +2585,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
     from x5crop.detection.photo_geometry.native_frame_contact_stage import NativeFrameContactStage
     from x5crop.detection.photo_geometry.native_terminal_padding_model import NativeSourceTerminalWork
     from x5crop.detection.photo_geometry.template_contact import ContactEdgeObservation
-    if model not in (OutputFootprint, CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, PhaseFitResult,
+    if model not in (OutputFootprint, DirectPhotoWindow, CommonOutputFootprint, CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, PhaseFitResult,
                      TerminalFrameReview, TerminalSequenceReview, ContactGapReview,
                      CrossFitCompetition, CrossRoleBinding, PhotoBoundaryObservation, CrossBoundaryFamilyResolution,
                      RobustLineFitReceipt, ConstrainedLineFitReceipt,
@@ -2904,6 +2905,33 @@ def _validate_holder_fill_provenance(lane, production_lane, measurement, *, layo
         raise ValueError("holder fill does not reproduce selected W and source authority")
 
 
+def _replay_source_composition(geometry, phase_selections):
+    from x5crop.detection.photo_geometry.direct_composition import compose_source, inferred_cycle
+
+    rows = []
+    cycle = 0.
+    phase_plan = None
+    for lane in geometry["lanes"]:
+        selected = lane.get("selected_placement_id")
+        common = lane.get("common_h_output")
+        phase = None if phase_selections is None else phase_selections.get(lane["lane_id"])
+        if phase is not None and selected == phase.placement_id:
+            if len(geometry["lanes"]) != 1:
+                raise ValueError("phase composition requires one complete physical lane")
+            phase_plan = phase.composition
+            rows.extend(phase.output_footprints)
+        elif common is not None and selected == common["placement_id"]:
+            proof = _read_common_proof(common, CommonHOutput)
+            cycle = max(cycle, inferred_cycle(proof.sequence_fit))
+            rows.extend(proof.output_footprints)
+        else:
+            rows.extend(_read_common_proof(o, OutputFootprint) for o in lane["output_footprints"])
+    expected = phase_plan or compose_source(tuple(rows), cycle)
+    if "source_composition" not in geometry or geometry["source_composition"] != typed_read_model(expected):
+        raise ValueError("source composition does not reproduce the selected physical obligations")
+    return expected
+
+
 def _validate_finalization(
     record: dict[str, Any], expected_source_extent: WorkspaceExtent, *, phase_selections=None,
 ) -> None:
@@ -2920,6 +2948,7 @@ def _validate_finalization(
     review_copy = record["output"]["review_copy"]
     requested = finalization["frame_export_requested"]
     expected_tiff_validation = "header_validated" if output_files else "not_created"
+    composition = _replay_source_composition(geometry, phase_selections)
     if record["output"]["tiff_fidelity"].get("validation") != expected_tiff_validation:
         raise ValueError("TIFF validation fact is inconsistent")
     if resolved is None:
@@ -2936,9 +2965,8 @@ def _validate_finalization(
             or len(boxes) != count
         ):
             raise ValueError("approved output lacks complete geometry")
-        if footprints != [
-            item for lane in geometry["lanes"] for item in lane["output_footprints"]
-        ]:
+        if (composition is None or not composition.supported
+                or footprints != typed_read_model(composition.windows)):
             raise ValueError("final footprints changed selected output geometry")
         for lane in geometry["lanes"]:
             common = lane.get("common_h_output")

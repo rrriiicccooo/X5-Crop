@@ -149,7 +149,7 @@ class GlobalCommonNativeSizeContractTest(unittest.TestCase):
         self.assertNotEqual(measurement.fixed_size.source_geometry_id, source_size.source_geometry_id)
         self.assertEqual(measurement.fixed_size.frame_width_px, 100.0)
         self.assertEqual(measurement.fixed_size.frame_height_px, 60.0)
-        self.assertEqual(measurement.fixed_size.margin_ratio_per_side, 0.05)
+        self.assertEqual(measurement.fixed_size.margin_ratio_per_side, 0.03)
 
         for original, resized in zip(
             self.original.output_footprints,

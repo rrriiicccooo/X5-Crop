@@ -5,6 +5,7 @@ from __future__ import annotations
 from .template_cross_output_membership import complete_enclosing_output_members, scoped_enclosing_veto_indices
 
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from ...run_local_identity import run_local_id
@@ -434,6 +435,11 @@ class CommonHOutput:
     @property
     def sequence_fit(self):
         return self.placements[0].sequence_fit
+
+    @cached_property
+    def composition(self):
+        from .direct_composition import compose_source, inferred_cycle
+        return compose_source(self.output_footprints, inferred_cycle(self.sequence_fit))
 
     @property
     def source_scan_geometry(self):

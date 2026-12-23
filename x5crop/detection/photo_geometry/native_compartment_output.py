@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 
 from ...domain import Box, FiniteInterval, WorkspaceExtent
+from ...formats import OUTPUT_PROTECTION_SPEC
 from .model import BoundaryAxis
 from ...geometry.convex import clip_convex_polygon_to_bounds, convex_hull
 
@@ -44,7 +45,7 @@ class NativeCompartmentFixedWindow:
             return None
         long_index = int(width_axis == BoundaryAxis.Y)
         positions = tuple(point[long_index] for point in mandatory)
-        width = fixed_size.output_width_px
+        width = fixed_size.width_for_span(max(positions)-min(positions))
         first = max(bounds.minimum, max(positions) - width)
         past = min(bounds.maximum - width, min(positions))
         return cls(FiniteInterval(first, past)) if first <= past else None
@@ -53,7 +54,8 @@ class NativeCompartmentFixedWindow:
         long_index = int(width_axis == BoundaryAxis.Y)
         short = tuple(point[1 - long_index] for point in mandatory)
         short_center = (min(short) + max(short)) * .5
-        long_center = self.long_start_px.center + fixed_size.output_width_px * .5
+        long = tuple(point[long_index] for point in mandatory)
+        long_center = self.long_start_px.center + fixed_size.width_for_span(max(long)-min(long)) * .5
         return (short_center, long_center) if long_index else (long_center, short_center)
 
 
@@ -130,7 +132,7 @@ def cover_registered_optical_compartments(placement, outputs, intervals, project
     protected = tuple(FiniteInterval(min(point[index] for point in polygon), max(point[index] for point in polygon))
                       for polygon in mandatory_polygons)
     starts = fixed_compartment_window_starts(tuple(long for long, _ in intervals), protected,
-                                             outputs[0].fixed_size.output_width_px, shape[0])
+                                             outputs[0].fixed_size, shape[0])
     if starts is None:
         return ()
     windows = []
@@ -257,25 +259,30 @@ def cover_optical_ordinal_output(placement, outputs, protection):
     extent = outputs[0].source_extent
     axis = placement.width_axis
     shape = (extent.width, extent.height) if axis == BoundaryAxis.X else (extent.height, extent.width)
-    size = placement.source_scan_geometry.fixed_output_size
     height = placement.source_scan_geometry.height_state.extent_projection_px()
     if (protection.lane_id != placement.lane_id or protection.width_axis != axis
             or protection.source_shape != shape
             or protection.direction != placement.sequence_fit.template.direction
             or len(outputs) != len(protection.long_intervals) or len(outputs)!=placement.output_slot_count
             or placement.photo_frame_measurement_scope is not None
-            or height.minimum * (1 + 2 * size.margin_ratio_per_side) < shape[1]
+            or height.minimum * OUTPUT_PROTECTION_SPEC.maximum_protected_span_ratio < shape[1]
             or any(output.sampling_authority_box != Box(0, 0, extent.width, extent.height) for output in outputs)):
         return ()
     short = FiniteInterval(-.5, shape[1]-.5)
     covered = _cover_measured_intervals(placement, outputs, tuple((long, short) for long in protection.long_intervals))
-    if not covered:
+    if not covered or not _optical_windows_clear(covered, protection):
         return ()
-    axis_index = int(axis == BoundaryAxis.Y)
-    ordered = covered[::protection.direction]
+    # The largest obligation on the strip may widen a different slot.
+    from .direct_composition import compose_source
+    return covered if _optical_windows_clear(compose_source(covered).windows, protection) else ()
+
+
+def _optical_windows_clear(outputs, protection):
+    axis_index = int(protection.width_axis == BoundaryAxis.Y)
+    ordered = outputs[::protection.direction]
     for left, right, a, b in zip(ordered[:-1], ordered[1:],
             protection.long_intervals[:-1], protection.long_intervals[1:], strict=True):
         if (max(point[axis_index] for point in left.required_source_footprint) >= b.minimum-.5
                 or min(point[axis_index] for point in right.required_source_footprint) <= a.maximum+.5):
-            return ()
-    return covered
+            return False
+    return True

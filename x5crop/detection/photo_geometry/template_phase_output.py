@@ -7,6 +7,7 @@ It does not select a phase, grant an ordinal mapping, or publish an output.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields, replace
+from functools import cached_property
 from enum import Enum
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
@@ -2845,7 +2846,7 @@ def _raster_window_starts(members, size_proof, slots):
         raise ValueError("raster windows need independent size and every original photo protection")
     placement = members[0].placement
     return common_raster_starts(tuple(member.raster_protection.coverage for member in members),
-        size_proof.source_geometry.fixed_output_size.output_width_px, placement.width_axis,
+        size_proof.source_geometry.fixed_output_size, placement.width_axis,
         placement.sequence_fit.template.direction)
 
 
@@ -3148,7 +3149,7 @@ class CommonPhaseOutput:
                             if output.width_axis == BoundaryAxis.Y else (output.source_extent.width, output.source_extent.height))
                        or output.source_size_proof != proof.source_size_proof for output in proof.common_outputs)):
             raise ValueError("common phase selection requires complete source size, ordinals, and native aperture outputs")
-        counts = _contained_ordinal_witness_counts(proof, compartments)
+        counts = _contained_ordinal_witness_counts(proof, compartments, self.composition.windows)
         if counts is None:
             raise _MissingOrdinalWitness("common phase selection must contain every original aperture witness in its own ordinal")
         placements = (proof.guarded_enclosing.placements if proof.guarded_enclosing is not None else
@@ -3167,6 +3168,11 @@ class CommonPhaseOutput:
     @property
     def output_footprints(self):
         return self.proof.common_outputs
+
+    @cached_property
+    def composition(self):
+        from .direct_composition import compose_phase
+        return compose_phase(self.proof, self.compartments)
 
     @property
     def lane_id(self):
@@ -3197,7 +3203,7 @@ class CommonPhaseOutput:
         return photo_group_outer_from_common_members(self.placement_id, self.placements, self.source_scan_geometry)
 
 
-def _contained_ordinal_witness_counts(proof, evidence):
+def _contained_ordinal_witness_counts(proof, evidence, windows):
     if any(isinstance(c, InteriorProfileConflict)
            for m in proof.members for c in m.compartment_role_conflicts):
         if (not isinstance(evidence, DividerOrdinalMeasurement) or evidence.connected_optical is None
@@ -3249,7 +3255,7 @@ def _contained_ordinal_witness_counts(proof, evidence):
             interior_check_cost = (1024 + 128*sum(len(c.region.vertices) for c in pair.transverse.contacts)
                                    + 256*len(evidence.partition.unassigned))
         if (proof.work_units + interior_check_cost > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
-                or not covers_interior_pair(proof, evidence)):
+                or not covers_interior_pair(proof, evidence, windows=windows)):
             return None
     if any(m.short_end_protection is not None and (not isinstance(evidence, DividerOrdinalMeasurement)
             or evidence.short_end_domain != m.short_end_protection.domain) for m in proof.members):
@@ -3407,7 +3413,7 @@ def _contained_ordinal_witness_counts(proof, evidence):
         if isinstance(strip, TaperedScanProtection):
             stock = evidence.connected_optical.tapered_stock
             if (stock is None or stock.scan is None or stock.scan.protection != strip
-                    or not strip.covers_windows(proof.common_outputs)):
+                    or not strip.covers_windows(windows)):
                 return None
             sites = sum(map(len, (*stock.chains, *stock.flanks, *stock.wall_scenes)))
         else:
@@ -3468,7 +3474,7 @@ def _contained_ordinal_witness_counts(proof, evidence):
                 or size.measured_compartment_height is not None
                 or not all(p.width_px.contains(size.source_geometry.fixed_output_size.frame_width_px) for p in end.width.pairs)
                 or any(m.short_end_protection is None or m.short_end_protection.domain != end
-                       or not m.short_end_protection.covers(proof.common_outputs)
+                       or not m.short_end_protection.covers(windows)
                        for m in proof.members if m.physical_refutation is None)):
             return None
     elif isinstance(evidence, DividerOrdinalMeasurement) and evidence.partition_width_ready:
@@ -3484,7 +3490,7 @@ def _contained_ordinal_witness_counts(proof, evidence):
         optical = evidence.connected_optical
         faces = (optical.stripe_width.positions if evidence.stripe_width_ready
                  else tuple(f.position_px for f in optical.partition_scenes.width_read.faces))
-        for i, output in enumerate(proof.common_outputs[::direction][:2]):
+        for i, output in enumerate(windows[::direction][:2]):
             start, end = faces[2*i:2*i+2]
             axis = 0 if evidence.width_axis == BoundaryAxis.X else 1
             positions = tuple(pt[axis] for pt in output.required_source_footprint)
@@ -3493,7 +3499,7 @@ def _contained_ordinal_witness_counts(proof, evidence):
         if evidence.stripe_width_ready:
             checks += (256*len(proof.members)*(1+len(compartments)) + 32*len(optical.paired_texture.confirmed))
             if (proof.work_units + checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
-                    or not stripe_window_contains_proof(proof, evidence)):
+                    or not stripe_window_contains_proof(proof, evidence, windows=windows)):
                 return None
     elif isinstance(evidence, DividerOrdinalMeasurement):
         if not (evidence.guarded_aperture_ready or evidence.terminal_aperture_ready):
@@ -3525,7 +3531,7 @@ def _contained_ordinal_witness_counts(proof, evidence):
     ordered = compartments[::direction]
     counts = []
     cut_count = 0
-    for part, output in zip(ordered, proof.common_outputs, strict=True):
+    for part, output in zip(ordered, windows, strict=True):
         polygon = output.required_source_footprint
         if evidence.width_axis == BoundaryAxis.X:
             polygon = tuple((y, x) for x, y in polygon)

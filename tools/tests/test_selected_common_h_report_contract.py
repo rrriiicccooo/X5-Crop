@@ -254,6 +254,8 @@ class SelectedCommonHReportContractTest(unittest.TestCase):
             _validate_holder_fill_provenance(bad, self.lane, {}, layout="horizontal")
 
     def test_finalization_accepts_common_and_rejects_native_substitution(self):
+        from x5crop.detection.photo_geometry.direct_composition import compose_source, inferred_cycle
+        plan = compose_source(self.common.output_footprints, inferred_cycle(self.common.sequence_fit))
         extent = self.common.output_footprints[0].source_extent
         deskew = assess_output_deskew(make_deskew_observation(0.0), layout="horizontal",
                                      source_width=extent.width, source_height=extent.height)
@@ -261,11 +263,11 @@ class SelectedCommonHReportContractTest(unittest.TestCase):
             "decision": {"status": "approved_auto"},
             "photo_geometry": {"resolved_output_slots": {"lane_output_slot_counts": [1]},
                 "output_slot_count": 1, "slot_identities": [{"lane_id": self.common.lane_id, "lane_ordinal": 1}],
-                "lanes": [self.lane]},
+                "lanes": [self.lane], "source_composition": typed_read_model(plan)},
             "output": {"output_files": [], "review_copy": None, "tiff_fidelity": {"validation": "not_created"},
-                "finalization": {"output_footprints": deepcopy(self.lane["output_footprints"]),
+                "finalization": {"output_footprints": typed_read_model(plan.windows),
                     "final_boxes": [typed_read_model(mapped_half_open_box(o.required_source_footprint,
-                                               deskew.transform.map_point)) for o in self.common.output_footprints],
+                                               deskew.transform.map_point)) for o in plan.windows],
                     "deskew_assessment": typed_read_model(deskew), "frame_export_requested": False,
                     "frame_export_eligible": True, "frame_export_performed": False, "official_tiff_count": 0}},
         }

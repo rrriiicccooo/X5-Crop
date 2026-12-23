@@ -5,6 +5,8 @@ from functools import cached_property
 import math
 
 from ...domain import Box, EvidenceState, FiniteInterval, WorkspaceExtent
+from ...formats import OUTPUT_PROTECTION_SPEC
+from .source_geometry import SourceFixedOutputSize
 from ...geometry.convex import clip_convex_polygon_to_bounds, convex_hull
 from .line_observations import SourceCoordinateLine
 from .model import BoundaryAxis, BoundaryRole
@@ -108,7 +110,7 @@ def plan_raster_axis_coverage(placement: FormatPlacement, phase, source_extent: 
             or template.count < 2 or direct is None or direct.state != EvidenceState.SUPPORTED
             or outer is None or outer.state != EvidenceState.SUPPORTED
             or template.frame_height_px is None
-            or min(size.output_height_px, template.frame_height_px.minimum * (1 + 2 * size.margin_ratio_per_side))
+            or min(size.maximum_height_px, template.frame_height_px.minimum * OUTPUT_PROTECTION_SPEC.maximum_protected_span_ratio)
                 < short_length
             or len(phase.adjacency_continuity_observations) != template.count - 1
             or any(item.kind != AdjacencyContinuityKind.SEPARATOR_MATERIAL
@@ -149,9 +151,9 @@ def plan_raster_axis_coverage(placement: FormatPlacement, phase, source_extent: 
         extents.append(extent)
 
     ordered = tuple(extents) if direction > 0 else tuple(reversed(extents))
-    starts = raster_long_window_starts(ordered, size.output_width_px, long_length)
+    starts = raster_long_window_starts(ordered, size.width_for_span(max(x.width for x in ordered)), long_length)
     if starts is None:
-        starts = fixed_compartment_window_starts(ordered, ordered, size.output_width_px, long_length)
+        starts = fixed_compartment_window_starts(ordered, ordered, size, long_length)
         if starts is None:
             return None
     return RasterAxisCoverage(source_extent, tuple(extents), starts if direction > 0 else starts[::-1])
@@ -209,7 +211,7 @@ def plan_scanner_stock_axis_coverage(placement, phase, source_extent, measured):
     if (fit != phase.best or count != fit.template.count or not isinstance(measured, ScannerStockAxisInput)
             or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
             or placement.photo_frame_measurement_scope is not None
-            or min(size.output_height_px, height.minimum * (1 + 2 * size.margin_ratio_per_side)) < short_length):
+            or min(size.maximum_height_px, height.minimum * OUTPUT_PROTECTION_SPEC.maximum_protected_span_ratio) < short_length):
         return None
     visible = measured.measured_photo_limits
     requirements = measured.original_long_protection[::direction]
@@ -233,24 +235,29 @@ def plan_scanner_stock_axis_coverage(placement, phase, source_extent, measured):
             expanded[ordinal - 1] = FiniteInterval(left.minimum, max(left.maximum, band.maximum))
             expanded[ordinal] = FiniteInterval(min(right.minimum, band.minimum), right.maximum)
         protected = tuple(expanded)
-    starts = fixed_compartment_window_starts(visible, protected, size.output_width_px, long_length)
+    starts = fixed_compartment_window_starts(visible, protected, size, long_length)
     if starts is None:
         return None
     return RasterAxisCoverage(source_extent, protected[::direction], starts[::direction], measured)
 
 
 def fixed_compartment_window_starts(visible, protected, width, long_length):
-    """Keep the whole photo and prefer clear margins at the fixed width."""
+    """Locate each protected span, or solve all starts at a given joint width."""
     if len(visible) != len(protected) or any(a.maximum >= b.minimum for a, b in zip(visible, visible[1:])):
         return None
     starts = []
     source_maximum = long_length - .5
+    sizing = width
     for index, own in enumerate(protected):
+        width = sizing.width_for_span(own.width) if isinstance(sizing, SourceFixedOutputSize) else sizing
         previous_end = -.5 if index == 0 else visible[index - 1].maximum
         next_start = source_maximum if index == len(visible) - 1 else visible[index + 1].minimum
         left = previous_end if index == 0 else math.ceil(previous_end + 1.)
         right = next_start if index == len(visible) - 1 else math.floor(next_start - 1.)
-        lower = max(left, own.maximum - width)
+        # For an exact fit the start is measured. A subtraction round trip
+        # can put the derived lower limit one ULP beyond that very start.
+        first = own.minimum if width == own.width else own.maximum - width
+        lower = max(left, first)
         upper = min(own.minimum, right - width)
         if lower <= upper:
             starts.append(FiniteInterval(lower, upper))
@@ -259,7 +266,7 @@ def fixed_compartment_window_starts(visible, protected, width, long_length):
         # ownership must already separate the complete protected photos.
         if not previous_end <= own.minimum <= own.maximum <= next_start:
             return None
-        lower = max(-.5, own.maximum - width)
+        lower = max(-.5, first)
         upper = min(own.minimum, source_maximum - width)
         if lower > upper:
             return None
@@ -335,7 +342,7 @@ def project_raster_lines(lines, original: OutputFootprint, proof: RasterAxisCove
         corners = tuple((short, long) for long, short in corners)
     mandatory = convex_hull(corners)
     requested = fixed_output_rectangle(original.fixed_size, original.width_axis, mandatory, source,
-        preferred_center=raster_axis_window_center(original.fixed_size, original.width_axis, source, start))
+        preferred_center=raster_axis_window_center(original.fixed_size, original.width_axis, source, start, mandatory))
     saturation = _saturation_facts(requested, mandatory, original.sampling_authority_box, source)
     if any(not fact.source_boundary for fact in saturation):
         raise ValueError("whole-axis protection reached an internal lane edge")

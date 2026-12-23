@@ -142,7 +142,7 @@ Direct H 存在时优先承担 cross；ratio authority 的 unavailable 或 physi
 不会覆盖 direct H。只有一份本来受支持的 ratio interval 与 direct H 真正冲突时才阻断。该 authority
 只能消费既有 source W 与共享 scan-scale identity，不读取新 TIFF、不选择 phase/ordinal、不创造双侧都
 不可见的 Frame。Report 与 Debug 显示 calibration identity、`R_raw/R_guarded`、`gW/gH`、W provenance、
-推导与有效 H interval、是否被 cross 消费、相关性和 typed failure。比例阶段不按逐侧 5% 提前拒绝
+推导与有效 H interval、是否被 cross 消费、相关性和 typed failure。比例阶段不按成片留边目标提前拒绝
 不确定性；完整位置、方向与残差传播后，由固定输出窗口统一检查可见内容包含。
 
 `CrossFit.height_compatibility_px` 是当前 Cross 代表位置与 fixed H 的相容域，即使投影模式为
@@ -156,7 +156,7 @@ Separator 不复用 aperture compatibility。`G_format` 是理论搜索中心；
 候选无关搜索 coverage，不改变已观察 gap。用户已登记扫描区域尺寸；±3.5% 是 profile 匹配的软件
 默认容差，未登记为独立实测的尺寸误差。各轴 source 比例按本轴声明尺寸换算，与照片 aperture 的变化
 分别拥有权限；同一批黄金不能反过来把匹配容差变成物理尺寸误差。`1.1H` enclosing
-support、lattice residual 与固定 `1.1W × 1.1H` 输出框分别拥有物理搜索范围、统计残差和产品留边，
+support、lattice residual 与成片目标分别拥有物理搜索范围、统计残差和产品留边，
 不能合并成 aperture tolerance。
 
 ## 3. 几何词汇与权限
@@ -431,7 +431,7 @@ query 或无界 hypothesis。
 | content runs | `content_veto`、adjacency continuity 与 Debug 暴露内容穿越和候选异常 | 只作负向事实，不单独移动或缩放 geometry |
 | 候选比较 | hard competition 负责当前选择；第 9.2 节负责离线可用性特征与排序 | 开发分数没有自动批准权限，正式概率权限须独立验证 |
 | 局部物理修正 | local relation、source W、aspect authority、source clipping 与 topology owner | 先证明关系与完整保护，selection/Gate 后不再改边或重试拟合 |
-| 输出保护 | 完整物理包络与固定 `1.1W × 1.1H` 窗口 | 固定留边不掩盖遗漏，不代替 topology 证明 |
+| 输出保护 | 完整物理包络与整源共同成片尺寸 | 固定留边不掩盖遗漏，不代替 topology 证明 |
 | deskew | `output_deskew.py` 与 finalization 整理输出方向 | 有界观察，晚于 Gate，不参与 placement |
 | 像素复用与 TIFF 保真 | workspace、registered measurement、`io/tiff.py` 与 output publication | 一次读取、候选无关复用和 readback，不建立平行缓存或 detector |
 
@@ -3458,21 +3458,39 @@ Y = max(k, max_t(b_t+n_t*X))
 每帧只增加每状态一次完整线族和原始区间投影，复杂度 `O(N_state * (N_vertex + N_raw))`，
 不增加状态、查询、拟合或通用 solver。
 
-固定输出尺寸由 `SourceScanGeometry.fixed_output_size` 唯一产生。原生输出的 W/H 分别取对应
+成片基准尺寸由 `SourceScanGeometry.fixed_output_size` 唯一产生。原生输出的 W/H 分别取对应
 `JointAxisGeometry.canonical_state()` 的可行顶点重心对应的源像素 extent；不用每格 END−START、
 support span、独立区间中点或黄金坐标重新估计。所有 lane、slot、retained placement 与共同输出
 各自绑定同一 `SourceFixedOutputSize`：`source_geometry_id`、`frame_width_px`、`frame_height_px`、
-`margin_ratio_per_side=0.05`。Source 状态无法共同闭合时不能获得整张自动输出权限。
+`margin_ratio_per_side=0.03`。Source 状态无法共同闭合时不能获得整张自动输出权限。
 唯一直接 H 与第 8.1 节的完整直接 H 解释集合都可在输出组成前校准 source H；校准不读取输出预算。
 第 8.1 节的独立逐照片 sizing source 只替换完整共同输出的固定尺寸身份；各原生成员仍绑定原尺寸和
 物理 source。共同包含预算对实际公共窗口重新计算，不能用改写 native 固定尺寸绕过原生归属校验。
 
 ```text
-requested W = 1.1 × source W
-requested H = 1.1 × source H
+目标长轴尺寸 = 1.06 × W
+目标短轴尺寸 = 1.06 × H
+每轴初值 = min(原保护上限, max(本轴目标尺寸, 该轴全部可见保护要求))
+仅一轴超目标且两轴均可覆盖时，另一轴尺寸 = max(本轴完整保护要求, 目标面积 / 超目标轴尺寸)
 ```
 
-5% 是全部固定留边，包含基础保护与 topology 输出保护；不叠加额外留边或小画幅固定下限。
+成片每边以 3% 为目标，沿片带与跨片带可以不同。保留原有物理搜索、测量误差和最大可接纳
+保护跨度（各轴基准的 1.10 倍）。上限只限制可接纳的不确定性，不作默认尺寸或失败兜底。
+所需保护超过上限，或覆盖任一成员失败，均不得批准。禁止先生成宽边成片再读回重裁。
+
+报告 schema 429 中，原生与共同提案保留自己的测量、原始强制保护多边形和逐格包含检查。
+`direct_composition.py` 从整源完整集合直接求 `source_composition`。每轴取全部格位和通道
+所需尺寸的最大值，同一组尺寸用于所有格。只有否决权的解释按相对独立中心的两侧最远距离
+计算所需跨度，不能用它来确定中心。共同高度解释中若中间一整格两端都依赖推算，还需容纳
+最宽允许画幅、已登记的最小片间距和最清楚的直接定位边的区间宽度，防止把模板格心当作
+已实测的位置。额外可变片间距不算画面，不重复叠加外推到片头的相位变化。这项保护
+不产生序号或边界证据。短曝光已有的整格及横向范围、条纹路径中替换前的定位区间与原始
+测量半窗，均在求共同窗口前按物理方向纳入 `WindowGuard`，并用最终框重放原来的序号检查。
+恰好容纳实测区间时直接取所测起点；中心换算若向内舍入，恢复原端点，禁止放宽验收容差。
+选择窗口时复用原有测量，按格、原保护顶点和存活成员遍历，不重新读像素、不重新求解排列，
+不增加候选名额。正式选择前对最终尺寸做内容否决，逐格重新核对整个保护包络及
+每个成员、真实源边、照片归属和内容；通过后由原 Gate 和原图采样路径一次写出。
+
 `width_axis` 与 `sequence_direction` 明确横竖布局及 START/END 归属。单份 native 输出先使用
 canonical frame 包围框中心，再把中心限制到能够包含全部可见 mandatory 的区间。
 对于轴尺寸 D、可见需求 [a,b]，中心区间为 `[b-D/2, a+D/2]`；无可行区间时仍保留固定尺寸
@@ -3486,12 +3504,16 @@ canonical frame 中心，仍使用完整可见需求中点。
 
 逐格实测的片带分区优先采用距邻照可能范围至少一像素的固定窗口。净距不足时，若原图已独立确认
 本格与邻照的归属，且本格完整保护域与邻照可能范围分开，可将窗口限定在完整容纳本格的真实 TIFF
-范围内。固定留边可包含邻照的一部分。连续可行的起点按与原净距区间最接近的位置确定，逐格内容、
+范围内。留边可包含邻照的一部分。连续可行的起点按与原净距区间最接近的位置确定，逐格内容、
 尺寸、预算和整源安全仍由已有 Gate 核验。报告重放同一份实测分区、原保护、选择和原预算。
 
 尚未选定输出的整源 primary 可在原三十五份总名额的空位内，额外保留至多一份
 `fixed_window_center_review`。它在 Gate 冻结后构造，以原 primary 的完整逐格 mandatory 使用上述
 可见需求中点及真实 source 限制，原物理 placement、固定尺寸、方向及原生窗口均保留。
+此人工参考保留原始保护。若同一排列另有短轴竞争，可将其标准四角的横向范围作为位置提示，
+不代替第二份解释的完整保护或独立预算。有直接量得的整格时，两边均靠推算的终端保留两侧
+完整投影；两道实测邻边夹着的推算格尽量展示其间未分配的范围，仍受原上限约束。
+这些额外提示与序号、实际窗口、预算在报告中重放，不获得自动权限。
 低层单 parent `CommonOutputFootprint` 只重放窗口与自身预算，不证明竞争集合完整，不产生新的尺寸
 authority、ranking features 或自动资格。构造成功但预算失败仍保留整份窗口和失败预算；构造异常不保留正前缀。
 设 F 为完整 slot 数，V 为原 mandatory／requested／required／canonical 四类 polygon 顶点总数，
@@ -7857,7 +7879,7 @@ Cross、原几何保护和输出。复用最多预留 128 KiB；每份历史成�
 外缘复核另保存实际色域、原 RGB 测线和已获权分隔接面身份。报告以原坐标、极性与读区重放接点、
 分隔计划、片基颜色供体和逐侧角色关联。
 普通报告从原注册测量重放读区、分隔、原峰关联和实际费用，开发详情重放全部历史成员。
-黄金 record／summary 为 46／48。
+黄金 record／summary 为 49／51。
 `PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留完整 producer 账本、
 已有提案、独立 Review 方案与两级 Gate。前置证明实际启动时共同保存 `complete_phase_live_bytes` 和
@@ -9113,9 +9135,15 @@ identity、task mapping、Frame 语义或相邻关系；只有用户完成原生
   还用同一规则分别检查 pre-Gate proposal 与 eligible candidate，以定位生成、资格和决定三个阶段的根因；
   Review proposal/candidate 的偏差不产生正式输出，因此不能称为用户层危险批准。几何 epsilon 只吸收浮点计算
   误差。每份输出还须携带一致的 source 固定尺寸身份，requested 必须是源轴对齐的四角矩形，
-  尺寸严格对应 `1.1W × 1.1H`；缺失或篡改 metadata、不同 slot 使用不同 source W/H 均失败。
-  Gold 独立检查这些几何事实；Runtime report 另从完整 source state 重建尺寸身份。
-  实际向外 expansion 仅作诊断，不再按真实边界每侧 5% 阻断；框内偏移不额外处罚。
+  尺寸严格对应整源共同长短轴跨度，受目标面积及逐轴保护上限约束。缺失或篡改元数据、不同格位
+  使用不同尺寸均失败。报告从完整物理证据重放窗口，保留提案逐份重算共同尺寸和预算后再与
+  黄金比较。原始测量预算和实际窗口预算必须同时通过。汇总按原成员编号逐格核对完整窗口证明、
+  整源共同尺寸及推算格所需的最小过片跨度。缺证明不得计为合格方案。光学分区另要求整组
+  定尺后仍满足原来的邻照间隔。成片构图仅作诊断，不能修改人工边界、批准资格或照片序号。
+- `tools/regression/gold_composition.py` 使用实际导出框的像素单元边界、纠偏变换和采样权限，
+  只在四条边可直接核对时统计各边两端留白、相对偏差、画面占比和面积等效留边。
+  四边达标要求所有端点留白均在 0 至 3% 内；等效达标另算，不代替四边。邻照只计可核对的
+  相邻格，同时记录总面积和扣除真实重叠后的面积。单列空格、推算、残缺、截断及不可比项。
 - 验收对象是最终可直接使用的逐格固定裁切：对应正确、不漏格或重复格，完整保护人工确认画面，
   满足固定尺寸、源域、运行时权限和风险预算。内部边界角色不必与人工命名一致；人工确认的接触照片
   可以由同一物理边界承担前一格 END 与后一格 START，不能仅因角色复用判错。人工确认不成为 Runtime
@@ -9132,7 +9160,7 @@ identity、task mapping、Frame 语义或相邻关系；只有用户完成原生
   顶点序号猜测 START/END/TOP/BOTTOM。对每个有人工几何的格位，先验证同一序号的实际源内裁切与
   确认 polygon 有正面积交集。沿两个凸多边形的全部非零边法向分别检查投影，只有接点、共边或
   外接矩形相交均不够。不设覆盖率下限，不把人工估计边升级为保护边，也不从相邻格借用画面。
-  黄金分析 record v48 的 `has_frame_overlap` 独立记录这一结果，summary v50 的危险逐格诊断和同源
+  黄金分析 record v49 的 `has_frame_overlap` 独立记录这一结果，summary v51 的危险逐格诊断和同源
   不同格数比较同时检查对应关系与逐侧保护。完整包含确认 polygon 时，各种权限组合均通过向内检查；否则
   逐条检查属于受保护侧的输出边半平面是否包含全部实际确认顶点，且每个受保护侧都必须实际参与检查。
   未裁剪的人工物理线可以延伸到 TIFF 外，不能因此要求输出超出已冻结的源内 polygon。判定与逐侧诊断
@@ -9330,7 +9358,7 @@ identity、task mapping、Frame 语义或相邻关系；只有用户完成原生
   metadata 预留为 `4096+128(Q+L)+256P+512R` 次访问、`8192+1024(Q+L+P+2R)` bytes；值访问加入
   原 `128N` 总池，索引／锚点保留量加入原内存预检。先按长度预检，再建索引与读像素，失败整批不读。
   所需预留量与是否完成处理分别记录，不把失败的预留值声称为已测量工作。
-  以上诊断随 development gold 绑定 source SHA 与 comparator manifest；分析记录／汇总 schema 为 46／48。
+  以上诊断随 development gold 绑定 source SHA 与 comparator manifest；分析记录／汇总 schema 为 49／51。
   它们帮助区分测量缺口与关联缺口，不改变黄金包含判据、Gate 或共同窗口资格。
   `tools/verify accuracy` 继续负责完整 release detection gate。
 - 边界特征研究使用 `tools/verify diagnostic --gold-boundary-features --axes HW --output-root <new-root>`。

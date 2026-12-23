@@ -823,7 +823,7 @@ def _output_footprint():
     )
     return OutputFootprint(
         geometry_id="geometry:0",
-        fixed_size=SourceFixedOutputSize("geometry:0", 9.0 / 1.1, 9.0 / 1.1),
+        fixed_size=SourceFixedOutputSize("geometry:0", 9.0 / 1.06, 9.0 / 1.06),
         width_axis=BoundaryAxis.X,
         sequence_direction=1,
         envelope=envelope,

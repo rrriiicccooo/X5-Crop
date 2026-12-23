@@ -109,7 +109,7 @@ def stock_front_width_limits(output, collection):
         domain = assessment.registration.scope.domain
         axis = int(domain.width_axis == BoundaryAxis.Y)
         coordinates = tuple(point[axis] for point in footprint.mandatory_source_footprint)
-        if max(coordinates) - min(coordinates) > footprint.fixed_size.output_width_px:
+        if max(coordinates) - min(coordinates) > footprint.fixed_size.maximum_width_px:
             limited.append(domain.frame_ordinal)
     return tuple(limited)
 

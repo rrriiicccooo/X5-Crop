@@ -9,9 +9,8 @@ from .candidate.assessment.model import CandidateGateAssessment
 from .gate_checks import GateGap, TypedAssessment
 from .photo_geometry.detector import reconstruct_photo_geometry
 from .photo_geometry.template_runtime_model import PhotoGeometryDetectionResult
+from .photo_geometry.direct_composition import DirectPhotoWindow
 from .photo_geometry.output_model import (
-    CommonOutputFootprint,
-    OutputFootprint,
     OutputSlotIdentity,
     ResolvedOutputSlots,
 )
@@ -44,7 +43,7 @@ class PhotoGeometryCandidate:
         return self.geometry.output_slot_identities
 
     @property
-    def output_footprints(self) -> tuple[OutputFootprint | CommonOutputFootprint, ...]:
+    def output_footprints(self) -> tuple[DirectPhotoWindow, ...]:
         return self.geometry.output_footprints
 
 def choose_detection(

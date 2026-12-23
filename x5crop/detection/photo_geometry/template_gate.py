@@ -139,18 +139,14 @@ def build_template_gate(
     )
     output_count = sum(len(lane.output_footprints) for lane in reconstructions)
     output_complete = selected and output_count == resolved.output_slot_count
-    unsafe_saturations = tuple(
-        fact
-        for lane in reconstructions
-        for output in lane.output_footprints
-        for fact in output.saturation_facts
-        if not fact.source_boundary
-    )
-    output_safe = output_complete and all(
-        output.source_authority_supported
-        for lane in reconstructions
-        for output in lane.output_footprints
-    )
+    from .direct_composition import compose_selected
+
+    composition = compose_selected(reconstructions) if output_complete else None
+    original = tuple(o for lane in reconstructions for o in lane.output_footprints)
+    final = () if composition is None else composition.windows
+    unsafe_saturations = tuple(fact for output in (*original, *final)
+                               for fact in output.saturation_facts if not fact.source_boundary)
+    output_safe = output_complete and not unsafe_saturations
     # A provisional selected placement is still subject to CandidateGate.
     # Complete common outputs retain their own complete-member authority;
     # an ordinary primary must carry its actually produced geometry proof.
@@ -183,8 +179,9 @@ def build_template_gate(
     budget_fact = (
         contradicted(GateGap.DIRECT_USE_BUDGET_EXCEEDED)
         if any(item.state == EvidenceState.CONTRADICTED for item in budgets)
+        or composition is not None and not composition.supported
         else supported()
-        if output_complete
+        if output_complete and composition is not None
         and len(budgets) == resolved.output_slot_count
         and all(item.state == EvidenceState.SUPPORTED for item in budgets)
         else unavailable(GateGap.DIRECT_USE_BUDGET_UNAVAILABLE)

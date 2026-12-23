@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 
-from ...domain import WorkspaceExtent
+from ...domain import FiniteInterval, WorkspaceExtent
+from .direct_composition import SourceComposition, WindowGuard, compose_source, inferred_cycle
+from .model import BoundaryAxis
 from ...run_local_identity import run_local_id
 from ..gate_checks import DetectionFailureFact, GateGap, failure_fact
 from .output_model import CommonOutputFootprint, OutputFootprint
@@ -354,6 +356,8 @@ class FixedWindowCenterReview:
     failure_kind: FixedWindowCenterFailure | None
     failure: DetectionFailureFact | None
     work: FixedWindowCenterWork
+    cross_hints: tuple[FiniteInterval, ...] = ()
+    composition: SourceComposition | None = field(default=None, init=False)
     scope: str = field(default="review_only", init=False)
 
     def __post_init__(self) -> None:
@@ -430,6 +434,35 @@ class FixedWindowCenterReview:
                 raise ValueError(
                     "fixed-window center Review changed original output protection"
                 )
+        parent = self.parent_placement
+        if self.cross_hints and len(self.cross_hints) != plan.frame_count:
+            raise ValueError("centered Review needs the complete alternative reference")
+        from .template_model import SequenceBindingUse
+        bindings = parent.sequence_fit.role_bindings
+        def anchored(binding):
+            return binding is not None and binding.use == SequenceBindingUse.PHASE_ANCHOR
+        measured_pair = any(anchored(a) and anchored(b)
+                            for a, b in zip(bindings[::2], bindings[1::2], strict=True))
+        reserve = inferred_cycle(parent.sequence_fit)
+        guards = []
+        for i, frame in enumerate(parent.frames):
+            length = None
+            if not any(bindings[2*i:2*i+2]):
+                if i in (0, plan.frame_count-1) and measured_pair:
+                    # A measured whole photo constrains both terminal roles.
+                    a, b = frame.start.full_position_interval_px, frame.end.full_position_interval_px
+                    length = FiniteInterval(min(a.minimum, b.minimum), max(a.maximum, b.maximum))
+                elif 0 < i < plan.frame_count-1:
+                    left, right = bindings[2*i-1], bindings[2*i+2]
+                    if anchored(left) and anchored(right):
+                        # Neither gap belongs to the inferred photo. Show as
+                        # much of the unassigned space as the Review permits.
+                        a, b = left.full_position_interval_px, right.full_position_interval_px
+                        gap = max(b.minimum-a.maximum, a.minimum-b.maximum)
+                        reserve = max(reserve, min(gap, self.output_footprints[i].fixed_size.maximum_width_px))
+            guards.append(WindowGuard(length, self.cross_hints[i] if self.cross_hints else None))
+        object.__setattr__(self, "composition", compose_source(self.output_footprints,
+            reserve, guards=guards))
 
     @property
     def lane_id(self) -> str:
@@ -448,10 +481,28 @@ class FixedWindowCenterReview:
         )
 
 
+def _cross_hints(parent, originals, alternative):
+    """Only suggest a transverse position. The other proposal keeps its own risk and label."""
+    if not alternative:
+        return ()
+    k = int(parent.width_axis == BoundaryAxis.X)
+    hints = []
+    for a, b in zip(originals, alternative, strict=True):
+        if ((a.lane_id, a.lane_ordinal, a.source_extent, a.width_axis, a.fixed_size,
+                a.sequence_direction, a.sampling_authority_box)
+                != (b.lane_id, b.lane_ordinal, b.source_extent, b.width_axis, b.fixed_size,
+                    b.sequence_direction, b.sampling_authority_box)):
+            raise ValueError("Cross hint changed its source, direction, size or photo ordinal")
+        positions = tuple(p[k] for p in b.envelope.canonical_source_footprint)
+        hints.append(FiniteInterval(min(positions), max(positions)))
+    return tuple(hints)
+
+
 def evaluate_fixed_window_center_review(
     parent: FormatPlacement,
     original_outputs: tuple[OutputFootprint, ...],
     plan: FixedWindowCenterPlan,
+    *, cross_alternative=(),
 ) -> FixedWindowCenterReview:
     """Build centered common windows only after the complete plan is admitted."""
 
@@ -529,4 +580,5 @@ def evaluate_fixed_window_center_review(
         None,
         None,
         FixedWindowCenterWork(plan, True, evaluations),
+        cross_hints=_cross_hints(parent, original_outputs, cross_alternative),
     )

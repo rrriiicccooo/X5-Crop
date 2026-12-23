@@ -295,7 +295,9 @@ class GoldAnalysisContractTest(unittest.TestCase):
         )
         frame_unsafe = candidate == "unsafe"
         proposal_frame_unsafe = proposal == "unsafe"
-        retained_proposal = typed_read_model(retained_proposal_fixture("placement:primary"))
+        fixture = retained_proposal_fixture("placement:primary")
+        retained_proposal = typed_read_model(fixture)
+        plan = fixture.composition
         source_placement_state = (
             "unavailable" if candidate == "not_available" else "supported"
         )
@@ -360,7 +362,10 @@ class GoldAnalysisContractTest(unittest.TestCase):
                 "placement_id": "placement:primary", "lane_id": "lane:0",
                 "role": "primary", "generation_state": "generated",
                 "generation_failure": None,
-                "output_footprints": retained_proposal["output_footprints"],
+                "output_footprints": typed_read_model(plan.windows),
+                "composition_supported": plan.supported,
+                "composition_inferred_cycle_px": plan.inferred_cycle_px,
+                "composition_member_ids": [[b.geometry_id for b in w.member_budgets] for w in plan.windows],
                 "direct_use_budget_assessments": retained_proposal["direct_use_budget_assessments"],
                 "budget_state": _runtime_budget_state(retained_proposal["direct_use_budget_assessments"], expected_count=1),
                 "acceptability_features": retained_proposal["acceptability_features"],
@@ -838,6 +843,23 @@ class GoldAnalysisContractTest(unittest.TestCase):
         record["retained_placement_gold_labels"] *= 2
         with self.assertRaisesRegex(ValueError, "invalid retained placement identities"):
             _retained_placement_summary((record,))
+
+    def test_raw_budget_cannot_replace_missing_or_incomplete_composition(self):
+        original = self._analysis_record(
+            "composition", source_sha256="a" * 64, role="challenge", decision="needs_review",
+            proposal="safe", candidate="not_available", unsafe_auto=False, physical_frame_id="B1|B2",
+        )
+        for mutate in (
+            lambda row: row.pop("composition_supported"),
+            lambda row: row.update(composition_supported=None),
+            lambda row: row.update(composition_supported=1),
+            lambda row: row["output_footprints"][0]["member_budgets"].clear(),
+            lambda row: row.update(composition_inferred_cycle_px=1e9),
+        ):
+            record = deepcopy(original)
+            mutate(record["retained_placement_gold_labels"][0])
+            with self.assertRaisesRegex(ValueError, "composition"):
+                _retained_placement_summary((record,))
 
     def test_safe_budget_coverage_requires_both_conditions_on_the_same_proposal(self) -> None:
         record = self._analysis_record(

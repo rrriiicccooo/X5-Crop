@@ -211,13 +211,13 @@ class CompletePhaseOutputContractTest(unittest.TestCase):
         compartments = SimpleNamespace(compartments=(before, after), direction=1, width_axis=BoundaryAxis.X,
             original_witnesses=((Box(2, 2, 4, 4), 0), (Box(2, 12, 4, 14), 0)))
         proof = SimpleNamespace(work_units=0, common_outputs=(left, right), guarded_enclosing=None, members=())
-        self.assertEqual(_contained_ordinal_witness_counts(proof, compartments), (1, 1))
+        self.assertEqual(_contained_ordinal_witness_counts(proof, compartments, proof.common_outputs), (1, 1))
         proof.common_outputs = (right, left)
-        self.assertIsNone(_contained_ordinal_witness_counts(proof, compartments))
+        self.assertIsNone(_contained_ordinal_witness_counts(proof, compartments, proof.common_outputs))
         compartments.direction = -1
-        self.assertEqual(_contained_ordinal_witness_counts(proof, compartments), (1, 1))
+        self.assertEqual(_contained_ordinal_witness_counts(proof, compartments, proof.common_outputs), (1, 1))
         proof.work_units = MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
-        self.assertIsNone(_contained_ordinal_witness_counts(proof, compartments))
+        self.assertIsNone(_contained_ordinal_witness_counts(proof, compartments, proof.common_outputs))
 
     def test_member_cannot_spend_work_reserved_for_the_complete_ledger(self):
         fit = placement_sequence(placement_template(3))

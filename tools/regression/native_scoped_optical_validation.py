@@ -76,6 +76,7 @@ def validate_scoped_optical_attempt(evidence, divider, lane, *, read_proof, orig
 
 
 def replay_neighboring_content(qualification, lane, resolved, read_proof):
+    from x5crop.detection.photo_geometry.direct_composition import compose_source
     from x5crop.configuration.model import ResolvedSlotCount
     from x5crop.detection.evidence.content_occupancy_model import ContentOccupancyObservationSet
     from x5crop.detection.photo_geometry.content_topology import build_content_topology_index
@@ -92,7 +93,7 @@ def replay_neighboring_content(qualification, lane, resolved, read_proof):
     count = None if resolved is None else read_proof(resolved, ResolvedSlotCount)
     with source_identity_scope():
         result = content_veto_assessment(evidence.placement,
-            tuple(item.required_source_footprint for item in evidence.outputs),
+            tuple(item.required_source_footprint for item in compose_source(evidence.outputs).windows),
             build_content_topology_index(content, layout=layout),
             primary_qualification=qualification, resolved_slot_count=count)
     if result.vetoed and lane['selected_placement_id'] == evidence.placement.placement_id:

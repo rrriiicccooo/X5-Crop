@@ -155,8 +155,11 @@ class SourceSamplingDomainContractTest(unittest.TestCase):
                 validate_output_footprint_authority(output, expected_source_extent=extent)
 
     def test_final_report_reuses_selected_polygon_and_recomputes_sample_box(self) -> None:
+        from x5crop.detection.photo_geometry.direct_composition import compose_source
         extent = WorkspaceExtent(7, 5)
-        output = typed_read_model(sampling_footprint(Box(0, 0, 7, 5), extent))
+        raw = sampling_footprint(Box(0, 0, 7, 5), extent)
+        output = typed_read_model(raw)
+        plan = compose_source((raw,))
         deskew = assess_output_deskew(
             make_deskew_observation(0.0), layout="horizontal", source_width=7, source_height=5
         )
@@ -167,12 +170,13 @@ class SourceSamplingDomainContractTest(unittest.TestCase):
                 "output_slot_count": 1,
                 "slot_identities": [{"lane_id": "lane:0", "lane_ordinal": 1}],
                 "lanes": [{"output_footprints": [output]}],
+                "source_composition": typed_read_model(plan),
             },
             "output": {
                 "output_files": [], "review_copy": None,
                 "tiff_fidelity": {"validation": "not_created"},
                 "finalization": {
-                    "output_footprints": [deepcopy(output)],
+                    "output_footprints": typed_read_model(plan.windows),
                     "final_boxes": [typed_read_model(Box(0, 0, 7, 5))],
                     "deskew_assessment": typed_read_model(deskew),
                     "frame_export_requested": False,
@@ -183,6 +187,10 @@ class SourceSamplingDomainContractTest(unittest.TestCase):
             },
         }
         _validate_finalization(report, extent)
+        forged = deepcopy(report)
+        forged["photo_geometry"]["source_composition"]["width_px"] += 0.5
+        with self.assertRaisesRegex(ValueError, "source composition"):
+            _validate_finalization(forged, extent)
         changed_polygon = deepcopy(report)
         final_output = changed_polygon["output"]["finalization"]["output_footprints"][0]
         # Another self-consistent crop cannot replace the approved selection.

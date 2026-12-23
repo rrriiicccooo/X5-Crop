@@ -35,10 +35,10 @@ def signed_stripe_plan(runs, origins, edges, raw, template, shape, windows, gap,
     """Use the polarity of the registered color donor and full native edge intervals to locate probes."""
     length, transverse = shape
     height = template.frame_height_px
-    margin = OUTPUT_PROTECTION_SPEC.margin_ratio_per_side
+    coverage = OUTPUT_PROTECTION_SPEC.maximum_protected_span_ratio
     k, n, count = len(runs), len(edges), template.count
     if (k < count-1 or len(origins) < 2 or not windows or height is None
-            or height.minimum*(1+2*margin) < transverse):
+            or height.minimum*coverage < transverse):
         return None
     peaks = sum(len(e.transition_ids) for e in edges)
     keep = 4096 + 128*k + 64*k*n

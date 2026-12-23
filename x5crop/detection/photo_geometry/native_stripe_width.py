@@ -320,14 +320,28 @@ def refute_stripe_start(divider, fits, edges, guard, limit):
                                measurement.scene_parent, measurement.scene_box), cost
 
 
-def stripe_window_contains_proof(proof, divider):
+def _guarded_spans(scope, producer, direction):
+    guard = SPEC.local_window_px(scope.input_context.scale_px_per_mm.maximum)//2
+    spans = producer.projected_fit.model_full_role_intervals_px[::direction]
+    return tuple(FiniteInterval(a.minimum-guard, b.maximum+guard)
+                 for a, b in zip(spans[::2], spans[1::2], strict=True))
+
+
+def stripe_guard_intervals(proof, direction):
+    originals = ((s, p) for s in proof.scopes for p in s.members)
+    for (scope, producer), member in zip(originals, proof.members, strict=True):
+        if member.physical_refutation is None and member.initial_projection is not None:
+            yield _guarded_spans(scope, producer, direction)
+
+
+def stripe_window_contains_proof(proof, divider, *, windows=None):
     """No branch may use the width without the same photo identities and original extents."""
     from .template_initial_projection import measured_stripe_anchor
 
     optical = divider.connected_optical
     width = optical.stripe_width
     direction = divider.direction
-    outputs = proof.common_outputs[::direction]
+    outputs = (proof.common_outputs if windows is None else windows)[::direction]
     if len(outputs) != len(divider.roles.compartments) or len(outputs) < 3 or optical.paired_texture is None:
         return False
     boxes = []
@@ -370,9 +384,8 @@ def stripe_window_contains_proof(proof, divider):
             return False
         # Keep the superseded three-anchor model too, including its missing
         # opposite sides. Neither a narrower fit nor the raster can shrink it.
-        guard = SPEC.local_window_px(scope.input_context.scale_px_per_mm.maximum)//2
-        spans = producer.projected_fit.model_full_role_intervals_px[::direction]
-        if any(a.minimum-guard < low or b.maximum+guard > high
-               for a, b, (low, high, _, _) in zip(spans[::2], spans[1::2], boxes, strict=True)):
+        spans = _guarded_spans(scope, producer, direction)
+        if any(span.minimum < low or span.maximum > high
+               for span, (low, high, _, _) in zip(spans, boxes, strict=True)):
             return False
     return True

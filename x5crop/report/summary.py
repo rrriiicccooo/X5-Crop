@@ -187,6 +187,7 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
         "slot_identities": detection.output_slot_identities,
         "source_placement_proposal": proposal,
         "shared_scan_geometry": selection.shared_scan_geometry,
+        "source_composition": geometry.source_composition,
         "source_placement_selection": {
             "state": selection.state.value,
             "failure": selection.failure,

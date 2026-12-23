@@ -41,6 +41,7 @@ from .output_model import (
     OutputBoundaryUse,
     OutputFootprint,
     common_window_basis,
+    visible_spans,
     fixed_output_rectangle,
     fixed_output_coverage,
     native_window_preference,
@@ -1727,8 +1728,9 @@ def _common_output_footprint(
         if compartment_window is not None:
             preferred = compartment_window.preferred_center(native.width_axis, fixed_size, mandatory)
     basis = common_window_basis(outputs, mandatory, veto_indices)
+    span = visible_spans(mandatory, native.source_extent, native.width_axis, basis=basis) if veto_indices else None
     requested = fixed_output_rectangle(fixed_size, native.width_axis, basis, native.source_extent,
-                                       preferred_center=preferred)
+                                       preferred_center=preferred, required_span=span)
     saturation = _saturation_facts(requested, mandatory, native.sampling_authority_box, native.source_extent)
     required = (
         clip_convex_polygon_to_bounds(requested, sampling_authority_bounds(native.sampling_authority_box, native.source_extent))

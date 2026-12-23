@@ -100,9 +100,12 @@ class GuardedEnclosingPhaseOutput:
                     output.requested_source_footprint, geometry_id=output.geometry_id)
                 if budget.assessment != expected:
                     raise ValueError('guarded enclosing phase output changed an actual common window budget')
+        from .direct_composition import compose_source
+        plan = compose_source(self.outputs)
         for group in self.groups:
             for veto in group.vetoes:
-                if not veto.placement.cross_fit.conditional_family_ids or not _veto_passes(veto, self.outputs):
+                if (not veto.placement.cross_fit.conditional_family_ids or not _veto_passes(veto, self.outputs)
+                        or not _veto_passes(veto, plan.windows)):
                     raise ValueError('guarded conditional support does not fit the independently chosen window')
 
 

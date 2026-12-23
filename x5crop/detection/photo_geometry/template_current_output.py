@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 from ...domain import Box, EvidenceState, FiniteInterval
+from ...formats import OUTPUT_PROTECTION_SPEC
 from .model import BoundaryAxis
 from .native_compartment_output import (
     OpticalOrdinalOutputProtection, cover_optical_compartments, cover_optical_ordinal_output,
@@ -445,8 +446,8 @@ def scanner_stock_partition_inputs(phase, cross, terminal_stock, polarity, place
             return None
     source = placement.source_scan_geometry
     size = source.fixed_output_size
-    if min(size.output_height_px, source.height_state.extent_projection_px().minimum *
-            (1 + 2 * size.margin_ratio_per_side)) < short_length:
+    if min(size.maximum_height_px, source.height_state.extent_projection_px().minimum *
+            OUTPUT_PROTECTION_SPEC.maximum_protected_span_ratio) < short_length:
         return None
     return query, terminal, reference, source_width.width_px.minimum
 

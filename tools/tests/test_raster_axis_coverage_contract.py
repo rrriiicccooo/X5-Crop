@@ -163,7 +163,8 @@ class RasterAxisCoverageContractTest(unittest.TestCase):
 
     def test_complete_photo_protection_remains_independent_of_adjacent_windows(self):
         fit = SimpleNamespace(template=SimpleNamespace(count=2, direction=1))
-        size = SimpleNamespace(output_width_px=60., output_height_px=100., margin_ratio_per_side=.05)
+        from x5crop.detection.photo_geometry.source_geometry import SourceFixedOutputSize
+        size = SourceFixedOutputSize("scanner-stock", 60. / 1.06, 100. / 1.06)
         source = SimpleNamespace(fixed_output_size=size, height_state=SimpleNamespace(
             extent_projection_px=lambda: FiniteInterval.exact(100.)))
         placement = SimpleNamespace(source_scan_geometry=source, sequence_fit=fit, output_slot_count=2,
@@ -205,6 +206,13 @@ class RasterAxisCoverageContractTest(unittest.TestCase):
         unresolved = (measured[0], FiniteInterval(36., 73.), measured[2])
         self.assertIsNone(fixed_compartment_window_starts(measured, unresolved, 40., 118))
         self.assertIsNone(fixed_compartment_window_starts(measured, protected, 33., 118))
+
+    def test_exact_physical_width_does_not_lose_its_only_feasible_start(self):
+        span = FiniteInterval(128.9164392957988, 5035.5)
+        self.assertGreater(span.maximum-span.width, span.minimum)
+        self.assertEqual(fixed_compartment_window_starts((span,), (span,), span.width, 5100),
+                         (FiniteInterval.exact(span.minimum),))
+        self.assertIsNone(fixed_compartment_window_starts((span,), (span,), span.width-1.e-7, 5100))
 
     def test_stock_must_reach_the_actual_edge_or_its_original_scanner_background(self):
         palette = (65000, 65100, 65200)

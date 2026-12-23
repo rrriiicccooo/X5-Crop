@@ -57,7 +57,7 @@ def _output(
     center: tuple[float, float] | None = None,
     strip_orientation: str = "horizontal",
     source_geometry_id: str = "test-source-geometry",
-    margin_ratio_per_side: float = 0.05,
+    margin_ratio_per_side: float = 0.03,
 ) -> dict[str, object]:
     x_min = min(point[0] for point in polygon)
     x_max = max(point[0] for point in polygon)
@@ -95,9 +95,9 @@ def _add_fixed_size_metadata(output: dict[str, object]) -> None:
     y_values = [float(point[1]) for point in requested]
     output["fixed_size"] = {
         "source_geometry_id": "test-retained-source-geometry",
-        "frame_width_px": (max(x_values) - min(x_values)) / 1.1,
-        "frame_height_px": (max(y_values) - min(y_values)) / 1.1,
-        "margin_ratio_per_side": 0.05,
+        "frame_width_px": (max(x_values) - min(x_values)) / 1.06,
+        "frame_height_px": (max(y_values) - min(y_values)) / 1.06,
+        "margin_ratio_per_side": 0.03,
     }
 
 
@@ -515,6 +515,15 @@ class GoldAccuracyContractTest(unittest.TestCase):
                 record,
                 {"output": {"finalization": {"output_footprints": [output]}}},
             )
+
+    def test_joint_size_cannot_hide_one_excessive_edge_or_shrink_the_area(self) -> None:
+        polygon = [[0., 0.], [560., 0.], [560., 560.], [0., 560.]]
+        record = _basis_aware_record(start_basis="directly_visible")
+        output = _output(polygon)
+        for width, height in ((617., 580.), (585., 595.), (594., 598.)):
+            with self.subTest(width=width, height=height), self.assertRaisesRegex(ValueError, "fixed_size"):
+                output["joint_spans_px"] = [width, height]
+                validate_approved_geometry(record, {"output": {"finalization": {"output_footprints": [output]}}})
 
     def test_fixed_size_true_content_cut_still_fails_inward_check(self) -> None:
         cut = [[10.0, 0.0], [570.0, 0.0], [570.0, 560.0], [10.0, 560.0]]

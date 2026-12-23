@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from types import SimpleNamespace
+from x5crop.detection.photo_geometry.direct_composition import compose_source
 from x5crop.domain import (
     Box,
     EvidenceState,
@@ -448,6 +449,7 @@ def _selected_output_gate_fact(
         work=SimpleNamespace(bound_exceeded=False),
         placement_competition=SimpleNamespace(placements=(object(),)),
         selected_placement=object(),
+        placement_proposal=SimpleNamespace(composition=compose_source((output,))),
         primary_output_qualification=None,
         output_footprints=(output,),
         calibrated_nominal_grid_authority=(

@@ -62,10 +62,11 @@ from .gold_geometry import (
 from .report_validation import _read_common_proof, validate_current_report_record, validate_placement_feature_record
 from .gold_native_association import native_association_diagnostic
 from .gold_native_connections import native_local_connection_diagnostic
+from .gold_composition import photo_composition, summarize_composition
 
 
-ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v48"
-ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v50"
+ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v49"
+ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v51"
 RETAINED_PLACEMENT_SCOPE = "retained_canonical_conditional_independent_phase_source_size_review_native_member_review_complete_common_output_and_window_center_review"
 STAGE_INDEX_CONTRACT = "x5crop_gold_optimization_stage_index_v1"
 STAGE_ONE_MAX_LATTICE_RESIDUAL_FRACTION = 0.02
@@ -78,6 +79,8 @@ COMPARATOR_SOURCE_PATHS = (
     "tools/regression/current_output_validation.py",
     "tools/regression/development_run.py",
     "tools/regression/gold_analysis.py",
+    "tools/regression/gold_boundary_features.py",
+    "tools/regression/gold_composition.py",
     "tools/regression/gold_geometry.py",
     "tools/regression/gold_native_association.py",
     "tools/regression/gold_native_connections.py",
@@ -214,9 +217,11 @@ def _current_phase_scope_gold_diagnostic(record, lane):
     }
     windows = scoped["common_outputs"]
     generated = bool(windows)
+    from .gold_geometry import _compose_proposal
+    plan = _compose_proposal(windows)
     diagnostic = placement_proposal_gold_diagnostics(record, {
         "state": "generated" if generated else "unavailable",
-        "output_footprints": windows,
+        "output_footprints": windows if plan is None else typed_read_model(plan.windows),
     })
     window_budgets = [{
         "geometry_id": output["geometry_id"],
@@ -230,7 +235,8 @@ def _current_phase_scope_gold_diagnostic(record, lane):
         "not_evaluated" if not windows else
         "incomplete" if len(windows) != record["count"]
             or any(item["state"] in {"not_evaluated", "incomplete"} for item in window_budgets) else
-        "failed" if any(item["state"] == "failed" for item in window_budgets) else "passed"
+        "failed" if any(item["state"] == "failed" for item in window_budgets)
+            or plan is not None and not plan.supported else "passed"
     )
     return {
         "diagnostic_only": True,
@@ -1193,6 +1199,10 @@ def _retained_placement_gold_labels(
         )
     common = lane["common_h_output"]
     sized_review = lane["source_native_size_review"]
+    from .gold_geometry import _compose_proposal
+    from x5crop.detection.photo_geometry.direct_composition import inferred_cycle
+    cycles = {}
+    plans = {}
     from x5crop.detection.photo_geometry.template_common_output import CommonHOutput
     from x5crop.detection.photo_geometry.source_native_size_review import SourceNativeSizeReview
     from x5crop.detection.photo_geometry.fixed_window_center_review import FixedWindowCenterReview
@@ -1235,6 +1245,10 @@ def _retained_placement_gold_labels(
         if common_record is None:
             continue
         physical = _read_common_proof(common_record, proof_type)
+        if isinstance(physical, CommonHOutput):
+            cycles[physical.placement_id] = inferred_cycle(physical.sequence_fit)
+        if isinstance(physical, FixedWindowCenterReview):
+            plans[physical.placement_id] = physical.composition
         if role == "common_output" and phase_common is not None:
             role = "common_height_review"
         if role in {"source_size_review", "window_center_review"} and not physical.work.plan.retention_available:
@@ -1257,16 +1271,29 @@ def _retained_placement_gold_labels(
     for role, proposal in proposals:
         if proposal["placement_id"] is None:
             continue
-        diagnostic = placement_proposal_gold_diagnostics(record, proposal)
+        identity = proposal["placement_id"]
+        if phase_common is not None and identity == phase_common.placement_id:
+            plan = phase_common.composition
+        elif identity in plans:
+            plan = plans[identity]
+        else:
+            plan = _compose_proposal(proposal["output_footprints"], cycles.get(identity, 0.))
+        outputs = proposal["output_footprints"] if plan is None else typed_read_model(plan.windows)
+        diagnostic = placement_proposal_gold_diagnostics(record, {**proposal, "output_footprints": outputs})
         labels.append({
             "placement_id": proposal["placement_id"],
             "lane_id": proposal["lane_id"],
             "role": role,
             "generation_state": proposal["state"],
             "generation_failure": proposal["failure"],
-            "output_footprints": proposal["output_footprints"],
+            "output_footprints": outputs,
+            "composition_supported": None if plan is None else plan.supported,
+            "composition_inferred_cycle_px": None if plan is None else plan.inferred_cycle_px,
+            "composition_member_ids": [] if plan is None else [
+                [b.geometry_id for b in w.member_budgets] for w in plan.windows
+            ],
             "direct_use_budget_assessments": proposal["direct_use_budget_assessments"],
-            "budget_state": _runtime_budget_state(
+            "budget_state": "failed" if plan is not None and not plan.supported else _runtime_budget_state(
                 proposal["direct_use_budget_assessments"], expected_count=record["count"],
             ),
             "acceptability_features": proposal["acceptability_features"],
@@ -1277,6 +1304,34 @@ def _retained_placement_gold_labels(
             ),
         })
     return labels
+
+
+def _retained_budget_state(item, count):
+    """Require both the original recipe and the complete delivered-window proof."""
+    from x5crop.detection.photo_geometry.direct_composition import DirectPhotoWindow, SourceComposition
+
+    raw = _runtime_budget_state(item["direct_use_budget_assessments"], expected_count=count)
+    cycle = item.get("composition_inferred_cycle_px")
+    members = item.get("composition_member_ids")
+    if item["generation_state"] == "unavailable":
+        if (item.get("composition_supported") is not None or cycle is not None or members != []
+                or raw != "not_evaluated" or item["output_footprints"]):
+            raise ValueError("unavailable proposal cannot hold a composition proof")
+        return raw
+    if (type(item.get("composition_supported")) is not bool or type(cycle) not in (int, float)
+            or not math.isfinite(cycle) or cycle < 0 or not item["output_footprints"]):
+        raise ValueError("generated proposal lacks a composition proof")
+    windows = tuple(_read_common_proof(row, DirectPhotoWindow) for row in item["output_footprints"])
+    first = windows[0]
+    plan = SourceComposition(*first.joint_spans_px, cycle, windows)
+    if (members != [[b.geometry_id for b in w.member_budgets] for w in windows]
+            or any(not w.member_budgets or w.geometry_id != w.coverage.geometry_id
+                   or w.joint_spans_px != first.joint_spans_px or w.fixed_size != first.fixed_size
+                   or w.width_axis != first.width_axis or w.source_extent != first.source_extent
+                   for w in windows)
+            or plan.supported != item["composition_supported"]):
+        raise ValueError("inconsistent retained composition proof")
+    return raw if plan.supported else "failed"
 
 
 def _retained_placement_summary(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
@@ -1352,9 +1407,7 @@ def _retained_placement_summary(records: Sequence[dict[str, Any]]) -> dict[str, 
                 or len(item["output_footprints"]) != (
                     0 if conformance == "not_available" else record["count"]
                 )
-                or item["budget_state"] != _runtime_budget_state(
-                    item["direct_use_budget_assessments"], expected_count=record["count"],
-                )
+                or item["budget_state"] != _retained_budget_state(item, record["count"])
             ):
                 raise ValueError("invalid retained placement gold label")
             counts[conformance] += 1
@@ -1912,6 +1965,7 @@ def run_gold_analysis_task(record: dict[str, Any], *, report_directory: Path | N
             proposal_frame_diagnostics
         ),
         "frame_candidate_geometry_diagnostics": list(frame_diagnostics),
+        "photo_composition": photo_composition(record, report),
         "physical_prior_diagnostic": physical_prior,
     }
 
@@ -3251,6 +3305,7 @@ def _summary(
     )
     return {
         "summary_schema": ANALYSIS_SUMMARY_SCHEMA,
+        "photo_composition": summarize_composition(records),
         "validation_role": "development_gold_diagnostic",
         "result_disposition": (
             "development_detection_gate_ready_not_formal_delivery"
@@ -3726,6 +3781,7 @@ def _collect_gold_records(gold, report_directory, executor=None):
                 "boundary_diagnostics": [],
                 "frame_proposal_geometry_diagnostics": [],
                 "frame_candidate_geometry_diagnostics": [],
+                "photo_composition": [],
                 "physical_prior_diagnostic": physical_prior,
             }
         records.append(result)

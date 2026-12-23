@@ -13,7 +13,7 @@ from ..evidence.scan_canvas import CanvasAxisScaleIntervals
 
 @dataclass(frozen=True)
 class SourceFixedOutputSize:
-    """One source-wide aperture size with deterministic five-percent margins."""
+    """One source-wide aperture calibration. The target is independent of uncertainty."""
 
     source_geometry_id: str
     frame_width_px: float
@@ -34,6 +34,37 @@ class SourceFixedOutputSize:
     @property
     def output_height_px(self) -> float:
         return self.frame_height_px * (1.0 + 2.0 * self.margin_ratio_per_side)
+
+    @property
+    def maximum_width_px(self) -> float:
+        return self.frame_width_px * OUTPUT_PROTECTION_SPEC.maximum_protected_span_ratio
+
+    @property
+    def maximum_height_px(self) -> float:
+        return self.frame_height_px * OUTPUT_PROTECTION_SPEC.maximum_protected_span_ratio
+
+    def width_for_span(self, span: float) -> float:
+        return min(self.maximum_width_px, max(self.output_width_px, span))
+
+    def height_for_span(self, span: float) -> float:
+        return min(self.maximum_height_px, max(self.output_height_px, span))
+
+    def composition_dimensions(self, required_width: float, required_height: float) -> tuple[float, float]:
+        """Keep target area when one axis needs extra protection and the other has slack.
+
+        A physical obligation always wins. If an axis exceeds the admitted
+        span, keep a failed proposal at the bound without spending any slack.
+        """
+        width = self.width_for_span(required_width)
+        height = self.height_for_span(required_height)
+        if width < required_width or height < required_height:
+            return width, height
+        area = self.output_width_px * self.output_height_px
+        if width > self.output_width_px and height == self.output_height_px:
+            height = max(required_height, area / width)
+        elif height > self.output_height_px and width == self.output_width_px:
+            width = max(required_width, area / height)
+        return width, height
 
 
 def centered_short_axis_authority_px(

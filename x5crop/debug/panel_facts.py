@@ -5,6 +5,7 @@ from __future__ import annotations
 from PIL import Image
 
 from ..detection.final.model import FinalDetection
+from ..detection.photo_geometry.direct_composition import DirectPhotoWindow
 from ..detection.photo_geometry.model import SPATIAL_SUPPORT_REGION_COUNT
 from ..detection.photo_geometry.separator_material import (
     normal_separator_material_bands,
@@ -122,7 +123,7 @@ def independent_phase_geometry_by_identity(
 
 def output_footprints(
     detection: FinalDetection,
-) -> tuple[OutputFootprint | CommonOutputFootprint, ...]:
+) -> tuple[DirectPhotoWindow, ...]:
     return detection.output_footprints
 
 
@@ -703,13 +704,13 @@ def selected_output_safety_summary(detection: FinalDetection) -> str:
 
     geometry = detection.candidate.geometry
     outputs = detection.output_footprints
-    budgets = geometry.direct_use_budget_assessments
+    budgets = tuple(o.coverage for o in outputs)
     if not outputs or not budgets:
         return "SELECTED OUTPUT SAFETY · NOT EVALUATED"
     uses = "/".join(
         sorted(
             {
-                output.boundary_use.value.upper().replace("_", " ")
+                output.coverage.boundary_use.value.upper().replace("_", " ")
                 for output in outputs
             }
         )
@@ -719,9 +720,10 @@ def selected_output_safety_summary(detection: FinalDetection) -> str:
         for budget in budgets
         for edge in budget.edge_assessments
     )
+    parents = tuple(row for lane in geometry.lane_reconstructions for row in lane.output_footprints)
     protections = tuple(
         protection
-        for output in outputs
+        for output in parents
         for member in (output.members if isinstance(output, CommonOutputFootprint) else (output,))
         for protection in member.boundary_protections
     )
@@ -735,7 +737,7 @@ def selected_output_safety_summary(detection: FinalDetection) -> str:
     )
     enclosing_risks = tuple(
         output.enclosing_support_aperture_risk
-        for output in outputs
+        for output in parents
         if isinstance(output, OutputFootprint) and output.enclosing_support_aperture_risk is not None
     )
     enclosing_risk = (
@@ -772,9 +774,10 @@ def selected_output_safety_summary(detection: FinalDetection) -> str:
             f"MAX {maximum_overflow:.1f}px"
         )
     )
+    width, height = outputs[0].joint_spans_px
     return (
         f"SELECTED OUTPUT SAFETY · {uses} · JOINT {measurement:.1f}px · "
-        f"RESIDUAL {residual:.1f}px · FIXED 1.1W × 1.1H · COVERAGE USE {maximum}"
+        f"RESIDUAL {residual:.1f}px · WINDOW {width:.1f} × {height:.1f}px · COVERAGE USE {maximum}"
         f"{enclosing_risk}{saturation}"
     )
 

@@ -125,7 +125,7 @@ class TaperedScanProtection(FullScanProtection):
     def covers_windows(self, outputs):
         axis = int(self.width_axis == BoundaryAxis.Y)
         return (len(outputs) == len(self.column_ranges) and all(
-            row.fixed_size.output_width_px <= self.maximum_width_px
+            row.fixed_size.maximum_width_px <= self.maximum_width_px
             and row.required_source_footprint
             and all(a-.5 <= p[axis] <= b-.5 for p in row.required_source_footprint)
             for row, (a, b) in zip(outputs, self.column_ranges, strict=True)))
@@ -244,7 +244,7 @@ def measure_tapered_scan(source, shape, query, template, walls, rim, ends, parti
         if high-low < template.frame_width_px.minimum:
             return TaperedScanRead(tuple(borders), None)
         spans.append(FiniteInterval(low, high))
-    width = template.frame_width_px.maximum*(1+2*OUTPUT_PROTECTION_SPEC.margin_ratio_per_side)
+    width = template.frame_width_px.maximum*OUTPUT_PROTECTION_SPEC.maximum_protected_span_ratio
     columns = _column_ranges(spans, partial.ordinal, length, width)
     intervals = []
     for span, (a, b) in zip(spans, columns, strict=True):

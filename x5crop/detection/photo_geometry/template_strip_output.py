@@ -422,7 +422,7 @@ def _tapered_supports(scan, phase, context, width):
     fit = phase.best
     direct = phase.direct_role_binding_authority
     if (fit.template.direction != 1 or fit.template.count != len(scan.intervals)
-            or context.output_source_geometry.fixed_output_size.output_width_px > scan.maximum_width_px
+            or context.output_source_geometry.fixed_output_size.maximum_width_px > scan.maximum_width_px
             or width.basis not in (SourceFrameWidthAuthorityBasis.RECONCILED_DIRECT_CONSTRAINTS,
                                    SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES)
             or direct is None or direct.state != EvidenceState.SUPPORTED or direct.aperture_domain_required_role_indices

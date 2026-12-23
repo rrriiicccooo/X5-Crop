@@ -12,7 +12,7 @@ from tools.manual_annotation.model import CONFIRMABLE_LINE_REVIEW_BASES
 GOLD_ACCEPTANCE_CONTRACT = (
     "x5crop_fixed_output_directional_minimum_acceptable_crop_v2"
 )
-FIXED_SIZE_MARGIN_RATIO_PER_SIDE = 0.05
+FIXED_SIZE_MARGIN_RATIO_PER_SIDE = 0.03
 _FIXED_SIZE_FIELDS = frozenset(
     {
         "source_geometry_id",
@@ -671,6 +671,7 @@ def _validate_fixed_size_outputs(
         raise ValueError(f"{sample_id} fixed-size output slot count is invalid")
 
     shared_metadata: dict[str, object] | None = None
+    shared_spans = None
     for output_index, output in enumerate(outputs, start=1):
         if not isinstance(output, dict):
             raise ValueError(f"{sample_id} output slot {output_index} is invalid")
@@ -722,11 +723,15 @@ def _validate_fixed_size_outputs(
                 "is not a fixed four-corner rectangle"
             )
         factor = 1.0 + 2.0 * margin
-        expected_x_span, expected_y_span = (
-            (width * factor, height * factor)
-            if strip_orientation == "horizontal"
-            else (height * factor, width * factor)
-        )
+        joint = output.get("joint_spans_px", (width * factor, height * factor))
+        if (not isinstance(joint, (tuple, list)) or len(joint) != 2
+                or any(_fixed_size_number(v) is None or not 0 < v <= d * 1.10
+                       for v, d in zip(joint, (width, height), strict=True))
+                or joint[0] * joint[1] < (width * factor) * (height * factor) * (1. - 1.e-12)
+                or shared_spans is not None and tuple(joint) != shared_spans):
+            raise ValueError(f"{sample_id} fixed_size joint dimensions are invalid")
+        shared_spans = tuple(joint)
+        expected_x_span, expected_y_span = joint if strip_orientation == "horizontal" else joint[::-1]
         if not (
             math.isclose(spans[0], expected_x_span, rel_tol=0.0, abs_tol=1.0e-6)
             and math.isclose(spans[1], expected_y_span, rel_tol=0.0, abs_tol=1.0e-6)
@@ -868,17 +873,34 @@ def _validate_directional_geometry(
         )
 
 
+def _candidate_windows(report):
+    geometry = report["photo_geometry"]
+    if "source_composition" in geometry:
+        plan = geometry["source_composition"]
+        return () if plan is None else tuple(plan["windows"])
+    return tuple(output for lane in geometry["lanes"] for output in lane["output_footprints"])
+
+
+def _compose_proposal(outputs, cycle=0.):
+    """Replay the same physical recipe before comparing any golden coordinates."""
+    from x5crop.detection.photo_geometry.direct_composition import compose_source
+    from x5crop.detection.photo_geometry.output_model import CommonOutputFootprint, OutputFootprint
+    from .report_validation import _read_common_proof
+
+    if not outputs or "source_extent" not in outputs[0]:
+        return None
+    rows = tuple(_read_common_proof(item, CommonOutputFootprint if "members" in item else OutputFootprint)
+                 for item in outputs)
+    return compose_source(rows, cycle)
+
+
 def validate_selected_candidate_coverage(
     record: dict[str, object],
     report: dict[str, object],
 ) -> bool:
     """Check selected pre-decision geometry without requiring official output."""
 
-    outputs = tuple(
-        output
-        for lane in report["photo_geometry"]["lanes"]
-        for output in lane["output_footprints"]
-    )
+    outputs = _candidate_windows(report)
     if not outputs:
         return False
     _validate_directional_geometry(record, outputs, subject="candidate")
@@ -941,7 +963,9 @@ def _source_proposal_outputs(
         if proposal is None:
             raise ValueError("source proposal references an unavailable lane placement")
         outputs.extend(proposal["output_footprints"])
-    return tuple(outputs)
+    from x5crop.report.read_models import typed_read_model
+    plan = _compose_proposal(outputs)
+    return tuple(outputs if plan is None else typed_read_model(plan.windows))
 
 
 def _gold_frame_diagnostics(
@@ -1005,11 +1029,7 @@ def gold_frame_diagnostics(
 ) -> tuple[dict[str, object], ...]:
     """Explain the selected candidate with the exact directional gold rules."""
 
-    outputs = tuple(
-        output
-        for lane in report["photo_geometry"]["lanes"]
-        for output in lane["output_footprints"]
-    )
+    outputs = _candidate_windows(report)
     return _gold_frame_diagnostics(record, outputs)
 
 

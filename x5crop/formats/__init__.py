@@ -361,14 +361,15 @@ class FramePhysicalSpec:
 
 @dataclass(frozen=True, order=True)
 class OutputProtectionSpec:
-    """Fixed source-wide output margin and physical support-search bound."""
+    """Composition target, admissible uncertainty and independent search limits."""
 
-    margin_ratio_per_side: float = 0.05
+    margin_ratio_per_side: float = 0.03
+    maximum_protected_span_ratio: float = 1.10
     maximum_enclosing_support_height_ratio: float = 1.10
 
     def __post_init__(self) -> None:
-        if self.margin_ratio_per_side != 0.05:
-            raise ValueError("fixed output requires five-percent margins")
+        if self.margin_ratio_per_side != 0.03 or self.maximum_protected_span_ratio != 1.10:
+            raise ValueError("composition must retain the registered protection ceiling and three-percent target")
         if not 1.0 < self.maximum_enclosing_support_height_ratio < 2.0:
             raise ValueError("enclosing-support height ratio must be between one and two")
 

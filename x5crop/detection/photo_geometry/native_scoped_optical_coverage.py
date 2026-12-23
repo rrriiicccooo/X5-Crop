@@ -164,7 +164,7 @@ def measure_scoped_optical_coverage(pixels, rails, partition, domains, outputs, 
     reads = []
     preliminary = tuple(_normal_interval(plan, cuts, prefixes, window) for window in windows)
     index = int(axis == BoundaryAxis.X)
-    height = outputs[0].fixed_size.output_height_px
+    height = outputs[0].fixed_size.maximum_height_px
     gap = plan.kernels[2]
     planned = np.zeros((2, plan.source_trace_length), dtype=bool)
     for output, interval, (first, past) in zip(outputs[::domains[0].direction], preliminary, windows, strict=True):

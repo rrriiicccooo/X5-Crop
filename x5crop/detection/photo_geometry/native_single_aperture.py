@@ -74,10 +74,10 @@ class SingleApertureEvidence:
 
 def plan_single_aperture(source_id, shape, query, sequence, broad, resolutions, bands, original, occupancy, template, work):
     normal, transverse = shape
-    margin = OUTPUT_PROTECTION_SPEC.margin_ratio_per_side
+    coverage = OUTPUT_PROTECTION_SPEC.maximum_protected_span_ratio
     if (template.count != 1 or occupancy is None
             or template.frame_height_px is None
-            or template.frame_height_px.minimum * (1. + 2. * margin) < transverse):
+            or template.frame_height_px.minimum * coverage < transverse):
         return ()
     baseline = query.trace_positions_px
     terminals = _terminal_plans(query, normal)

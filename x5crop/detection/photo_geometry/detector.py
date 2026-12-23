@@ -458,6 +458,9 @@ def reconstruct_photo_geometry(
     from .template_global_common_size import global_common_size_recovery_required, recover_global_common_size
     early_independent_reviews = {}
     provisional: list[_ProvisionalLanePlacement] = []
+    pending = []
+    plans = []
+    physical_rows = []
     for lane, content in zip(
         prepared,
         content_observations,
@@ -670,11 +673,30 @@ def reconstruct_photo_geometry(
 
             complete = recover_guarded_phase_output(lane, complete, complete_live)
             common_phase_output = select_proven_phase_output(complete, compartments)
+        owner = common_phase_output or common_h_output or proposal
+        plans.append(None if owner is None or not owner.output_footprints else owner.composition)
+        if owner is not None:
+            physical_rows.extend(owner.output_footprints)
+        pending.append((lane, content, best, runner, cross_runner, family_proposal,
+            proposal, alternatives, proposal_output_evaluations, primary_qualification,
+            common_h_output, common_h_authority, common_phase_output, photo_frame_cross,
+            photo_frame_output_attempt, global_size_recovery, complete, complete_live,
+            0 if members is None else len(members[0])))
+
+    # Both lanes must see the actual shared dimensions before either veto.
+    joint_plan = None
+    if (len(plans) > 1 and shared_geometry is not None and all(plans)
+            and all(w.fixed_size == shared_geometry.fixed_output_size for plan in plans for w in plan.windows)):
+        from .direct_composition import compose_source
+        joint_plan = compose_source(tuple(physical_rows), max(plan.inferred_cycle_px for plan in plans))
+    for inputs, plan in zip(pending, plans, strict=True):
+        (lane, content, best, runner, cross_runner, family_proposal,
+            proposal, alternatives, proposal_output_evaluations, primary_qualification,
+            common_h_output, common_h_authority, common_phase_output, photo_frame_cross,
+            photo_frame_output_attempt, global_size_recovery, complete, complete_live, member_count) = inputs
         target = common_phase_output or common_h_output or best
-        target_outputs = (
-            target.output_footprints if common_phase_output is not None or common_h_output is not None
-            else () if proposal is None else proposal.output_footprints
-        )
+        target_outputs = (() if plan is None else plan.windows) if joint_plan is None else tuple(
+            w for w in joint_plan.windows if w.lane_id == lane.lane.domain.lane_id)
         proof = primary_qualification.evidence
         independent_cross_coverage = proof is not None and proof.covers_unresolved_cross
         content_assessment = (
@@ -688,6 +710,7 @@ def reconstruct_photo_geometry(
                 target, tuple(item.required_source_footprint for item in target_outputs),
                 build_content_topology_index(content, layout=layout),
                 primary_qualification=primary_qualification, resolved_slot_count=resolved_slot_count,
+                joint_plan=joint_plan,
             )
         )
         competition = select_lane_template_placement(
@@ -752,7 +775,7 @@ def reconstruct_photo_geometry(
                 content_assessment, competition, proposal, tuple(alternatives),
                 proposal_output_evaluations,
                 (photo_frame_output_attempt.composition_attempt_count if photo_frame_output_attempt is not None
-                 else 0 if members is None else len(members[0])),
+                 else member_count),
                 primary_qualification,
                 photo_frame_cross,photo_frame_output_attempt,
                 global_size_recovery, complete, complete_live,
