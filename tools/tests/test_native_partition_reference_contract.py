@@ -16,7 +16,7 @@ from x5crop.detection.photo_geometry.native_partition_width import (
     PartitionFaceRead, PartitionWidthRead, _face_plan, _position, _signed_rows, _width_pairs,
 )
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
-from x5crop.detection.photo_geometry.template_model import SequenceBindingUse
+from x5crop.detection.photo_geometry.template_model import SeparatorRelation, SeparatorRelationKind, SequenceBindingUse
 
 
 class RegionalWallConflictTest(unittest.TestCase):
@@ -53,6 +53,34 @@ class RegionalWallConflictTest(unittest.TestCase):
     def check(self, other=None, limit=100000):
         return refute_aggregate_wall(self.divider, (self.fit, other or self.fit),
             {self.edge.observation_id: self.edge}, (self.measurement,), 11, limit)
+
+    def test_aggregate_respects_the_complete_shared_domain_and_never_uses_a_probe_as_a_face(self):
+        parts = self.divider.roles.compartments
+        parts[2].witness_indices = ()
+        plan = Record(ordinal=3, spans=((100, 121), (225, 235), (325, 335)), applies_to=lambda fits: True)
+        self.divider.roles.reserved_interior = 3
+        self.divider.connected_optical = Record(tapered_stock=None, interior_order=Record(plan=plan))
+        conflict, cost = self.check()
+        self.assertEqual(conflict.wall, FiniteInterval(99.5, 120.5))
+        self.assertIsNone(self.check(limit=cost-1)[0])
+        peer = ObservationId("peer")
+        step = SeparatorRelation(1, SeparatorRelationKind.NARROW, FiniteInterval.exact(-1.), -1.,
+            ObservationId("band"), self.edge.observation_id, peer, FiniteInterval.exact(2.), 2.)
+        self.fit.adjacency_relations = (step,)
+        self.assertIsNone(self.check()[0])
+        self.fit.role_bindings = (*self.fit.role_bindings[:2], Record(observation_id=peer,
+            use=SequenceBindingUse.PHASE_ANCHOR), *self.fit.role_bindings[3:])
+        self.assertEqual(self.check()[0], conflict)
+        self.fit.adjacency_relations = (replace(step, relation_ordinal=2),)
+        self.assertIsNone(self.check()[0])
+        self.fit.adjacency_relations = ()
+        original = parts[0].original_trace_bounds
+        parts[0].original_trace_bounds = tuple((t, FiniteInterval(0., 133.)) for t, _ in original)
+        self.assertIsNone(self.check()[0])
+        parts[0].original_trace_bounds = original
+        parts[1].witness_indices, parts[2].witness_indices = (), (2,)
+        plan.ordinal = self.divider.roles.reserved_interior = 2
+        self.assertIsNone(self.check()[0])
 
     def test_every_ray_and_every_projection_must_miss_the_same_through_wall(self):
         proof, cost = self.check()

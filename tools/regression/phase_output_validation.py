@@ -128,12 +128,14 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     from .native_compartment_validation import _registered_raster_inputs
 
     reserved = divider is not None and divider.roles.reserved_prefix
+    interior = divider is not None and divider.roles.reserved_interior is not None
     tapered = divider is not None and (divider.roles.tapered_face_order is not None
                                        or bool(divider.roles.clear_wall_traces))
     claims = [(m, c) for m in proof.members for c in m.compartment_role_conflicts
               if isinstance(c, (PartitionAnchorConflict, PartitionReferenceConflict, ReservedRoleConflict,
                                 InteriorPairConflict, InteriorGapConflict, TransverseCellConflict, TransverseContactConflict,
                                 ReversedFaceConflict, AggregateStockConflict))
+              or interior and isinstance(c, NativeCompartmentRoleRefutation)
               or reserved and isinstance(c, (NativeCompartmentRoleRefutation, GuardedBoundRoleRefutation))
               or tapered and isinstance(c, (NativeCompartmentRoleRefutation, NativeSceneRoleRefutation))]
     if not claims:
@@ -141,6 +143,7 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     pair = None if divider is None or divider.connected_optical is None else divider.connected_optical.interior_pair
     transverse = (divider is not None and divider.connected_optical is not None
                   and (divider.connected_optical.transverse_shoulders or divider.connected_optical.interleaved_chains
+                       or divider.connected_optical.interior_order is not None
                        or divider.connected_optical.projected_end_chains
                        or divider.connected_optical.tapered_stock is not None
                        or divider.connected_optical.profile_stock is not None))
@@ -158,7 +161,7 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     for member, claim in claims:
         variants = _recorded_role_variants(sources[member.scope_id, member.record_ordinal], member)
         if isinstance(claim, AggregateStockConflict):
-            if not transverse or divider.connected_optical.tapered_stock is None:
+            if not transverse or not interior and divider.connected_optical.tapered_stock is None:
                 raise ValueError("aggregate anchor lost its original through stock wall")
             expected, _ = refute_aggregate_wall(divider, variants, data.source_edges,
                 data.polarity_source.measurements, guard, member.work.native_compartment_check_work_units)
@@ -173,11 +176,11 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
             if expected != claim or member.work.peak_temporary_bytes < pair_scratch(divider):
                 raise ValueError("reversed face changed its measurement or historical anchor")
             continue
-        if isinstance(claim, TransverseCellConflict):
+        if isinstance(claim, TransverseCellConflict) or interior and isinstance(claim, NativeCompartmentRoleRefutation):
             if not transverse:
                 raise ValueError("scene conflict requires the complete transverse strip")
             expected, _ = refute_transverse_cell(divider, variants, data.source_edges, guard,
-                                                 member.work.native_compartment_check_work_units)
+                member.work.native_compartment_check_work_units, measurements=data.polarity_source.measurements)
             if expected != claim or member.work.peak_temporary_bytes < pair_scratch(divider):
                 raise ValueError("transverse conflict changed its anchor, registered cell or work")
             continue

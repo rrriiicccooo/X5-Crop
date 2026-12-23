@@ -103,7 +103,7 @@ def _separate_photos(samples, rays, count, width, transverse, guard):
     return TerminalStripTexture(samples, *sequence) if sequence else TerminalStripTexture(samples)
 
 
-def projected_scene_chain(rays, count, width, transverse, guard, *, reverse=False):
+def projected_scene_chain(rays, count, width, transverse, guard, *, reverse=False, interior=None):
     """Find one ordered set of disjoint measured cells after full angular projection."""
     angle = math.radians(SPEC.maximum_measurable_line_angle_degrees)
     slope = math.tan(angle)
@@ -123,8 +123,21 @@ def projected_scene_chain(rays, count, width, transverse, guard, *, reverse=Fals
             groups[r.ordinal-1].append((box.top-delta, box.bottom+delta, r))
     end = -math.inf
     chosen = {}
-    for group in groups:
-        candidate = min((row for row in group if row[0]-end > maximum+1e-7),
+    for j, group in enumerate(groups):
+        required = maximum
+        if interior is not None:
+            if not 1 < interior.ordinal < count or interior.maximum_gap_px <= 0:
+                return ()
+            skipped = count+1-interior.ordinal if reverse else interior.ordinal
+            if j+1 == skipped:
+                if group:
+                    return ()
+                continue
+            if j == skipped:
+                # Even two complete photos separated by the largest allowed
+                # gap cannot cover these two real cells. Preserve the slot.
+                required += maximum+interior.maximum_gap_px/math.cos(angle)
+        candidate = min((row for row in group if row[0]-end > required+1e-7),
                         key=lambda row: row[1], default=None)
         if candidate is None:
             return ()

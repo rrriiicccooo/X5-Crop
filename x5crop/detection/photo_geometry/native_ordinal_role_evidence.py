@@ -86,8 +86,17 @@ class NativeOrdinalRoleEvidence:
     tapered_face_order: tuple[int, ObservationId, ObservationId] | None = None
     stock_end_faces: tuple[StockEndFace, ...] = ()
     clear_wall_traces: tuple[tuple[int, int, FiniteInterval], ...] = ()
+    reserved_interior: int | None = None
 
     def __post_init__(self):
+        if self.reserved_interior is not None and (
+                type(self.reserved_interior) is not int or self.direction != 1 or self.reserved_prefix
+                or self.allow_scene_role_refutation or self.complete_optical_compartments
+                or not 1 < self.reserved_interior < len(self.compartments)
+                or any(c.ordinal != i or {self.original_witnesses[k][1] for k in c.witness_indices}
+                       != (set() if i == self.reserved_interior else set(range(SPATIAL_SUPPORT_REGION_COUNT)))
+                       for i, c in enumerate(self.compartments, 1))):
+            raise ValueError("an interior slot needs its original position and no borrowed scene")
         if self.clear_wall_traces:
             keys = tuple((index, t) for index, t, _ in self.clear_wall_traces)
             if (self.direction != 1 or self.allow_scene_role_refutation or len(self.compartments) < 4
@@ -231,7 +240,7 @@ class NativeOrdinalRoleEvidence:
 
     def contradicts_local_binding(self, template, index, edge, binding, guard):
         """A later local completion cannot place a raw edge across its original stock wall."""
-        if (self.reserved_prefix or edge is None or guard is None or template.direction != self.direction
+        if (self.reserved_prefix or self.reserved_interior is not None or edge is None or guard is None or template.direction != self.direction
                 or template.count != len(self.compartments) or edge.observation_id != binding.observation_id):
             return False
         if self.tapered_face_order is not None:
@@ -298,6 +307,10 @@ class NativeOrdinalRoleEvidence:
     def role_conflicts(self, variants, edges, *, transition_guard_px, work_limit, unowned_roles=(),
                        target_role_indices=None, interior_scene_sides=(), confirmed_divider_faces=None,
                        check_measured_trace_domains=False, paired_terminal_partition=False):
+        # The two probes in a long dark region bound no individual edge.
+        # Only the independently verified orders can contradict a binding.
+        if self.reserved_interior is not None:
+            return (), 0
         if not variants or any(fit.template.direction != self.direction
                                or fit.template.count != len(self.compartments) for fit in variants):
             return (), 0

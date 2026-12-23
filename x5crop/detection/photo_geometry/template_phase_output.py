@@ -1457,6 +1457,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 if getattr(optical, 'projected_end_chains', ()) and divider.roles == ordinal_roles:
                     projected_partition = divider
                 if (getattr(optical, 'transverse_shoulders', ()) or getattr(divider, 'interleaved_scene_order', False)
+                        or getattr(optical, 'interior_order', None) is not None
                         or getattr(optical, 'tapered_stock', None) is not None
                         or getattr(optical, 'profile_stock', None) is not None) and (
                         divider.roles == ordinal_roles):
@@ -1569,15 +1570,16 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         if (not conflicts and transverse_partition is not None and (maximum_photo_support_temporary_bytes is None
                 or pair_scratch(transverse_partition) <= maximum_photo_support_temporary_bytes)):
             contradiction, charge = refute_transverse_cell(transverse_partition, variants, raw_edges,
-                                                           transition_guard, work_limit-spent)
+                transition_guard, work_limit-spent, measurements=lane.phase_input.sequence_measurement_sets)
             spent += charge
             if contradiction is None and getattr(transverse_partition.connected_optical, 'tapered_stock', None):
                 contradiction, charge = refute_reversed_face(transverse_partition, variants, raw_edges, work_limit-spent)
                 spent += charge
-                if contradiction is None:
-                    contradiction, charge = refute_aggregate_wall(transverse_partition, variants, raw_edges,
-                        lane.phase_input.sequence_measurement_sets, transition_guard, work_limit-spent)
-                    spent += charge
+            if contradiction is None and (getattr(transverse_partition.connected_optical, 'tapered_stock', None)
+                    or getattr(transverse_partition.connected_optical, 'interior_order', None)):
+                contradiction, charge = refute_aggregate_wall(transverse_partition, variants, raw_edges,
+                    lane.phase_input.sequence_measurement_sets, transition_guard, work_limit-spent)
+                spent += charge
             if contradiction is not None or pair_partition is None and texture_partition is None:
                 return (() if contradiction is None else (contradiction,)), spent
         if (not conflicts and pair_partition is not None and (maximum_photo_support_temporary_bytes is None

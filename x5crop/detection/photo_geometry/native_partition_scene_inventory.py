@@ -22,7 +22,7 @@ class NativePartitionSceneRead:
     matched_cell: MatchedStockCell | None = None
 
 
-def _scene_representatives(geometry, cells, footprints, traces):
+def _scene_representatives(geometry, cells, footprints, traces, reserved=None):
     regions = range(SPATIAL_SUPPORT_REGION_COUNT)
     trace_groups = tuple(tuple(trace for trace in traces if spatial_support_region_index(traces, trace) == region)
                          for region in regions)
@@ -31,6 +31,9 @@ def _scene_representatives(geometry, cells, footprints, traces):
     centers = tuple(sum(group) / len(group) for group in trace_groups)
     result = []
     for part in geometry.compartments:
+        if part.ordinal == reserved:
+            result.extend(() for _ in regions)
+            continue
         position = part.source_normal_extent_px.center
         by_region = tuple([] for _ in regions)
         for index in part.witness_indices:
@@ -108,7 +111,7 @@ def clear_wall_traces(read, partition, witnesses, gap, guard):
     return tuple(limits)
 
 
-def _retain_measured_scenes(geometry, cells, indices, observed, work, shared=()):
+def _retain_measured_scenes(geometry, cells, indices, observed, work, shared=(), *, reserved=None):
     """Restrict scene witnesses in the already classified original components."""
     visits = 8192 + 96 * len(cells)
     memory = 8192 + 128 * len(observed) + 512 * len(geometry.compartments)
@@ -129,7 +132,7 @@ def _retain_measured_scenes(geometry, cells, indices, observed, work, shared=())
     expected = set(range(SPATIAL_SUPPORT_REGION_COUNT))
     for part in geometry.compartments:
         retained = tuple(sorted(positions[index] for index in part.witness_indices if index in positions))
-        if {observed[index][1] for index in retained} != expected:
+        if {observed[index][1] for index in retained} != (set() if part.ordinal == reserved else expected):
             return None
         if part.ordinal in margins:
             lower, upper = min(margins[part.ordinal]), max(margins[part.ordinal])
@@ -144,7 +147,7 @@ def _retain_measured_scenes(geometry, cells, indices, observed, work, shared=())
 def measure_partition_scene_inventory(source, shape, barriers, occupancy, query, planes, template, work, *,
                                       replay=None, replay_colors=None, retain_wall_contacts=False,
                                       include_wall_midpoints=False, separate_leader=False, matched_stock=None,
-                                      extensions=(), partial=None):
+                                      extensions=(), partial=None, reserved=None):
     """Read all uncertain cells and confirm independent scenes within each proved compartment."""
     if not reserve_scene_inventory(work, occupancy.occupied_cell_count + len(extensions), retain_inventory=True):
         return None
@@ -171,11 +174,17 @@ def measure_partition_scene_inventory(source, shape, barriers, occupancy, query,
     memory = 8192 + 16 * len(cells) + 2048 * count
     if not work.reserve(NativeCompartmentStage.APERTURE_SCENES, visits, memory, retain=memory):
         return None
-    representatives = _scene_representatives(geometry, cells, footprints, traces)
+    if reserved is not None and (not 1 < reserved < count or separate_leader or partial is not None
+                                 or extensions or matched_stock is not None):
+        return None
+    representatives = _scene_representatives(geometry, cells, footprints, traces, reserved)
     if not representatives:
         return None
     ambiguous = {row.witness_index for row in geometry.unassigned}
-    first = tuple(sorted(ambiguous | {bank[0] for bank in representatives}))
+    # A possible unobserved inner photo has no positive scene requirement.
+    # Read all its occupied cells. Any confirmed scene vetoes this proof.
+    inner = set() if reserved is None else set(geometry.compartments[reserved-1].witness_indices)
+    first = tuple(sorted(ambiguous | inner | {bank[0] for bank in representatives if bank}))
     colors = []
 
     def original_read(indices):
@@ -192,7 +201,7 @@ def measure_partition_scene_inventory(source, shape, barriers, occupancy, query,
     if len(colors) != len(first):
         return None
     verified = {(parent, box) for box, _, parent in observed}
-    extra = tuple(sorted({index for bank in representatives if cells[bank[0]] not in verified
+    extra = tuple(sorted({index for bank in representatives if bank and cells[bank[0]] not in verified
                           for index in bank[1:]}))
     if extra:
         observed += original_read(extra)
@@ -211,7 +220,7 @@ def measure_partition_scene_inventory(source, shape, barriers, occupancy, query,
         if not shared:
             return None
     missing = {divmod(i, SPATIAL_SUPPORT_REGION_COUNT) for i, bank in enumerate(representatives)
-               if not any(cells[index] in verified for index in bank)}
+               if bank and not any(cells[index] in verified for index in bank)}
     matched = None
     if missing:
         visits = 4096 + 64 * len(cells)
@@ -233,7 +242,9 @@ def measure_partition_scene_inventory(source, shape, barriers, occupancy, query,
                 matched_stock, work, None if replay is None else replay.matched_cell)
             if matched is not None:
                 observed += ((matched.box, matched.region, matched.parent),)
-    partition = _retain_measured_scenes(geometry, cells, indices, observed, work, shared)
+    if reserved is not None and any(wall in (reserved-1, reserved) for _, wall in shared):
+        return None
+    partition = _retain_measured_scenes(geometry, cells, indices, observed, work, shared, reserved=reserved)
     if partition is None:
         return None
     recorded = NativePartitionSceneRead(geometry, representatives, indices, tuple(colors), shared, matched)

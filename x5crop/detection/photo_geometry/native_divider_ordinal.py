@@ -400,6 +400,13 @@ class DividerOrdinalMeasurement:
         literal = None if self.connected_optical is None else self.connected_optical.literal_coverage
         reserved = None if literal is None else literal.reserved
         tapered = None if self.connected_optical is None else self.connected_optical.tapered_stock
+        interior_order = None if self.connected_optical is None else self.connected_optical.interior_order
+        if (self.roles.reserved_interior != (None if interior_order is None else interior_order.plan.ordinal)
+                or interior_order is not None and self.roles != NativeOrdinalRoleEvidence(
+                    1, self.partition.compartments, self.roles.original_witnesses,
+                    self.roles.original_scene_parents, self.roles.raw_position_records,
+                    allow_scene_role_refutation=False, reserved_interior=interior_order.plan.ordinal)):
+            raise ValueError("unobserved interior acquired an unrelated role or edge permission")
         if (tapered is None and self.roles.clear_wall_traces
                 or self.roles.tapered_face_order != (None if tapered is None else tapered.face_order)
                 or self.roles.stock_end_faces != (() if tapered is None else tapered.end_faces)):

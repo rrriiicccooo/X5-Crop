@@ -113,13 +113,14 @@ def _scene_windows(plan, width, gap, length, guard):
         yield start+guard, min(stop-guard, start+gap)
 
 
-def _two_chains(rays, count, width, transverse, guard, *, reverse=False):
-    first = projected_scene_chain(rays, count, width, transverse, guard, reverse=reverse)
+def _two_chains(rays, count, width, transverse, guard, *, reverse=False, interior=None):
+    first = projected_scene_chain(rays, count, width, transverse, guard, reverse=reverse, interior=interior)
     if not first:
         return ()
     used = {r.scene_parent_id for r in first}
-    second = projected_scene_chain((r for r in rays if r.scene_parent_id not in used),
-                                   count, width, transverse, guard, reverse=reverse)
+    traces = {(r.ordinal, r.trace) for r in first} if interior is not None else set()
+    second = projected_scene_chain((r for r in rays if r.scene_parent_id not in used and (r.ordinal, r.trace) not in traces),
+                                   count, width, transverse, guard, reverse=reverse, interior=interior)
     if not second:
         return ()
     for a, b in zip(first, second, strict=True):
@@ -190,7 +191,7 @@ def independent_inner_flanks(chains, eligible, *, include_end_photos=False, refe
 
 def measure_stock_chains(source, shape, query, occupancy, template, stock, cores, walls, blocks,
                          inventory, kernels, work, replay, windows, *, center_radius=None,
-                         partial_gap=None, reference_groups=(), dark_surround=False):
+                         partial_gap=None, reference_groups=(), dark_surround=False, interior=None):
     """Verify two ordered series with distinct parents using only the actual optical walls."""
     local, broad, _ = kernels
     guard = local//2
@@ -218,6 +219,8 @@ def measure_stock_chains(source, shape, query, occupancy, template, stock, cores
     batch = []
     extra = []
     for part, (low, high) in zip(parts, windows, strict=True):
+        if interior is not None and part.ordinal == interior.ordinal:
+            continue
         flanks = {}
         for i in part.witness_indices:
             parent, box = cells[i]
@@ -240,14 +243,14 @@ def measure_stock_chains(source, shape, query, occupancy, template, stock, cores
                     continue
                 trace = (box.left+box.right-1)//2
                 extra.append((part.ordinal, trace, parent, box, spatial_support_region_index(traces, trace)))
-    if len({row[0] for row in batch}) != count:
+    if len({row[0] for row in batch}) != count-int(interior is not None):
         return None
-    if reference_groups:
+    if reference_groups or interior is not None:
         per_site = 512+32*count+(16*len(traces) if dark_surround else 0)
         if not work.reserve(Stage.INTERIOR_SCENE_PLAN, 8192+per_site*len(batch),
                             live+2048*len(batch)):
             return None
-        batch = _cell_extremes(batch, by_trace=dark_surround)
+        batch = _cell_extremes(batch, by_trace=dark_surround or interior is not None)
         if dark_surround:
             # Keep the actual cells within one local kernel of a registered
             # ray. A nearby cell retains its own position and parent.
@@ -269,10 +272,20 @@ def measure_stock_chains(source, shape, query, occupancy, template, stock, cores
     if extra:
         frontier = {b for _, _, _, b, _ in extra}
         rays = tuple(r for r in rays if r.cell not in frontier)
-    chains = _two_chains(rays, count, width, shape[1], guard)
+    chains = _two_chains(rays, count, width, shape[1], guard, interior=interior)
     if not chains:
         return None
     anchors = tuple(StockRailAnchor(w.support, w.sides) for w in walls)
+    if interior is not None:
+        if not work.reserve(Stage.INTERIOR_SCENE_PLAN, 8192+512*len(rays)+256*count,
+                            live+16384+1024*len(rays)+4096*count, retain=4096*count):
+            return None
+        used = {r.scene_parent_id for row in chains for r in row}
+        reverse = _two_chains(tuple(r for r in rays if r.scene_parent_id not in used),
+                              count, width, shape[1], guard, reverse=True, interior=interior)
+        if not reverse:
+            return None
+        return _StockChains(samples, chains, anchors, (), (), limits, reverse)
     if reference_groups:
         remaining = len(flank_reads)
         if not work.reserve(Stage.INTERIOR_SCENE_PLAN, 8192+512*remaining+256*count,

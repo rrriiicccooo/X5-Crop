@@ -160,6 +160,9 @@ gap in both neighboring frames.
 If the Review suggestion lacks enough margin and the full scan extent is verified, X5 Crop checks all
 remaining layouts and inspects the pixels next to each gap. The strip stays in Review unless one set of
 fixed crops can protect the photos in every remaining layout.
+If a frame in the middle of the strip shows no clear image, X5 Crop checks the photo order from both
+ends and keeps the frame count you specified. A dark stretch alone cannot establish a blank exposure
+or a crop boundary. The strip stays in Review if X5 Crop cannot confirm that every photo is protected.
 When X5 Crop confirms the scan edges and finds continuous film base at the leader and in every gap,
 it can protect the entire visible strip even if the top and bottom edges are uncertain. It writes the
 full set of TIFFs only when the same fixed crops cover the measured edges and tilted corners in every

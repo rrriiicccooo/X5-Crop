@@ -62,6 +62,7 @@ from .native_paired_partition_texture import PairedPartitionTexture, measure_pai
 from .native_projected_head import measure_projected_head
 from .native_projected_scan import ProjectedScanRead, measure_projected_scan
 from .native_paired_roles import paired_scanner_boundaries, paired_scene_parents
+from .native_interior_order import InteriorOrderRead, interior_probe_plan, measure_interior_order
 from .native_neighboring_stock import NeighboringStockRead, measure_neighboring_stock, neighboring_stock_plan
 from .native_profile_stock import ProfileStockRead, measure_profile_stock
 from .native_tapered_stock import TaperedStockRead, measure_tapered_gap, measure_tapered_stock
@@ -164,6 +165,7 @@ class ConnectedDividerOrdinalRead:
     tapered_stock: TaperedStockRead | None = None
     profile_stock: ProfileStockRead | None = None
     projected_scan: ProjectedScanRead | None = None
+    interior_order: InteriorOrderRead | None = None
 
     @property
     def interleaved_chains(self):
@@ -179,6 +181,13 @@ class ConnectedDividerOrdinalRead:
 
     def __post_init__(self):
         closing = None if self.tapered_stock is None else self.tapered_stock.gap.closing
+        if self.interior_order is not None and (len(self.ordered_literal_origins) < 2 or not self.bounded_scene_read
+                or self.paired_origins or self.raster_contacts or self.exact_exterior_anchors
+                or self.paired_texture or self.projected_scan or self.width or self.interior_pair or self.terminal_coverage
+                or len(self.divider_rgb_hex) != len(self.interior_order.plan.cores)
+                or self.tapered_stock or self.literal_coverage or self.sustained_stock or self.terminal_width
+                or self.terminal_height or self.profile_stock or self.neighboring_stock):
+            raise ValueError("an unobserved interior slot cannot supply a terminal, height or width")
         if self.projected_scan is not None:
             texture = self.paired_texture
             scan = self.projected_scan.protection
@@ -797,7 +806,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         del profile
     if sustained:
         spans = sustained[0]
-    signed = partial = paired_gap = None
+    signed = partial = paired_gap = interior_plan = None
     if (len(spans) == template.count-2 and spans == runs and (len(literal_origins) >= 2 or paired_donors)
             and not sustained and terminal_stock is None):
         if paired_donors:
@@ -815,8 +824,13 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         signed = signed_stripe_plan(runs, tuple(seed for seed, _ in options), edges, raw, template, shape,
                                     windows, maximum_gap, local, GuardedDividerEvidenceWork(work, *scope_work))
         if signed is None:
-            return None
-        spans = signed.probes
+            interior_plan = interior_probe_plan(runs, windows, template, shape, short,
+                                                GuardedDividerEvidenceWork(work, *scope_work))
+            if interior_plan is None:
+                return None
+            spans = interior_plan.spans
+        else:
+            spans = signed.probes
     end_spans = ()
     if origin is not None and len(spans) < template.count - 1:
         if not work.reserve(NativeCompartmentStage.STOCK_STRIP_PROFILE,
@@ -848,6 +862,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
     kernels = optical_compartment_kernels(query)
     if partial is not None:
         cores = partial.cores
+    elif interior_plan is not None:
+        cores = interior_plan.cores
     elif neighbors is not None:
         cores = neighbors.cores
     elif sustained:
@@ -974,7 +990,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             cores = tuple(neighbors.cores[i] for i in neighbors.selected)
             spans = tuple(neighbors.runs[i] for i in neighbors.selected)
         raster_contacts = tuple(wall.contact for wall in walls if isinstance(wall, RasterDividerWall))
-        if (paired_strip is not None or partial is not None) and raster_contacts:
+        if (paired_strip is not None or partial is not None or interior_plan is not None) and raster_contacts:
             return None
         if raster_contacts and not coherent_raster_contacts(raster_contacts):
             return None
@@ -996,7 +1012,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             matched = (stock, cores, divider_rgbs, shape, ceiling.astype(np.int32))
         scene = measure_partition_scene_inventory(source, shape, tuple((wall.first, wall.material) for wall in walls),
             occupancy, query, hull, template, additional, replay=None if replay is None else replay.bounded_scene_read,
-            replay_colors=replay_scene_colors, retain_wall_contacts=bool(paired_origins or partial is not None),
+            replay_colors=replay_scene_colors, retain_wall_contacts=bool(paired_origins or partial is not None or interior_plan),
+            reserved=None if interior_plan is None else interior_plan.ordinal,
             include_wall_midpoints=bool(end_spans), separate_leader=separate_leader, matched_stock=matched,
             extensions=extensions, partial=partial)
         if scene is None:
@@ -1014,6 +1031,17 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         positions = guarded_direct_positions(edges, measurements)
         if not reserve_guarded_ordinal_membership(additional, cells, positions):
             return None
+        if interior_plan is not None:
+            measured = measure_interior_order(source, shape, query, occupancy, template, stock, interior_plan,
+                walls, divider_rgbs, scene_read, kernels, additional, None if replay is None else replay.interior_order)
+            if measured is None:
+                return None
+            roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
+                tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
+                allow_scene_role_refutation=False, reserved_interior=interior_plan.ordinal)
+            read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
+                bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, interior_order=measured)
+            return read, (), partition, roles
         if partial is not None:
             measured = measure_tapered_stock(source, shape, query, occupancy, template, stock, partial, walls,
                 divider_rgbs, scene_read, kernels, maximum_gap, additional, None if replay is None else replay.tapered_stock,

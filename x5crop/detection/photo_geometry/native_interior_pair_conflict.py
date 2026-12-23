@@ -43,7 +43,7 @@ def _inside_photo(index, direction, model, contact, guard):
     return model.minimum-guard-1e-7 > contact.maximum
 
 
-def _registered(fits, raw, edges, reference, *, isolated_role=None, position_roles=None):
+def _registered(fits, raw, edges, reference, *, isolated_role=None, position_roles=None, aggregates=None):
     plans = []
     slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
     for version, fit in enumerate(fits):
@@ -56,14 +56,15 @@ def _registered(fits, raw, edges, reference, *, isolated_role=None, position_rol
             # single measured anchor. Still include their full angular veto.
             angular_only = (isolated_role is not None and index//2 != isolated_role//2
                             and binding.use == SequenceBindingUse.LOCAL_REFINEMENT)
+            regional = None if not aggregates else aggregates.get(binding.observation_id)
             if (edge is None or edge.measurement_basis not in (
                         Basis.DIRECT_TRACE, Basis.DIRECT_WITH_AGGREGATE, Basis.CROSS_HEIGHT_AGGREGATE)
                     or edge.reference_trace_px != reference or edge.physical_line_region is None
                     or edge.physical_line_region.reference_trace_px != reference
                     or edge.full_direction_interval_degrees is None or not edge.transition_ids
-                    or not angular_only and (edge.measurement_basis == Basis.CROSS_HEIGHT_AGGREGATE
-                                             or edge.sequence_connection_constraint is not None
-                                             or any(k not in raw for k in edge.transition_ids))):
+                    or not angular_only and (edge.sequence_connection_constraint is not None
+                        or not regional and (edge.measurement_basis == Basis.CROSS_HEIGHT_AGGREGATE
+                                             or any(k not in raw for k in edge.transition_ids)))):
                 return None
             # Keep every binding validation and angular veto. A transverse
             # projection consumes positions of its own persistent role only.
@@ -72,6 +73,8 @@ def _registered(fits, raw, edges, reference, *, isolated_role=None, position_rol
             if originals is None:
                 return None
             locations, tangent = originals
+            if needed and regional:
+                locations.extend(regional)
             positions, slopes = zip(*edge.physical_line_region.vertices, strict=True)
             if needed:
                 locations.append((reference, FiniteInterval(min(positions), max(positions))))
@@ -318,15 +321,15 @@ def _may_miss_projected_cell(edge, fits, index, ray, raw, direction, reach, guar
     return _misses_cell(index, direction, ray.cell, projection, reach, guard)
 
 
-def refute_transverse_cell(divider, fits, edges, guard, limit):
-    conflict, work = _chain_conflict(divider, fits, edges, guard, limit)
+def refute_transverse_cell(divider, fits, edges, guard, limit, *, measurements=()):
+    conflict, work = _chain_conflict(divider, fits, edges, guard, limit, measurements)
     if conflict is not None:
         return conflict, work
     conflict, charge = refute_wall_scene(divider, fits, edges, guard, limit-work)
     return conflict, work+charge
 
 
-def _chain_conflict(divider, fits, edges, guard, limit):
+def _chain_conflict(divider, fits, edges, guard, limit, measurements=()):
     """Use the independent ordered chains only against a persistent measured edge."""
     optical = divider.connected_optical
     if not fits or guard <= 0:
@@ -334,7 +337,9 @@ def _chain_conflict(divider, fits, edges, guard, limit):
     taper = getattr(optical, 'tapered_stock', None)
     profile = getattr(optical, 'profile_stock', None)
     projected = getattr(optical, 'projected_end_chains', ())
+    interior = getattr(optical, 'interior_order', None)
     chains = (taper.chains if taper is not None
+              else interior.chains if interior is not None
               else profile.chains if profile is not None
               else optical.sustained_stock.chains if optical.transverse_shoulders and optical.sustained_stock
               else projected if projected
@@ -344,7 +349,7 @@ def _chain_conflict(divider, fits, edges, guard, limit):
     count = len(divider.roles.compartments)
     direction = divider.direction
     extensions = () if taper is None else taper.wall_scenes
-    work = (768 if profile is not None else 512 if taper is not None else 256)*count*len(fits)
+    work = (768 if profile is not None else 512 if taper is not None or interior is not None else 256)*count*len(fits)
     if extensions:
         work += 256*count*len(fits)+64*sum(len(edges[b.observation_id].transition_ids)
             for i, b in enumerate(fits[0].role_bindings) if b and i//2 < len(extensions)
@@ -352,9 +357,18 @@ def _chain_conflict(divider, fits, edges, guard, limit):
     if work > limit:
         return None, 0
     if (direction != divider.roles.direction or extensions and (direction != 1 or len(extensions) != count)
-            or len(chains) != 2 or any(len(row) != count for row in chains)
+            or len(chains) != 2 or any(len(row) != count-int(interior is not None) for row in chains)
+            or interior is not None and (interior.plan.ordinal != divider.roles.reserved_interior
+                                         or not interior.plan.applies_to(fits))
             or any(f.template.direction != direction or f.template.count != count for f in fits)):
         return None, work
+    if interior is not None:
+        from .native_interior_order import refute_observed_wall
+        conflict, charge = refute_observed_wall(interior.plan, divider.roles, fits, edges, guard, limit-work,
+                                                divider.source_shape[0])
+        work += charge
+        if conflict is not None:
+            return conflict, work
     width = max(max(f.template.frame_width_px.maximum, f.pitch_fit.frame_width_px.maximum) for f in fits)
     reach = width/math.cos(math.radians(SPEC.maximum_measurable_line_angle_degrees))
     texture = getattr(optical, 'paired_texture', None) if projected and chains is projected else None
@@ -383,7 +397,18 @@ def _chain_conflict(divider, fits, edges, guard, limit):
                 or f.role_bindings[index].observation_id != binding.observation_id for f in fits):
             continue
         ordinal = index//2 if direction > 0 else count-1-index//2
+        if interior is not None and ordinal+1 == interior.plan.ordinal:
+            continue
+        site = ordinal-int(interior is not None and ordinal+1 > interior.plan.ordinal)
         extra = () if taper is None else taper.flanks[ordinal]
+        if interior is not None:
+            # Each direction must supply a complete pair. If either cell
+            # already fits one model interval, avoid registering this pair.
+            for order in (interior.chains, interior.reverse):
+                if all(_misses_cell(index, direction, row[site].cell, f.model_full_role_intervals_px[index],
+                                    reach, guard) for row in order for f in fits):
+                    candidates.extend((index, binding.observation_id, row[site]) for row in order)
+            continue
         if profile is not None:
             if 0 < ordinal < count-1:
                 extra += tuple(f.origin for f in profile.fronts[ordinal])
@@ -399,7 +424,7 @@ def _chain_conflict(divider, fits, edges, guard, limit):
             work += charge
             extra += scene.sites
         prepared = None
-        for ray in (chains[0][ordinal], chains[1][ordinal], *extra):
+        for ray in (chains[0][site], chains[1][site], *extra):
             if all(_misses_cell(index, direction, ray.cell, f.model_full_role_intervals_px[index],
                                 reach, guard) for f in fits):
                 if projected:
@@ -421,7 +446,7 @@ def _chain_conflict(divider, fits, edges, guard, limit):
         return None, work
     anchors = tuple(b for f in fits for b in f.role_bindings if b is not None)
     sites = _registration_sites(anchors, edges)
-    if not sites or 32768+512*sites > pair_scratch(divider):
+    if not sites:
         return None, work
     # Register and enclose each anchor once, even when several original
     # cells challenge the same role. Project the entire envelope at each cell.
@@ -432,14 +457,43 @@ def _chain_conflict(divider, fits, edges, guard, limit):
                        for f in fits[1:]))
     located = _registration_sites(tuple(f.role_bindings[i] for f, group in zip(fits, needed, strict=True)
                                         for i in group), edges)
+    # Unchanged anchors keep only an empty position list and their model
+    # row. The angular check visits every original vertex one edge at a time.
+    live = sites if interior is None else (located+2*len(anchors)
+        + max(_registration_sites((b,), edges) for b in anchors))
+    if 32768+512*live > pair_scratch(divider):
+        return None, work
     cost = 32*(sites-located)+256*located+128*len(candidates)
+    aggregates = {}
+    if interior is not None and measurements:
+        from .native_partition_anchor import _aggregate_positions
+        regional = {b.observation_id for b in anchors
+                    if edges[b.observation_id].measurement_basis == Basis.CROSS_HEIGHT_AGGREGATE}
+        if regional:
+            # One regional peak covers all contributing rays. The raw
+            # interval is never assigned to the representative trace alone.
+            traces = tuple(t for t, _ in divider.roles.compartments[0].original_trace_bounds)
+            charge = (64*len(regional)*sum(len(m.cross_height_transitions)+len(m.query.trace_positions_px)
+                                          for m in measurements)
+                      + 256*len(anchors)*len(traces))
+            if work+cost+charge > limit or 32768+512*(live+2*len(anchors)*len(traces)) > pair_scratch(divider):
+                return None, work
+            work += charge
+            for key in regional:
+                edge = edges[key]
+                rows = _aggregate_positions(edge, measurements)
+                if (not rows or tuple(t for t, _ in rows) != traces or edge.observation_id != key
+                        or edge.native_broad_supports or edge.raw_evidence_group_id is not None
+                        or edge.added_regional_tone_role is not None):
+                    return None, work
+                aggregates[key] = rows
     if work+cost > limit:
         return None, work
     work += cost
     reference = (divider.source_shape[1]-1)*.5
     isolated = _single_wall_anchor(fits, candidates, extensions)
     registered = _registered(fits, divider.roles.positions_by_transition, edges, reference,
-                             isolated_role=isolated, position_roles=needed)
+                             isolated_role=isolated, position_roles=needed, aggregates=aggregates)
     if registered is None:
         return None, work
     plans, slope = registered
@@ -452,9 +506,17 @@ def _chain_conflict(divider, fits, edges, guard, limit):
                 locations[i].extend((t, FiniteInterval(span.minimum+lo, span.maximum+hi)) for t, span in positions)
     envelopes = {i: _angular_envelope(group, slope) for i, group in locations.items()}
     regional = {}
+    interior_hits = set()
     for index, identity, ray in candidates:
         projection = project_cell_box(envelopes[index], slope, ray.cell)
         if _misses_cell(index, direction, ray.cell, projection, reach, guard):
+            if interior is not None:
+                # Both distinct orders from the same direction must fail.
+                site = index//2-int(index//2+1 > interior.plan.ordinal)
+                key = index, any(ray is row[site] for row in interior.chains)
+                if key not in interior_hits:
+                    interior_hits.add(key)
+                    continue
             conflict = TransverseCellConflict(index, direction, identity, ray.scene_parent_id, ray.cell,
                                               projection, reach, guard)
             if index not in ends or not any(ray is r for r in ends[index][1]):

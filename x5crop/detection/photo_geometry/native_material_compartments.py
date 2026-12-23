@@ -62,7 +62,7 @@ def _connection_measurements_at_trace(connection, trace) -> tuple[FiniteInterval
 def refute_material_compartment_role(
     compartments, direction, role_index, original_edge, original_direct_positions_by_trace,
     binding_variants, *, native_transition_guard_px, certified_material_edge_ids=(), confirmed_face=None,
-    wall_limits=None, model_positions=(),
+    wall_limits=None, model_positions=(), require_wall_limits=False,
 ) -> NativeCompartmentRoleRefutation | None:
     """Compare a complete raw bound role with its proved photo's reachable domain."""
     if (direction not in (-1, 1) or not 0 <= role_index < 2 * len(compartments)
@@ -98,6 +98,8 @@ def refute_material_compartment_role(
                    or line.physical_position_offset_px != FiniteInterval.exact(0.)
                    or line.sequence_connection_constraint is not None for item in binding_variants)):
         wall_limits = None
+    if require_wall_limits and (not wall_limits or len(model_positions) != len(binding_variants)):
+        return None
     for trace, possible in component.original_trace_bounds:
         raw_point = original_direct_positions_by_trace.get(trace)
         if raw_point is None or trace not in original_edge.trace_coordinates_px:
@@ -109,6 +111,8 @@ def refute_material_compartment_role(
                 continue
             possible = face_bounds
         local = None if not wall_limits else wall_limits.get(trace)
+        if require_wall_limits and local is None:
+            continue
         if local is not None:
             possible = local
         guarded = FiniteInterval(possible.minimum - native_transition_guard_px,

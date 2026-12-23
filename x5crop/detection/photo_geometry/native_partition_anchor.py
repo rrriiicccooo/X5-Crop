@@ -319,26 +319,45 @@ def _aggregate_wall_position(index, edge, fits, rows, before, after, wall, guard
                                   wall, original, span, trace, guard)
 
 
+def _bound_separator(fit, ordinal):
+    """The only adjusted step must retain the exact measured pair being tested."""
+    from .template_model import SeparatorRelation, adjacency_relation_required_bindings
+
+    if not fit.adjacency_relations:
+        return True
+    if any(not isinstance(r, SeparatorRelation) or r.is_measured and r.relation_ordinal != ordinal
+           for r in fit.adjacency_relations):
+        return False
+    required = adjacency_relation_required_bindings(fit.adjacency_relations)
+    return len(required) == 2 and all((b := fit.role_bindings[index]) is not None
+        and b.use == SequenceBindingUse.PHASE_ANCHOR and b.observation_id == key for index, key in required)
+
+
 def refute_aggregate_wall(divider, fits, edges, measurements, guard, limit):
-    """A partial gap confers no face authority. Only other complete walls are eligible."""
+    """Only a complete wall between two independently occupied photos is eligible."""
     tapered = divider.connected_optical.tapered_stock
-    if (not fits or getattr(getattr(tapered, 'gap', None), 'closing', None) is None
+    interior = getattr(divider.connected_optical, 'interior_order', None)
+    gap = getattr(tapered, 'gap', None)
+    if (not fits or interior is None and getattr(gap, 'closing', None) is None
+            or interior is not None and tapered is not None
             or guard <= 0 or divider.roles.direction != 1):
         return None, 0
     parts = divider.roles.compartments
-    gap = tapered.gap
     n = len(parts)
     spent = 64*(1+n*len(fits)+len(measurements))
     if spent > limit:
         return None, 0
-    if (len(gap.cores)+2 != n or parts != divider.partition.compartments
-            or not all(p.ordinal == i and p.witness_indices for i, p in enumerate(parts, 1))
-            or any(f.template.count != n or f.template.direction != 1 or f.adjacency_relations for f in fits)):
+    reserved = None if interior is None else interior.plan.ordinal
+    if (interior is None and len(gap.cores)+2 != n or parts != divider.partition.compartments
+            or interior is not None and (reserved != divider.roles.reserved_interior or not interior.plan.applies_to(fits))
+            or not all(p.ordinal == i and bool(p.witness_indices) == (i != reserved) for i, p in enumerate(parts, 1))
+            or any(f.template.count != n or f.template.direction != 1
+                   or interior is None and f.adjacency_relations for f in fits)):
         return None, spent
     for index in range(1, 2*n-1):
         b = fits[0].role_bindings[index]
         ordinal = (index+1)//2
-        if not b or ordinal == gap.ordinal:
+        if not b or (ordinal == gap.ordinal if interior is None else reserved in (ordinal, ordinal+1)):
             continue
         edge = edges.get(b.observation_id)
         if (edge is None or edge.measurement_basis != Basis.CROSS_HEIGHT_AGGREGATE
@@ -360,9 +379,18 @@ def refute_aggregate_wall(divider, fits, edges, measurements, guard, limit):
         if any(ordinal in u.intersected_ordinals and ordinal+1 in u.intersected_ordinals
                for u in divider.partition.unassigned):
             continue
-        left, past = gap.cores[ordinal-1-int(ordinal > gap.ordinal)]
+        if interior is None:
+            left, past = gap.cores[ordinal-1-int(ordinal > gap.ordinal)]
+            wall = FiniteInterval(left-.5, past-.5)
+        else:
+            if not all(_bound_separator(f, ordinal) for f in fits):
+                continue
+            # Include both complete domains of every uncertain wall contact.
+            left, past = interior.plan.spans[ordinal-1]
+            wall = FiniteInterval(min(left-.5, *(p.minimum for _, p in after.original_trace_bounds)),
+                                  max(past-.5, *(p.maximum for _, p in before.original_trace_bounds)))
         conflict = _aggregate_wall_position(index, edge, fits, _aggregate_positions(edge, measurements),
-            before, after, FiniteInterval(left-.5, past-.5), guard)
+            before, after, wall, guard)
         if conflict is not None:
             return conflict, spent
     return None, spent
