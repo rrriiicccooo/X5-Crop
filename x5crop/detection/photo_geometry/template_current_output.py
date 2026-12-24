@@ -186,6 +186,7 @@ class CurrentOutputEvidence:
     guarded_scene_aperture_faces: tuple[GuardedSceneApertureFace, ...] = ()
     optical_adjacency: SourceFrameWidthTopologyAssessment | None = None
     scan_end_selection: ScanEndSelection | None = None
+    signed_seam_checked: bool = False
     check: IndependentGeometryCheck = field(init=False)
 
     @property
@@ -195,6 +196,9 @@ class CurrentOutputEvidence:
 
     def __post_init__(self):
         optical = None if self.optical_attempt is None else self.optical_attempt.protection
+        if (type(self.signed_seam_checked) is not bool
+                or self.signed_seam_checked and self.optical_adjacency is None):
+            raise ValueError('signed seam check requires the original optical adjacency')
         measured = self.measured_optical_windows
         scoped = self.scoped_optical_attempt
         scoped_coverage = None if scoped is None else scoped.coverage
@@ -230,6 +234,7 @@ class CurrentOutputEvidence:
             optical_ordinal_protection=self.optical_ordinal_protection, measured_optical_windows=measured,
             scoped_optical_coverage=scoped_coverage, resolved_guarded_optical_intervals=self.guarded_optical_intervals,
             guarded_scene_aperture_faces=self.guarded_scene_aperture_faces, optical_adjacency=self.optical_adjacency,
+            signed_seam_checked=self.signed_seam_checked,
             scan_end_selection=self.scan_end_selection)
         object.__setattr__(self, 'check', checked)
 
@@ -742,10 +747,23 @@ def resolved_guarded_optical_intervals(guarded, phase, cross, placement, source_
     return intervals, faces
 
 
-def guarded_current_window_bounds(outputs):
+def guarded_current_window_bounds(outputs, adjacency, placement, available_work, available_bytes):
+    """Reserve the ordinary optical union first. Rechecking a seam is optional."""
     vertices = tuple(len(output.mandatory_source_footprint) + 4 for output in outputs)
-    return (4096 * len(outputs) + 128 * sum(count * (count + 1) for count in vertices),
-            4096 * len(outputs) + 512 * sum(vertices))
+    work = 4096 * len(outputs) + 128 * sum(count * (count + 1) for count in vertices)
+    size = 4096 * len(outputs) + 512 * sum(vertices)
+    candidates = () if adjacency is None else tuple(f.inferred_role_indices[0] // 2 for f in adjacency.facts
+        if f.stock_adjacency_support is not None and f.stock_adjacency_support.observed_seam_role_index is not None)
+    if candidates and all(0 <= i < len(vertices) for i in candidates):
+        lines = sum(len(b.line_evidence.physical_line_region.vertices)
+                    for frame in placement.frames for b in (frame.start, frame.end)
+                    if b.line_evidence is not None and b.line_evidence.physical_line_region is not None)
+        corners = sum(len(o.envelope.feasible_source_footprint) for o in outputs)
+        extra = 4096 * len(outputs) + 256 * (lines + corners + sum((2*vertices[i]+2)**2 for i in candidates))
+        storage = 8192 * len(outputs) + 512 * (lines + corners + 2 * sum(vertices[i] for i in candidates))
+        if work + extra <= available_work and size + storage <= available_bytes:
+            return work + extra, size + storage, True
+    return work, size, False
 
 
 def qualify_current_primary(lane, proposal, placement, source_reconciliation, *, available_temporary_bytes,
@@ -919,15 +937,18 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
         outputs, budgets, raster_proof, scan_end_selection=selection)
     if (guarded_intervals and evidence.check.gap == PhaseMemberOutputGap.CROSS_UNRESOLVED
             and (optical_adjacency is None or signed_stock_cross_supported(optical_adjacency, evidence.width, context))):
-        from .native_compartment_output import _cover_measured_intervals
+        from .native_signed_seam import cover_resolved_intervals
 
-        visits, size = guarded_current_window_bounds(outputs)
+        visits, size, recheck = guarded_current_window_bounds(
+            outputs, optical_adjacency, placement, maximum - required, available_temporary_bytes - peak)
         if required + visits <= maximum and peak + size <= available_temporary_bytes:
             planning += visits
             retained += size
             peak += size
-            covered = _cover_measured_intervals(placement, outputs, guarded_intervals)
+            covered = cover_resolved_intervals(placement, outputs, guarded_intervals,
+                                               optical_adjacency if recheck else None)
             evidence = replace(evidence, guarded_optical_intervals=guarded_intervals,
+                               signed_seam_checked=recheck,
                                guarded_scene_aperture_faces=guarded_faces, optical_adjacency=optical_adjacency)
             if covered:
                 assessed = tuple(template_direct_use_budget_assessment(placement, output) for output in covered)

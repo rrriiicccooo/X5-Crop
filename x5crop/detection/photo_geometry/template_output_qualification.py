@@ -329,7 +329,7 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
         optical_compartment_protection=None, optical_original_outputs=(), optical_ordinal_protection=None,
         measured_optical_windows=None, scoped_optical_coverage=None, guarded_optical_intervals=(),
         resolved_guarded_optical_intervals=(),
-        optical_adjacency=None,
+        optical_adjacency=None, signed_seam_checked=False,
         guarded_scene_aperture_faces=(), scan_end_selection=None, separated_protection=None, bracketed_protection=None,
         short_end_protection=None, strip_protection=None):
     """Validate frozen evidence for one unchanged interpretation.
@@ -641,7 +641,7 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                 return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
                     'scoped original scan rails do not protect every independent native photo window')
         elif resolved_guarded_optical_intervals and optical_original_outputs:
-            from .native_compartment_output import _cover_measured_intervals
+            from .native_signed_seam import cover_resolved_intervals
             from .native_guarded_scene_aperture import guarded_scene_aperture_supports
             from .output_model import OutputBoundaryUse
             from .template_output import template_direct_use_budget_assessment
@@ -657,7 +657,8 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                     or not signed and (optical_adjacency is not None
                         or competition.failure_kind != CrossFailureKind.LONGITUDINAL_PROJECTION_AUTHORITY_UNAVAILABLE)
                     or competition.aperture_aspect_ratio_authority.blocks_cross_resolution
-                    or _cover_measured_intervals(placement, optical_original_outputs, resolved_guarded_optical_intervals) != outputs
+                    or cover_resolved_intervals(placement, optical_original_outputs, resolved_guarded_optical_intervals,
+                                                optical_adjacency if signed_seam_checked else None) != outputs
                     or tuple(template_direct_use_budget_assessment(placement, output) for output in outputs) != budgets):
                 return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
                     'resolved phase windows require every original guarded photo interval')

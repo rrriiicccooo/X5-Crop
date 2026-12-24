@@ -16,7 +16,7 @@ from x5crop.detection.photo_geometry.template_current_output import (
 )
 from x5crop.detection.photo_geometry.template_measurement_plan_model import MAX_WORK_UNITS
 from x5crop.detection.photo_geometry.template_native_grid_association import (
-    assess_native_grid_association, native_grid_bytes_bound,
+    assess_native_grid_association, native_grid_bytes_bound, native_grid_relation_ordinals,
 )
 from x5crop.detection.photo_geometry.template_output_qualification import (
     PhaseOutputGeometryFacts, PhaseMemberCrossInput, PhaseMemberCrossCompetition,
@@ -514,7 +514,14 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
     optical = evidence.measured_optical_windows
     optical_visits, optical_bytes = (0, 0) if optical is None else optical.work_bounds
     if evidence.guarded_optical_intervals:
-        optical_visits, optical_bytes = guarded_current_window_bounds(evidence.optical_original_outputs or evidence.outputs)
+        required = (work.input_capture_work_bound + base_planning + plan.planning_work + plan.work
+                    + work.admission_check_work_bound + work.native_grid_projection_work_bound
+                    + 2 * len(native_grid_relation_ordinals(phase.best)) + work.geometry_check_work_bound)
+        optical_visits, optical_bytes, recheck = guarded_current_window_bounds(
+            evidence.optical_original_outputs or evidence.outputs, evidence.optical_adjacency,
+            evidence.placement, reserve - required, available - peak)
+        if evidence.signed_seam_checked != recheck:
+            raise ValueError('signed stock seam check changed its admission within the original reserve')
     if (not plan.admitted or work.planning_work_bound != base_planning+plan.planning_work + optical_visits
             or work.membership_check_work_bound != plan.work
             or work.retained_byte_bound != retained + optical_bytes or work.peak_temporary_byte_bound != peak + optical_bytes):
