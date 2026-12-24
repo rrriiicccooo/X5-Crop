@@ -15,6 +15,7 @@ from .model import (
     BoundaryRole,
 )
 from .output_model import OutputBoundaryUse
+from .native_scan_rail_height import ScanRailWitness, scanner_pair_matches
 from .source_geometry import SourceScanGeometry
 from .template_cross_candidates import (
     _Candidate,
@@ -76,6 +77,7 @@ def resolved_cross_aperture_authority(authority, best):
 def calibrate_source_frame_height(
     source_geometry: SourceScanGeometry,
     competition: CrossFitCompetition,
+    scan_rail_witness: ScanRailWitness | None = None,
 ) -> SourceScanGeometry:
     """Narrow source H only from one selected direct aperture pair."""
 
@@ -94,6 +96,11 @@ def calibrate_source_frame_height(
         fit.height_compatibility_px,
         observation_ids=observation_ids,
     )
+    if (scan_rail_witness is not None and competition.runner_up is None
+            and not source_geometry.height_state.observation_ids
+            and not competition.aperture_aspect_ratio_authority.consumed_for_cross_inference
+            and scanner_pair_matches(fit, scan_rail_witness)):
+        return source_geometry
     return SourceScanGeometry.from_axis_states(
         source_geometry.frame_spec,
         source_geometry.width_state,

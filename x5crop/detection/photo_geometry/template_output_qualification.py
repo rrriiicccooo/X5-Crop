@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from .line_observations import PhotoBoundaryObservation
+from .native_scan_rail_height import ScanRailWitness
 from .output_model import OutputBoundaryUse
 from .source_geometry import SourceScanGeometry, SourceGeometryReconciliation
 from .template_direct_role_aperture_domain import DirectRoleApertureDomainAuthority
@@ -129,6 +130,7 @@ class PhaseMemberCrossInput:
     longitudinal_support_domain_groups_px: tuple[tuple[FiniteInterval, ...], ...]
     photo_support_role_observation_ids: tuple[ObservationId, ...] = ()
     stock_cross_traces: tuple[int, ...] = ()
+    scan_rail_witness: ScanRailWitness | None = None
 
 
 @dataclass(frozen=True)
@@ -201,7 +203,8 @@ class PhaseMemberCrossContext:
                 or self.cross_input.canonical_fixed_height_px != initial.height_state.extent_projection_px().center):
             raise ValueError('member Cross lost its independent initial H')
         expected = calibrate_source_frame_height(apply_inferred_aperture_height(
-            initial, self.competition.aperture_aspect_ratio_authority), self.competition)
+            initial, self.competition.aperture_aspect_ratio_authority), self.competition,
+            self.cross_input.scan_rail_witness)
         if replace(expected, geometry_id=self.source_scan_geometry.geometry_id) != self.source_scan_geometry:
             raise ValueError('member H borrowed another Cross result')
         if self.terminal_protection is not None and (
@@ -224,7 +227,8 @@ class PhaseMemberCrossContext:
         return cls(context.source_scan_geometry, context.initial_source_scan_geometry,
             PhaseMemberCrossInput(context.cross_input.template, context.cross_input.fixed_height_px,
                 context.cross_input.canonical_fixed_height_px, context.cross_input.longitudinal_support_domain_groups_px,
-                context.cross_input.photo_support_role_observation_ids, context.cross_input.stock_cross_traces),
+                context.cross_input.photo_support_role_observation_ids, context.cross_input.stock_cross_traces,
+                context.cross_input.scan_rail_witness),
             PhaseMemberCrossCompetition(cross.status, cross.best, cross.runner_up, cross.receipt,
                 cross.failure_kind, cross.aperture_aspect_ratio_authority, supports, vetoes),
             None if membership is None else membership.state,

@@ -17,6 +17,7 @@ from .model import (
     SPATIAL_SUPPORT_REGION_COUNT,
 )
 from .observation_types import ProfileRun
+from .native_scan_rail_height import ScanRailWitness
 from .output_model import OutputBoundaryUse, SharedStripDirection
 from .template_aspect_ratio_model import (
     ApertureAspectRatioAuthority,
@@ -1013,8 +1014,14 @@ class TemplateCrossInput:
     photo_frame_measurement_scope: PhotoFrameMeasurementScope | None = None
     coherent_role_work_bound_exceeded: bool = False
     stock_cross_traces: tuple[int, ...] = ()
+    scan_rail_witness: ScanRailWitness | None = None
 
     def __post_init__(self) -> None:
+        witness = self.scan_rail_witness
+        if witness is not None and (not isinstance(witness, ScanRailWitness)
+                or self.photo_frame_measurement_scope is not None
+                or not {t for t, _, _ in witness.contacts}.issubset(self.registered_trace_coordinates_px)):
+            raise ValueError('Cross borrowed scanner contacts from another scope')
         if self.stock_cross_traces and (
                 self.stock_cross_traces != tuple(sorted(set(self.stock_cross_traces)))
                 or any(type(x) is not int for x in self.stock_cross_traces)

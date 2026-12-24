@@ -2840,7 +2840,7 @@ def _validate_complete_height_provenance(lane, production_lane) -> None:
             or inputs.canonical_fixed_height_px != inputs.fixed_height_px.center):
         raise ValueError("Cross calibration fed its output back into the initial H input")
     initial = calibrate_source_frame_height(apply_inferred_aperture_height(
-        initial, cross.aperture_aspect_ratio_authority), cross)
+        initial, cross.aperture_aspect_ratio_authority), cross, inputs.scan_rail_witness)
     actual = None if raw is None else _read_common_proof(raw, CompleteCrossHeightCalibration)
     if actual is not None:
         initial = replace(initial, geometry_id=actual.initial_source_geometry.geometry_id)
@@ -3837,7 +3837,8 @@ def _validate_geometry(
             from x5crop.detection.photo_geometry.native_cross_stock import stock_cross_traces
 
             stock_traces = stock_cross_traces(divider_ordinals)
-            if any(m.cross_context is not None and m.cross_context.cross_input.stock_cross_traces != stock_traces
+            if any(m.cross_context is not None and (m.cross_context.cross_input.stock_cross_traces != stock_traces
+                   or m.cross_context.cross_input.scan_rail_witness is not None)
                    for m in complete.members):
                 raise ValueError('phase member changed its original Cross stock connections')
 
@@ -5817,7 +5818,12 @@ def _validate_development(record: dict[str, Any], *, phase_selections=None) -> N
         original_shared = None
     for lane, production_lane in zip(lanes, production_lanes, strict=True):
         from x5crop.detection.photo_geometry.native_cross_stock import stock_cross_traces
-        if tuple(lane["cross_input"]["stock_cross_traces"]) != stock_cross_traces(_read_divider_ordinals(production_lane)):
+        from x5crop.detection.photo_geometry.native_scan_rail_height import global_scan_rail_witness
+        divider = _read_divider_ordinals(production_lane)
+        witness = global_scan_rail_witness(divider, lane["phase_competition"]["status"] == "resolved")
+        if lane["cross_input"]["scan_rail_witness"] != typed_read_model(witness):
+            raise ValueError('Cross changed its original scanner contacts')
+        if tuple(lane["cross_input"]["stock_cross_traces"]) != stock_cross_traces(divider):
             raise ValueError('Cross changed its original stock connections')
         placement = lane.get("placement_competition")
         work = lane.get("work")

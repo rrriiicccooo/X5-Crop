@@ -1043,6 +1043,10 @@ class PreparedTemplateLane(RegisteredTemplateLane):
         domain = self.phase_input.source_domain
         divider = self.native_divider_ordinals
         from .native_cross_stock import stock_cross_traces
+        from .native_scan_rail_height import global_scan_rail_witness
+        if self.cross_input.scan_rail_witness != global_scan_rail_witness(
+                divider, self.phase_competition.status == PhaseFitStatus.RESOLVED):
+            raise ValueError('prepared Cross changed its original scanner contacts')
         if self.cross_input.stock_cross_traces != stock_cross_traces(divider):
             raise ValueError('prepared Cross changed its original connected stock traces')
         if (None if domain is None else domain.native_ordinal_roles) != (None if divider is None else divider.roles):
@@ -1858,7 +1862,8 @@ class TemplateLaneReconstruction:
                         or context.cross_input != PhaseMemberCrossInput(cross_input.template,
                             cross_input.fixed_height_px, cross_input.canonical_fixed_height_px,
                             cross_input.longitudinal_support_domain_groups_px,
-                            cross_input.photo_support_role_observation_ids, cross_input.stock_cross_traces)
+                            cross_input.photo_support_role_observation_ids, cross_input.stock_cross_traces,
+                            cross_input.scan_rail_witness)
                         or context.competition != PhaseMemberCrossCompetition(cross.status,
                             cross.best, cross.runner_up, cross.receipt, cross.failure_kind,
                             cross.aperture_aspect_ratio_authority)

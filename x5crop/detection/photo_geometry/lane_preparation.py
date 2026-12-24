@@ -224,8 +224,11 @@ class TemplateCrossContext:
         if (self.cross_input.fixed_height_px != initial.height_state.extent_projection_px()
                 or self.cross_input.canonical_fixed_height_px != initial.height_state.extent_projection_px().center):
             raise ValueError("Cross context lost its independent initial H")
+        if self.independent_member_context and self.cross_input.scan_rail_witness is not None:
+            raise ValueError('independent phase member borrowed global scanner contacts')
         expected = calibrate_source_frame_height(apply_inferred_aperture_height(
-            initial, self.competition.aperture_aspect_ratio_authority), self.competition)
+            initial, self.competition.aperture_aspect_ratio_authority), self.competition,
+            self.cross_input.scan_rail_witness)
         if self.complete_height_calibration is not None:
             if self.independent_member_context:
                 raise ValueError("an independent phase member cannot calibrate another competition's H")
@@ -362,6 +365,7 @@ def prepare_template_cross_context(
     fixed_height = source_geometry.height_state.extent_projection_px()
     canonical_height = fixed_height.center
     from .native_cross_stock import stock_cross_traces
+    from .native_scan_rail_height import global_scan_rail_witness
     stock = stock_cross_traces(getattr(registered, 'native_divider_ordinals', None))
     direction = _shared_direction_from_coarse(registered.coarse_support.shared_direction)
     cross = register_template_local_cross_refinements(
@@ -466,6 +470,8 @@ def prepare_template_cross_context(
         source_direction=direction,
         registered_trace_coordinates_px=top_measurement.query.trace_positions_px,
         stock_cross_traces=stock,
+        scan_rail_witness=global_scan_rail_witness(getattr(registered, 'native_divider_ordinals', None),
+            sequence_fits is None and phase.status == PhaseFitStatus.RESOLVED),
         longitudinal_support_domain_groups_px=domains,
         review_support_domain_groups_px=review_cross_support_domain_groups_px(phase),
         top_bindings=solver_top, bottom_bindings=solver_bottom,
@@ -492,7 +498,7 @@ def prepare_template_cross_context(
     source_geometry = apply_inferred_aperture_height(
         source_geometry, competition.aperture_aspect_ratio_authority,
     )
-    source_geometry = calibrate_source_frame_height(source_geometry, competition)
+    source_geometry = calibrate_source_frame_height(source_geometry, competition, inputs.scan_rail_witness)
     height_calibration = None if sequence_fits is not None else complete_cross_height_calibration(
         source_geometry, phase=phase, cross=competition, registration=cross.work_receipt,
         observations=cross.observations, cross_input=inputs)

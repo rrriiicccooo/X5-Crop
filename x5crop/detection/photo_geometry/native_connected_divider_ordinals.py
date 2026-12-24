@@ -97,6 +97,7 @@ from .native_transverse_strip import (
 from .native_sustained_stock import (
     SustainedStockRead, measure_sustained_stock, stripe_workspace, sustained_stock_plan,
 )
+from .native_scan_rail_height import ScanRailHeightRead, measure_scan_rails
 from .native_strip_registration import (
     paired_stock_cores, paired_stock_origins, transverse_stock_contrast, transverse_stock_origins,
 )
@@ -166,6 +167,7 @@ class ConnectedDividerOrdinalRead:
     profile_stock: ProfileStockRead | None = None
     projected_scan: ProjectedScanRead | None = None
     interior_order: InteriorOrderRead | None = None
+    scan_rail_height: ScanRailHeightRead | None = None
 
     @property
     def interleaved_chains(self):
@@ -1374,8 +1376,13 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                 replay=None if replay is None or replay.partition_scenes is None else replay.partition_scenes.width_read)
             scenes = replace(scenes, stock_reads=stock_reads, width_read=width_read)
             roles = replace(roles, connected_scene_sides=sides)
+        rail_height = measure_scan_rails(source, rails, connected_depths, bounds, cross_traces, hull,
+            GuardedDividerEvidenceWork(work, *scope_work),
+            replay=None if replay is None else replay.scan_rail_height)
+    else:
+        rail_height = None
     read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs),
         tuple(tuple(rows) for rows in medians), rails, guards, measured_width, interior_scenes, terminals,
         rim_height, stock_band, whole_photo_coverage, scene_apertures, scene_bounds=bounds, partition_scenes=scenes,
-        scan_end=scan_end)
+        scan_end=scan_end, scan_rail_height=rail_height)
     return read, tuple(colors), partition, roles

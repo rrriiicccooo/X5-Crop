@@ -847,6 +847,9 @@ opposite margins may be uneven.
 If an uncertain edge on one frame would widen the margins on the whole strip, X5 Crop can recheck
 both outer edges of the film at that frame. When all four corners of every photo remain protected,
 it can trim the margins across the strip without increasing the crop size along the strip.
+When unexposed film separates the photo from a bright scanner background, X5 Crop can check the
+color transitions on both sides of the strip to avoid overestimating photo size. It retains the
+original edges when checking that the crop preserves the entire image.
 
 When two lanes share output dimensions, their complete established dimension constraints are retained.
 Conflicting constraints keep the entire source in manual review.
