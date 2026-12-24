@@ -58,7 +58,7 @@ class ClosingFieldTest(unittest.TestCase):
         raw = tuple(Part(i, x, (), ()) for i, x in enumerate(spans, 1))
         spans[4:6] = Span(405., 552.5), Span(478.5, 625.)
         intervals = tuple((x, Span(19.5, 129.5)) for x in spans)
-        scan = replace(self.scan, intervals=intervals, shared=full)
+        scan = replace(self.scan, intervals=intervals, shared=full, cuts=((101, 22., 127.), (210, 23., 128.)))
         width = Row(evidence=scan.measured, sites=tuple(Row(role_index=i) for i in (2, 3, 6, 7)),
                     witnesses=tuple(enumerate(range(4))))
         self.read = ClosingFieldRead(width, (None,)*4, scan)
