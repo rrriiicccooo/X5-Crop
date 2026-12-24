@@ -27,6 +27,7 @@ class NativeCompartmentStage(StrEnum):
     MATERIAL_FACE_CORE = "material_face_core"
     MATERIAL_FACE_SAMPLE = "material_face_sample"
     GUARDED_SCENE_RAYS = "guarded_scene_rays"
+    GUARDED_CONTOUR = "guarded_contour"
     MATERIAL_FACE_WIDTH = "material_face_width"
     INTERIOR_SCENE_PLAN = "interior_scene_plan"
     INTERIOR_SCENE_READ = "interior_scene_read"

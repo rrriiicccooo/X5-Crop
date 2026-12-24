@@ -2941,6 +2941,7 @@ def _replay_source_composition(geometry, phase_selections, development=None):
     rows = []
     cycle = 0.
     phase_plan = None
+    common_plan = None
     for lane in geometry["lanes"]:
         selected = lane.get("selected_placement_id")
         common = lane.get("common_h_output")
@@ -2954,9 +2955,12 @@ def _replay_source_composition(geometry, phase_selections, development=None):
             proof = _read_common_proof(common, CommonHOutput)
             cycle = max(cycle, inferred_cycle(proof.sequence_fit))
             rows.extend(proof.output_footprints)
+            if len(geometry["lanes"]) == 1:
+                common_plan = proof
         else:
             rows.extend(_read_common_proof(o, OutputFootprint) for o in lane["output_footprints"])
-    expected = phase_plan or compose_source(tuple(rows), cycle)
+    expected = (common_plan.composition if common_plan is not None
+                else phase_plan or compose_source(tuple(rows), cycle))
     if any(lane.get("raster_exterior") is not None for lane in geometry["lanes"]):
         from x5crop.detection.photo_geometry.native_raster_exterior import RasterExteriorRead, compose_raster_material
 
@@ -2975,6 +2979,8 @@ def _replay_source_composition(geometry, phase_selections, development=None):
     if expected is not None and phase_plan is None and any(
             w.get("terminal_pair") is not None for w in (geometry.get("source_composition") or {}).get("windows", ())):
         expected = _replay_terminal_pairs(expected, rows, geometry, development)
+    elif common_plan is not None:
+        expected = common_plan.delivery_composition
     if "source_composition" not in geometry or geometry["source_composition"] != typed_read_model(expected):
         raise ValueError("source composition does not reproduce the selected physical obligations")
     return expected

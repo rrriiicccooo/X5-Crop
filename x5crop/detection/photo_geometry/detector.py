@@ -704,6 +704,9 @@ def reconstruct_photo_geometry(
             balanced = balance_registered_ends(plan, tuple(physical_rows), lane)
             if balanced is not plan:
                 terminal_plan = joint_plan = balanced
+        if (len(prepared) == 1 and joint_plan is None and common_phase_output is None
+                and common_h_output is not None and plan is not None and plan.inferred_cycle_px > 0):
+            joint_plan = common_h_output.delivery_composition
         if (len(prepared) == 1 and joint_plan is None and target is not None and primary_qualification is not None
                 and common_h_output is None
                 and photo_frame_output_attempt is None and global_size_recovery is None and plan is not None):

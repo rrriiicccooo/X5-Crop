@@ -65,8 +65,8 @@ from .gold_native_connections import native_local_connection_diagnostic
 from .gold_composition import photo_composition, summarize_composition
 
 
-ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v52"
-ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v54"
+ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v53"
+ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v55"
 RETAINED_PLACEMENT_SCOPE = "retained_canonical_conditional_independent_phase_source_size_review_native_member_review_complete_common_output_and_window_center_review"
 STAGE_INDEX_CONTRACT = "x5crop_gold_optimization_stage_index_v1"
 STAGE_ONE_MAX_LATTICE_RESIDUAL_FRACTION = 0.02
@@ -1326,7 +1326,7 @@ def _retained_budget_state(item, count):
     plan = SourceComposition.from_windows(cycle, windows)
     target = raster_target(first)
     if (members != [[b.geometry_id for b in w.member_budgets] for w in windows]
-            or any(w.terminal_pair is not None or w.raster_source_footprint is not None
+            or any(w.terminal_pair is not None or w.raster_source_footprint is not None or w.measured_transport is not None
                    or not w.member_budgets or w.geometry_id != w.coverage.geometry_id
                    or w.fixed_size != first.fixed_size or w.joint_spans_px != w.expected_dimensions(cycle, target)
                    or w.width_axis != first.width_axis or w.source_extent != first.source_extent

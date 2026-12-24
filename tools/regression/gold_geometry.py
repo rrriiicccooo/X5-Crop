@@ -737,6 +737,17 @@ def _validate_fixed_size_outputs(
                 minimum = width, minimum[1]
             if output.get("raster_source_footprint") is not None:
                 minimum = minimum[0], height
+            if output.get("measured_transport") is not None:
+                from x5crop.detection.photo_geometry.direct_composition import DirectPhotoWindow
+                from .report_validation import _read_common_proof
+
+                # The two original phase anchors have already been rejoined
+                # to every member in report replay. Check both spans exactly,
+                # including the cross dimension paid under the full cycle.
+                window = _read_common_proof(output, DirectPhotoWindow)
+                minimum = window.expected_dimensions(window.measured_transport.cycle_px, minimum)
+                if window.joint_spans_px != minimum:
+                    raise ValueError(f"{sample_id} measured endpoints changed the delivered dimensions")
         else:
             minimum = (width * factor, height * factor)
         if (not isinstance(joint, (tuple, list)) or len(joint) != 2

@@ -7,6 +7,7 @@ from ...domain import Box, EvidenceState, FiniteInterval, WorkspaceExtent
 from ...geometry.convex import ConvexPolygon, clip_convex_polygon_to_bounds
 from .model import BoundaryAxis
 from .native_terminal_balance import TerminalPair
+from .measured_transport import MeasuredTransportPair
 from .output_model import (
     CommonOutputFootprint, DirectUseBudgetAssessment, FootprintSaturationFact,
     common_window_basis, fixed_output_coverage, fixed_output_rectangle,
@@ -68,6 +69,7 @@ class DirectPhotoWindow:
     veto_position_basis: ConvexPolygon | None = None
     terminal_pair: TerminalPair | None = None
     raster_source_footprint: ConvexPolygon | None = None
+    measured_transport: MeasuredTransportPair | None = None
 
     def expected_dimensions(self, cycle, target):
         """Reconstruct local limits without trusting the requested size or centre."""
@@ -75,7 +77,12 @@ class DirectPhotoWindow:
                        else self.guard.include_visible(self))
         w, h = visible_spans(requirement, self.source_extent, self.width_axis,
                              basis=self.veto_position_basis)
-        return self.fixed_size.composition_dimensions(max(cycle, w), h, target)
+        dimensions = self.fixed_size.composition_dimensions(max(cycle, w), h, target)
+        if self.measured_transport is not None:
+            if dimensions[0] != cycle or not self.measured_transport.covers(self, cycle):
+                raise ValueError("measured transport lost its original cycle or registered endpoints")
+            return max(target[0], self.measured_transport.protected_span(self).width), dimensions[1]
+        return dimensions
 
     @property
     def supported(self):
@@ -97,7 +104,8 @@ class SourceComposition:
     @property
     def supported(self):
         return bool(self.windows) and all(
-            w.joint_spans_px[0] >= self.inferred_cycle_px and w.supported for w in self.windows)
+            w.supported and (w.joint_spans_px[0] >= self.inferred_cycle_px if w.measured_transport is None
+                             else w.measured_transport.covers(w, self.inferred_cycle_px)) for w in self.windows)
 
     @classmethod
     def from_windows(cls, cycle, windows):
@@ -187,7 +195,34 @@ def _window(row, basis, dimensions, long_center, guard):
         required, saturation, coverage, budgets, basis if common and row.enclosing_veto_indices else None)
 
 
-def compose_source(rows, cycle=0., *, guards=None):
+def _contain_contour_centers(centers, rows, widths, coverage):
+    """Use recovered space on the measured side without padding the opposite side."""
+    k = int(rows[0].width_axis == BoundaryAxis.Y)
+    sides = {}
+    for read in coverage.contour_reads:
+        if read.protected_limit_px is not None:
+            index = read.divider_ordinal - int(read.increasing_side_dark)
+            sides.setdefault(index, set()).add(read.increasing_side_dark)
+    for source_index, measured in sides.items():
+        i = source_index if coverage.direction == 1 else len(rows)-1-source_index
+        row = rows[i]
+        if row.enclosing_veto_indices:
+            continue
+        points = visible_mandatory_footprint(row.mandatory_source_footprint, row.source_extent)
+        low, high = min(p[k] for p in points), max(p[k] for p in points)
+        original = coverage.photos[source_index].original_normal_interval_px
+        old_low = min(original.minimum, low) if False in measured else low
+        old_high = max(original.maximum, high) if True in measured else high
+        if (low, high) == (old_low, old_high):
+            continue
+        half = widths[i]/2
+        if old_high-old_low <= widths[i]:
+            centers[i] = (old_low+old_high)/2
+        else:
+            centers[i] = min(old_high-half, max(old_low+half, (low+high)/2))
+
+
+def compose_source(rows, cycle=0., *, guards=None, contour_coverage=None):
     """Share calibration across lanes. Protect every live interpretation of each slot."""
     if not rows:
         return None
@@ -212,6 +247,8 @@ def compose_source(rows, cycle=0., *, guards=None):
         start = len(centers)
         widths = tuple(w for w, _ in dimensions[start:start+len(group)])
         centers.extend(_lane_centers(group, widths))
+    if contour_coverage is not None:
+        _contain_contour_centers(centers, rows, tuple(w for w, _ in dimensions), contour_coverage)
     return SourceComposition.from_windows(cycle, tuple(
         _window(r, b, dims, c, g)
         for r, b, dims, c, g in zip(rows, bases, dimensions, centers, guards, strict=True)))
@@ -240,7 +277,8 @@ def compose_phase(proof, evidence):
         for spans in stripe_guard_intervals(proof, evidence.direction):
             for i, span in enumerate(spans[::evidence.direction]):
                 guards[i] = guards[i].include(span)
-    return compose_source(rows, guards=guards)
+    guarded = proof.guarded_enclosing
+    return compose_source(rows, guards=guards, contour_coverage=None if guarded is None else guarded.coverage)
 
 
 def compose_selected(lanes):
@@ -255,7 +293,8 @@ def compose_selected(lanes):
                     row.geometry_id for row in lane.output_footprints):
                 raise ValueError("end balance changed the selected photo identities")
             return lane.terminal_composition
-        plan = (target.composition if isinstance(target, (CommonHOutput, CommonPhaseOutput))
+        plan = (target.delivery_composition if isinstance(target, CommonHOutput)
+                else target.composition if isinstance(target, CommonPhaseOutput)
                 else lane.placement_proposal.composition)
         if lane.raster_exterior is not None:
             from .native_raster_exterior import compose_raster_material

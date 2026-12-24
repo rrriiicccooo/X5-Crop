@@ -1,6 +1,6 @@
 """Protect original photo compartments from guarded material and exact scan exterior."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
@@ -8,6 +8,7 @@ import numpy as np
 from ...domain import FiniteInterval, ObservationId
 from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_compartment_work import NativeCompartmentStage
+from .native_guarded_contour import GuardedContourRead, measure_guarded_contour
 from .native_partition_exterior import (
     PartitionExteriorPlan, PartitionExteriorRead, PartitionExteriorSide,
     observe_partition_exterior, replay_partition_exterior,
@@ -49,6 +50,7 @@ class GuardedSourceProtection:
     exterior_rgb: tuple[int, int, int]
     exact_terminal_cuts_px: tuple[float, float]
     photos: tuple[GuardedSourcePhoto, ...]
+    contour_reads: tuple[GuardedContourRead, ...] = ()
 
     def __post_init__(self):
         length, width = self.source_shape
@@ -154,6 +156,16 @@ def _face_bounds(ordinal, dark, dividers, connected, edges, raw, traces, span):
                               for key in sample.source_transition_ids) for sample in fact.samples)))
     if not completed or len({fact.material_group_id for fact in completed}) != 1:
         return None
+    measured = _native_face_hull(aliases, dark, edges, raw, span)
+    if measured is None:
+        return None
+    return GuardedSourceFace(ordinal, dark, tuple((f.original_edge_id, f.material_edge_id) for f in completed),
+                             aliases, measured)
+
+
+def _native_face_hull(aliases, dark, edges, raw, span):
+    if not aliases:
+        return None
     native = []
     for identity in aliases:
         edge = edges.get(identity)
@@ -178,9 +190,7 @@ def _face_bounds(ordinal, dark, dividers, connected, edges, raw, traces, span):
         native.extend(native_sequence_projection(position, directions, edge.reference_trace_px, region, span)
                       for position, region in regions)
         native.extend(point.physical_position_interval_px for point in originals)
-    measured = FiniteInterval(min(x.minimum for x in native), max(x.maximum for x in native))
-    return GuardedSourceFace(ordinal, dark, tuple((f.original_edge_id, f.material_edge_id) for f in completed),
-                             aliases, measured)
+    return FiniteInterval(min(x.minimum for x in native), max(x.maximum for x in native))
 
 
 def measure_guarded_source_protection(pixels, guarded, query, edges, raw, work, *, replay=None):
@@ -282,6 +292,7 @@ def measure_guarded_source_protection(pixels, guarded, query, edges, raw, work, 
         return None
 
     photos = []
+    witness_bounds = []
     for index, (part, original, adjacent, boxes, plan) in enumerate(plans):
         span = FiniteInterval(-.5, width - .5)
         if pixels is None:
@@ -306,11 +317,45 @@ def measure_guarded_source_protection(pixels, guarded, query, edges, raw, work, 
                  else right.original_normal_hull_px.maximum + guard)
         observed_minimum = min(box.top - .5 for box in boxes)
         observed_maximum = max(box.bottom - .5 for box in boxes)
+        witness_bounds.append(FiniteInterval(observed_minimum, observed_maximum))
         normal = FiniteInterval(max(original.minimum, min(lower, observed_minimum)),
                                 min(original.maximum, max(upper, observed_maximum)))
         photos.append(GuardedSourcePhoto(part.ordinal, original, normal, span, left, right, exterior))
+    # A verified face can identify the divider for a direct material check
+    # across from it. Contour reads never serve as new opposite faces.
+    reads = []
+    for ordinal, divider in enumerate(dividers, 1):
+        left_photo, right_photo = photos[ordinal-1:ordinal+1]
+        dark = left_photo.right_face is None
+        if dark == (right_photo.left_face is None):
+            continue
+        index = ordinal-1 if dark else ordinal
+        photo = photos[index]
+        span = photo.protected_trace_interval_px
+        aliases = divider.plan.left_ids if dark else divider.plan.right_ids
+        hull = _native_face_hull(aliases, dark, edges, raw, span)
+        if hull is None:
+            continue
+        previous = (None if replay is None or len(reads) >= len(replay.contour_reads)
+                    else replay.contour_reads[len(reads)])
+        normal = photo.protected_normal_interval_px
+        read = measure_guarded_contour(pixels, divider, ordinal, dark, parts[ordinal-1], parts[ordinal],
+            span, normal, hull, edges, raw, guarded.face_read.references, guard, SPEC.local_window_px(scale),
+            guarded.source_shape, work, replay=previous)
+        if read is None:
+            continue
+        reads.append(read)
+        if read.protected_limit_px is None:
+            continue
+        lo, hi = normal.minimum, normal.maximum
+        if dark:
+            hi = min(hi, max(witness_bounds[index].maximum, read.protected_limit_px))
+        else:
+            lo = max(lo, min(witness_bounds[index].minimum, read.protected_limit_px))
+        photos[index] = replace(photo, protected_normal_interval_px=FiniteInterval(lo, hi))
     result = GuardedSourceProtection(guarded.source_id, guarded.lane_id, query.query_id, guarded.width_axis,
-                                    guarded.source_shape, guarded.direction, guard, exact_rgb, cuts, tuple(photos))
+                                    guarded.source_shape, guarded.direction, guard, exact_rgb, cuts, tuple(photos),
+                                    tuple(reads))
     if replay is not None and replay != result:
         raise ValueError('guarded source protection changed its complete measured slots on replay')
     return result

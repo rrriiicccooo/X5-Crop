@@ -45,6 +45,7 @@ run reports an output error.
 X5 Crop writes TIFFs directly from the scan, aiming for about 3% on each side while preserving the full
 photo. Margins and pixel dimensions can vary between photos on the same strip. Where the edges are
 clear, the program can trim excess space on one side, including confirmed scanner background.
+Photos with two clear ends can keep narrower margins even if another photo needs more space.
 
 ```text
 x5_crop_output/

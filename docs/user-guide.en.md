@@ -844,6 +844,11 @@ TIFF directly from the original scan in one pass. **TIFFs from the same strip ca
 Extra space for one photo leaves the others free to use narrower margins. The margins along and across
 the strip can also differ. This applies to both horizontal and vertical scans.
 
+When some photos need extra room because their positions depend on film spacing, the program can
+still trim other photos whose two ends it can measure directly. If only one side of a gap is clear,
+it can follow the gap to check color and brightness changes on the other side. Once it confirms the
+edge, it trims excess space there without adding a wider border on the opposite side.
+
 X5 Crop allows room for deskew and pixel rounding while protecting the entire image and all four corners.
 When an edge is uncertain, the program can recheck both outer edges of the film at that photo.
 Margins may exceed 3% or be uneven near the end of a scan. Wider margins still allow automatic output
