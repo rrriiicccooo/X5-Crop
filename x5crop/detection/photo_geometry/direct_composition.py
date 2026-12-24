@@ -6,6 +6,7 @@ from itertools import groupby
 from ...domain import Box, EvidenceState, FiniteInterval, WorkspaceExtent
 from ...geometry.convex import ConvexPolygon, clip_convex_polygon_to_bounds
 from .model import BoundaryAxis
+from .native_terminal_balance import TerminalPair
 from .output_model import (
     CommonOutputFootprint, DirectUseBudgetAssessment, FootprintSaturationFact,
     common_window_basis, fixed_output_coverage, fixed_output_rectangle,
@@ -65,6 +66,7 @@ class DirectPhotoWindow:
     coverage: DirectUseBudgetAssessment
     member_budgets: tuple[DirectUseBudgetAssessment, ...]
     veto_position_basis: ConvexPolygon | None = None
+    terminal_pair: TerminalPair | None = None
 
     def expected_dimensions(self, cycle, target):
         """Reconstruct local limits without trusting the requested size or centre."""
@@ -136,7 +138,7 @@ def _basis(row):
 
 
 def _lane_centers(rows, widths):
-    """Use clear space between disjoint measured compartments when it exists."""
+    """Balance each disjoint compartment within its own source domain."""
     from .template_raster_axis_coverage import fixed_compartment_window_starts
 
     if not all(r.compartment_window is not None or (
@@ -247,6 +249,11 @@ def compose_selected(lanes):
     if len(lanes) == 1 and lanes[0].output_footprints:
         lane = lanes[0]
         target = lane.selected_placement
+        if lane.terminal_composition is not None:
+            if tuple(w.geometry_id for w in lane.terminal_composition.windows) != tuple(
+                    row.geometry_id for row in lane.output_footprints):
+                raise ValueError("end balance changed the selected photo identities")
+            return lane.terminal_composition
         if isinstance(target, (CommonHOutput, CommonPhaseOutput)):
             return target.composition
         return lane.placement_proposal.composition

@@ -8,13 +8,13 @@ from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.detection.photo_geometry.native_stock_raster_boundary import close_scanner_stock_barrier
 from x5crop.detection.photo_geometry.output_model import OutputBoundaryUse
 from x5crop.detection.photo_geometry.template_raster_axis_coverage import (
-    ScannerStockAxisInput, fixed_compartment_window_starts, plan_scanner_stock_axis_coverage, raster_long_window_starts,
+    ScannerStockAxisInput, fixed_compartment_window_starts, plan_scanner_stock_axis_coverage,
     raster_axis_coverage_bounds,
 )
 
 
 class RasterAxisCoverageContractTest(unittest.TestCase):
-    def test_common_fixed_width_prefers_clear_border_without_dropping_an_earlier_requirement(self):
+    def test_common_position_protects_each_interpretation_without_a_border_preference(self):
         from x5crop.detection.photo_geometry.template_raster_axis_coverage import RasterAxisCoverage, common_raster_starts
 
         limits = (FiniteInterval(11.5, 111.5), FiniteInterval(113.5, 213.5), FiniteInterval(232.5, 332.5))
@@ -28,9 +28,9 @@ class RasterAxisCoverageContractTest(unittest.TestCase):
 
                 head = plan(limits[1])
                 extended = plan(FiniteInterval(113.25, 214.))
-                # Centering the protected span alone would include the preceding photo.
+                # Only the union of this slot’s obligations constrains its optional border.
                 self.assertEqual(common_raster_starts((head, extended), 110., axis, direction)[1],
-                                 FiniteInterval(113., 113.25))
+                                 FiniteInterval(104., 113.25))
                 starts = common_raster_starts((head, extended), 120., axis, direction)
                 self.assertGreaterEqual(starts[1].minimum+120., 214.)
                 self.assertLessEqual(starts[1].maximum, 113.25)
@@ -127,11 +127,11 @@ class RasterAxisCoverageContractTest(unittest.TestCase):
             self.assertFalse(_raster_member_eligible(context, phase, width, native), name)
             setattr(item, name, old)
 
-    def test_full_width_window_reserves_one_pixel_cell_cut_for_both_neighbors(self):
+    def test_the_space_between_photos_is_not_an_exclusive_partition_of_borders(self):
         spans = (FiniteInterval(1.0, 40.0), FiniteInterval(68.0, 80.0))
         self.assertEqual(
-            raster_long_window_starts(spans, requested_width=60.0, source_length=145),
-            (FiniteInterval.exact(-0.5), FiniteInterval(59.5, 68.0)),
+            fixed_compartment_window_starts(spans, spans, (60., 60.), 145),
+            (FiniteInterval(-.5, 1.), FiniteInterval(20., 68.)),
         )
 
     def test_original_scene_reads_remain_chargeable_after_replay(self):
@@ -153,13 +153,15 @@ class RasterAxisCoverageContractTest(unittest.TestCase):
         member.work.guarded_coverage_work_units += 6 * 32
         receipt.verify_charge(member, divider)
 
-    def test_subpixel_gap_without_a_complete_pixel_cell_cannot_split_the_raster(self):
+    def test_subpixel_gap_does_not_restrict_optional_borders(self):
         spans = (FiniteInterval(20.0, 60.6), FiniteInterval(61.4, 90.0))
-        self.assertIsNone(raster_long_window_starts(spans, requested_width=55.0, source_length=140))
+        self.assertIsNotNone(fixed_compartment_window_starts(spans, spans, 55., 140))
 
-    def test_fitting_each_slot_without_the_other_does_not_prove_a_joint_output(self):
+    def test_separate_widths_preserve_both_original_photo_domains(self):
         spans = (FiniteInterval(16.0, 39.0), FiniteInterval(44.0, 72.0))
-        self.assertIsNone(raster_long_window_starts(spans, requested_width=50.0, source_length=100))
+        self.assertEqual(fixed_compartment_window_starts(spans, spans, (50., 48.), 100),
+                         (FiniteInterval(-.5, 16.), FiniteInterval(24., 44.)))
+        self.assertIsNone(fixed_compartment_window_starts(spans, (FiniteInterval(16., 45.), spans[1]), 50., 100))
 
     def test_complete_photo_protection_remains_independent_of_adjacent_windows(self):
         fit = SimpleNamespace(template=SimpleNamespace(count=2, direction=1))
@@ -183,7 +185,7 @@ class RasterAxisCoverageContractTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             ScannerStockAxisInput(measured, original, (4,))
         self.assertEqual(result.requested_long_start_intervals_px,
-                         (FiniteInterval(-.5, 1.), FiniteInterval(51., 55.)))
+                         (FiniteInterval(-.5, 5.), FiniteInterval(45., 55.)))
         self.assertEqual(result.required_long_intervals_px, original)
         shared = ScannerStockAxisInput(measured, original, (4, 6), ((1, FiniteInterval(52., 60.)),))
         both = plan_scanner_stock_axis_coverage(placement, phase, extent, shared)

@@ -31,7 +31,7 @@ class NativeCompartmentOutputProtection:
 
 @dataclass(frozen=True, slots=True)
 class NativeCompartmentFixedWindow:
-    """A fixed long-axis position bounded by adjacent measured photographs."""
+    """A fixed long-axis position within the source, protecting the entire photo."""
 
     long_start_px: FiniteInterval
 

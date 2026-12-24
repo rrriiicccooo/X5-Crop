@@ -685,6 +685,7 @@ def reconstruct_photo_geometry(
 
     # Both lanes must see the actual shared dimensions before either veto.
     joint_plan = None
+    terminal_plan = None
     if (len(plans) > 1 and shared_geometry is not None and all(plans)
             and all(w.fixed_size == shared_geometry.fixed_output_size for plan in plans for w in plan.windows)):
         from .direct_composition import compose_source
@@ -695,6 +696,13 @@ def reconstruct_photo_geometry(
             common_h_output, common_h_authority, common_phase_output, photo_frame_cross,
             photo_frame_output_attempt, global_size_recovery, complete, complete_live, member_count) = inputs
         target = common_phase_output or common_h_output or best
+        if (len(prepared) == 1 and common_phase_output is None and target is not None
+                and lane.phase_competition.status == PhaseFitStatus.RESOLVED and plan is not None):
+            from .native_terminal_balance import balance_registered_ends
+
+            balanced = balance_registered_ends(plan, tuple(physical_rows), lane)
+            if balanced is not plan:
+                terminal_plan = joint_plan = balanced
         target_outputs = (() if plan is None else plan.windows) if joint_plan is None else tuple(
             w for w in joint_plan.windows if w.lane_id == lane.lane.domain.lane_id)
         proof = primary_qualification.evidence
@@ -918,6 +926,7 @@ def reconstruct_photo_geometry(
                     () if content_assessment is None else content_assessment.facts
                 ),
                 preceding_content=None if content_assessment is None else content_assessment.preceding_content,
+                terminal_composition=terminal_plan if selected is not None else None,
                 work=TemplatePlacementWorkReceipt(
                     placement_evaluation_count=len(competition.placements),
                     boundary_evaluation_count=sum(

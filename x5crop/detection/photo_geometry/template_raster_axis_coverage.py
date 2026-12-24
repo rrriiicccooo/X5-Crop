@@ -151,34 +151,10 @@ def plan_raster_axis_coverage(placement: FormatPlacement, phase, source_extent: 
         extents.append(extent)
 
     ordered = tuple(extents) if direction > 0 else tuple(reversed(extents))
-    starts = raster_long_window_starts(ordered, size.width_for_span(max(x.width for x in ordered)), long_length)
+    starts = fixed_compartment_window_starts(ordered, ordered, size, long_length)
     if starts is None:
-        starts = fixed_compartment_window_starts(ordered, ordered, size, long_length)
-        if starts is None:
-            return None
+        return None
     return RasterAxisCoverage(source_extent, tuple(extents), starts if direction > 0 else starts[::-1])
-
-
-def raster_long_window_starts(ordered, requested_width, source_length):
-    """Reserve both neighbors through source pixel-cell boundaries."""
-    # One shared cut for both adjacent windows. Rounding independently
-    # around two different limits can include the same source pixel twice.
-    cuts = [-0.5]
-    for left, right in zip(ordered, ordered[1:]):
-        lower = math.ceil(max(left.maximum, cuts[-1] + requested_width) + 0.5) - 0.5
-        upper = math.floor(right.minimum + 0.5) - 0.5
-        if lower > upper:
-            return None
-        cuts.append(lower)
-    cuts.append(source_length - 0.5)
-    starts = []
-    for index, extent in enumerate(ordered):
-        lower = max(cuts[index], extent.maximum - requested_width)
-        upper = min(extent.minimum, cuts[index + 1] - requested_width)
-        if lower > upper:
-            return None
-        starts.append(FiniteInterval(lower, upper))
-    return tuple(starts)
 
 
 def scanner_stock_axis_input(outputs, photo_limits, width_axis, *, shared_contacts=()):
@@ -255,34 +231,20 @@ def fixed_compartment_window_starts(visible, protected, width, long_length):
             width = sizing[index] if isinstance(sizing, tuple) else sizing
         previous_end = -.5 if index == 0 else visible[index - 1].maximum
         next_start = source_maximum if index == len(visible) - 1 else visible[index + 1].minimum
-        left = previous_end if index == 0 else math.ceil(previous_end + 1.)
-        right = next_start if index == len(visible) - 1 else math.floor(next_start - 1.)
-        # For an exact fit the start is measured. A subtraction round trip
-        # can put the derived lower limit one ULP beyond that very start.
-        first = own.minimum if width == own.width else own.maximum - width
-        lower = max(left, first)
-        upper = min(own.minimum, right - width)
-        if lower <= upper:
-            starts.append(FiniteInterval(lower, upper))
-            continue
-        # Only the border may include a neighboring photo. Independent
-        # ownership must already separate the complete protected photos.
+        # Disjoint ownership is required. Optional borders have no vote.
         if not previous_end <= own.minimum <= own.maximum <= next_start:
             return None
+        first = own.minimum if width == own.width else own.maximum - width
         lower = max(-.5, first)
         upper = min(own.minimum, source_maximum - width)
         if lower > upper:
             return None
-        # When the clear span is too narrow, starting between its two
-        # limiting offsets keeps its entire usable span inside the crop.
-        near, far = sorted((left, right - width))
-        starts.append(FiniteInterval(max(lower, min(near, upper)),
-                                     max(lower, min(far, upper))))
+        starts.append(FiniteInterval(lower, upper))
     return tuple(starts)
 
 
 def common_raster_starts(plans, width, axis, direction):
-    """Prefer a clear border using the complete union and the newly measured common width."""
+    """Protect the complete union using the newly measured common width."""
     head = plans[0]
     extent, stock = head.source_extent, head.scanner_stock
     if (stock is None or direction not in (-1, 1)

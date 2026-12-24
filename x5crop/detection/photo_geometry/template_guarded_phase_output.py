@@ -2,8 +2,6 @@
 
 from dataclasses import dataclass, replace
 
-import math
-
 from ...domain import EvidenceState, FiniteInterval
 from ...run_local_identity import run_local_id
 from .native_compartment_output import NativeCompartmentFixedWindow, _cover_measured_intervals
@@ -91,10 +89,10 @@ class GuardedEnclosingPhaseOutput:
                 or (self.work_units, self.retained_bytes) != guarded_enclosing_bounds(slot_count, len(complete),
                     len({_placement_inputs(leaf.placement) for leaf in complete}))):
             raise ValueError('guarded enclosing phase output changed its complete protected member set')
-        for output, clear in zip(self.outputs, _clear_photo_intervals(self.coverage), strict=True):
+        for output, clear in zip(self.outputs, _source_intervals(self.coverage), strict=True):
             if output.compartment_window != NativeCompartmentFixedWindow.within_clear_bounds(
                     clear, output.width_axis, output.fixed_size, output.mandatory_source_footprint):
-                raise ValueError('shared fixed window changed its measured neighbour bounds')
+                raise ValueError('shared fixed window changed its source bounds')
             for leaf, native, budget in zip(leaves, output.members, output.member_budgets, strict=True):
                 expected = common_member_budget_assessment(leaf.placement, native,
                     output.requested_source_footprint, geometry_id=output.geometry_id)
@@ -161,15 +159,9 @@ def _rebind_leaf(previous, identity):
     return GuardedEnclosingPlacement(placement, outputs, budgets)
 
 
-def _clear_photo_intervals(coverage):
-    photos = coverage.photos
-    limits = []
-    for index in range(len(photos)):
-        first = -.5 if index == 0 else math.ceil(photos[index - 1].protected_normal_interval_px.maximum + 1.)
-        past = (coverage.source_shape[0] - .5 if index == len(photos) - 1 else
-                math.floor(photos[index + 1].protected_normal_interval_px.minimum - 1.))
-        limits.append(FiniteInterval(first, past) if first < past else None)
-    return limits[::coverage.direction]
+def _source_intervals(coverage):
+    """The source alone constrains optional space around an owned photo."""
+    return (FiniteInterval(-.5, coverage.source_shape[0]-.5),) * len(coverage.photos)
 
 
 def _build_guarded_enclosing_phase_output(lane, proof, coverage, *, remaining_work, remaining_bytes):
@@ -242,7 +234,7 @@ def _build_guarded_enclosing_phase_output(lane, proof, coverage, *, remaining_wo
             placement_member_indices=tuple(index for index, group in enumerate(groups) for _ in group.leaves))
         outputs = tuple(common_phase_output_footprint(placements, tuple(leaf.outputs[ordinal] for leaf in leaves),
                         source_size_proof=size, clear_long_bounds=clear)
-                        for ordinal, clear in enumerate(_clear_photo_intervals(coverage)))
+                        for ordinal, clear in enumerate(_source_intervals(coverage)))
         if any(not item.budget_supported or not item.source_authority_supported for item in outputs):
             return None
         return GuardedEnclosingPhaseOutput(coverage, tuple(groups), size, outputs, work, retained)

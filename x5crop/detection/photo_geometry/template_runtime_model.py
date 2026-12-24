@@ -1796,6 +1796,7 @@ class TemplateLaneReconstruction:
     native_member_review: NativeMemberReviewPortfolio | None = None
     fixed_window_center_review: FixedWindowCenterReview | None = None
     preceding_content: PrecedingContentSeparation | None = None
+    terminal_composition: SourceComposition | None = None
 
     @property
     def common_h_output(self) -> CommonHOutput | None:
@@ -2232,6 +2233,17 @@ class TemplateLaneReconstruction:
                 raise ValueError("every output footprint requires one direct-use assessment")
         elif self.direct_use_budget_assessments:
             raise ValueError("direct-use assessments require output footprints")
+        if self.terminal_composition is not None:
+            from .native_terminal_balance import balance_registered_ends
+
+            owner = (self.selected_placement if isinstance(self.selected_placement, CommonHOutput)
+                     else self.placement_proposal)
+            if (not self.output_footprints or self.selected_placement is common_phase
+                    or self.prepared.phase_competition.status != PhaseFitStatus.RESOLVED
+                    or not any(w.terminal_pair for w in self.terminal_composition.windows)
+                    or self.terminal_composition != balance_registered_ends(
+                        owner.composition, self.output_footprints, self.prepared)):
+                raise ValueError("terminal composition must reproduce the selected registered pair")
         nominal_fit = (
             None
             if self.selected_placement is None or self.selected_placement is common_phase

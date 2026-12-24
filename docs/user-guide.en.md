@@ -855,16 +855,18 @@ original edges when checking that the crop preserves the entire image.
 When two lanes share photo measurements, the program retains both lanes' full dimension constraints.
 Conflicting constraints keep the entire source in manual review.
 
-The program prefers positions that preserve the whole photo and keep neighboring photos out of the crop.
-When a continuous band of film base separates two photos across the full strip, X5 Crop checks the image
-on each side to reduce how much of a neighboring photo appears in the margin. If the band ends partway
+X5 Crop aims to keep the margins small and balance each pair of opposite sides. Near a scan end,
+it follows the angle of the divider to check both photos. When those edges are clear, it can trim
+the wider margin while holding the other side in place.
+When a continuous band of film base separates two photos, X5 Crop checks the image on each side.
+If the band ends partway
 across the strip, the program rechecks tilted edges over the visible film to reduce excess margins.
 Both crops keep any area that could belong to either photo. When X5 Crop estimates an edge from the
 width of other photos on the strip, it can check that estimate against a clear gap and the measured
 edge of the neighboring photo. This can reduce excess margins across the strip while keeping the
-entire gap and all image corners. When the scan establishes the extent
-of each photo and the gap is too narrow, the margin may include
-part of a neighboring photo. If a common crop size cannot protect every image, the entire scan goes to review.
+entire gap and all image corners. A margin may include part of a neighboring photo. X5 Crop does
+not widen the opposite margin to keep that area out. If any photo cannot be preserved in full,
+the entire scan goes to review.
 When the scan clearly shows both strip ends and the internal dividers, the program can check photo width
 using the first and last frames. Unresolved top or bottom edges or uncertain frame identity keep the entire scan in review.
 If only one side of a divider is clear, the program checks whether that edge connects to the photo side of the film

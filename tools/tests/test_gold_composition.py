@@ -113,6 +113,11 @@ class GoldCompositionTest(unittest.TestCase):
                                               photo_composition=rows)])
         json.dumps(summary, allow_nan=False)
         self.assertEqual(summary["measurable_photo_count"], 1)
+        self.assertAlmostEqual(summary["outside_photo_area_sum_px2"], 106**2 - 100**2)
+        self.assertAlmostEqual(summary["widest_side_mean_ratio"]["maximum"], .03)
+        self.assertAlmostEqual(summary["widest_side_endpoint_ratio"]["p90"], .03)
+        self.assertEqual(summary["tiff_imbalance_ratio"]["horizontal"]["p50"], 0.)
+        self.assertEqual(summary["tiff_imbalance_ratio"]["vertical"]["p50"], 0.)
         self.assertEqual(summary["neighbor_comparable_count"], 0)
         self.assertEqual(summary["unavailable_reasons"],
                          {"blank_exposure": 1, "non_direct_edges": 1, "source_truncated": 1})

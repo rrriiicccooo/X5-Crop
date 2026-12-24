@@ -2905,7 +2905,36 @@ def _validate_holder_fill_provenance(lane, production_lane, measurement, *, layo
         raise ValueError("holder fill does not reproduce selected W and source authority")
 
 
-def _replay_source_composition(geometry, phase_selections):
+def _replay_terminal_pairs(expected, rows, geometry, development):
+    from x5crop.detection.photo_geometry.direct_composition import DirectPhotoWindow
+    from x5crop.detection.photo_geometry.native_terminal_balance import balance_terminal_windows
+    from x5crop.detection.photo_geometry.template_model import SeparatorRelation
+
+    if len(geometry["lanes"]) != 1 or geometry["lanes"][0]["phase_status"] != PhaseFitStatus.RESOLVED.value:
+        raise ValueError("a terminal pair requires a single resolved sequence")
+    lane = geometry["lanes"][0]
+    windows = geometry["source_composition"]["windows"]
+    bands = tuple(_read_common_proof(b, SeparatorBandObservation) for b in lane["separator_bands"])
+    relations = tuple(_common_proof_reader(SeparatorRelation)(r)
+                      for r in lane["template_alignment"]["adjacency_relations"]
+                      if r.get("separator_band_observation_id") is not None)
+    scale = lane["source_scan_geometry"]["scale_authority"]["width_axis_px_per_mm"]["maximum"]
+
+    def get_pair(index, band):
+        pair = _read_common_proof(windows[index], DirectPhotoWindow).terminal_pair
+        if pair is not None and development is not None:
+            original = development["lanes"][0]["phase_input"]
+            edges = {e["observation_id"]: e for e in original["observations"]}
+            samples = {t["transition_id"]: t for m in original["sequence_measurement_sets"] for t in m["transitions"]}
+            if (any(typed_read_model(e) != edges.get(e.observation_id) for e in (pair.left, pair.right))
+                    or any(typed_read_model(s) != samples.get(s.transition_id) for s in pair.samples)):
+                raise ValueError("terminal pair does not reproduce its registered source traces")
+        return pair
+
+    return balance_terminal_windows(expected, rows, relations, bands, scale, get_pair)
+
+
+def _replay_source_composition(geometry, phase_selections, development=None):
     from x5crop.detection.photo_geometry.direct_composition import compose_source, inferred_cycle
 
     rows = []
@@ -2927,6 +2956,9 @@ def _replay_source_composition(geometry, phase_selections):
         else:
             rows.extend(_read_common_proof(o, OutputFootprint) for o in lane["output_footprints"])
     expected = phase_plan or compose_source(tuple(rows), cycle)
+    if expected is not None and phase_plan is None and any(
+            w.get("terminal_pair") is not None for w in (geometry.get("source_composition") or {}).get("windows", ())):
+        expected = _replay_terminal_pairs(expected, rows, geometry, development)
     if "source_composition" not in geometry or geometry["source_composition"] != typed_read_model(expected):
         raise ValueError("source composition does not reproduce the selected physical obligations")
     return expected
@@ -2948,7 +2980,7 @@ def _validate_finalization(
     review_copy = record["output"]["review_copy"]
     requested = finalization["frame_export_requested"]
     expected_tiff_validation = "header_validated" if output_files else "not_created"
-    composition = _replay_source_composition(geometry, phase_selections)
+    composition = _replay_source_composition(geometry, phase_selections, record.get("development"))
     if record["output"]["tiff_fidelity"].get("validation") != expected_tiff_validation:
         raise ValueError("TIFF validation fact is inconsistent")
     if resolved is None:

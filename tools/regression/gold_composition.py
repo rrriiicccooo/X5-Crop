@@ -173,6 +173,11 @@ def summarize_composition(records) -> dict:
     rows = [row for task in tasks for row in task["photo_composition"]]
     measured = [r for r in rows if r["unavailable_reason"] is None]
     neighbors = [r["neighbors"] for r in measured if r["neighbors"] is not None]
+    # Area alone can conceal a wide single edge. Map back to TIFF axes
+    # before comparing opposite sides, including reversed vertical strips.
+    by_side = [{s["tiff_side"]: s["mean_ratio"] for s in r["sides"].values()} for r in measured]
+    outside = [(1.-r["photo_area_fraction"]) * box.width * box.height for r in measured
+               for box in (Box(**r["final_box"]),)]
     return {
         "target_margin_ratio": TARGET,
         "exported_task_count": len(tasks),
@@ -184,6 +189,13 @@ def summarize_composition(records) -> dict:
         "area_equivalent_within_target_count": sum(r["area_equivalent_within_target"] for r in measured),
         "outside_target_reasons": dict(Counter(reason for r in measured for reason in r["outside_target_reasons"])),
         "photo_area_fraction": _distribution(r["photo_area_fraction"] for r in measured),
+        "outside_photo_area_px2": _distribution(outside),
+        "outside_photo_area_sum_px2": math.fsum(outside),
+        "widest_side_mean_ratio": _distribution(max(s.values()) for s in by_side),
+        "widest_side_endpoint_ratio": _distribution(max(s["maximum_ratio"] for s in r["sides"].values())
+                                                   for r in measured),
+        "tiff_imbalance_ratio": {key: _distribution(abs(s[a]-s[b]) for s in by_side)
+                                 for key, a, b in (("horizontal", "left", "right"), ("vertical", "top", "bottom"))},
         "area_equivalent_margin_ratio": _distribution(r["area_equivalent_margin_ratio"] for r in measured),
         "sides": {name: {"maximum_ratio": _distribution(r["sides"][name]["maximum_ratio"] for r in measured),
                          "within_target_count": sum(r["sides"][name]["within_target"] for r in measured)}

@@ -731,6 +731,10 @@ def _validate_fixed_size_outputs(
             if type(length) is not int or length <= 0:
                 raise ValueError(f"{sample_id} fixed_size target requires the measured source extent")
             minimum = SourceFixedOutputSize(source_geometry_id, width, height).raster_target(length)
+            if output.get("terminal_pair") is not None:
+                # The report replay has rejoined both measured faces and
+                # recomputed this exact single-axis reduction before scoring.
+                minimum = width, minimum[1]
         else:
             minimum = (width * factor, height * factor)
         if (not isinstance(joint, (tuple, list)) or len(joint) != 2
