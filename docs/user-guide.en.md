@@ -844,6 +844,9 @@ each TIFF directly from the original scan in one pass. When one direction needs 
 the other can use narrower margins where safe. This applies to both horizontal and vertical scans.
 Uncertain edges may require wider margins to preserve the full image. Near the end of a scan,
 opposite margins may be uneven.
+If an uncertain edge on one frame would widen the margins on the whole strip, X5 Crop can recheck
+both outer edges of the film at that frame. When all four corners of every photo remain protected,
+it can trim the margins across the strip without increasing the crop size along the strip.
 
 When two lanes share output dimensions, their complete established dimension constraints are retained.
 Conflicting constraints keep the entire source in manual review.

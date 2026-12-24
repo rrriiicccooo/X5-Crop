@@ -3478,7 +3478,7 @@ support span、独立区间中点或黄金坐标重新估计。所有 lane、slo
 保护跨度（各轴基准的 1.10 倍）。上限只限制可接纳的不确定性，不作默认尺寸或失败兜底。
 所需保护超过上限，或覆盖任一成员失败，均不得批准。禁止先生成宽边成片再读回重裁。
 
-报告 schema 430 中，原生与共同提案保留自己的测量、原始强制保护多边形和逐格包含检查。
+报告 schema 431 中，原生与共同提案保留自己的测量、原始强制保护多边形和逐格包含检查。
 `direct_composition.py` 从整源完整集合直接求 `source_composition`。每轴取全部格位和通道
 所需尺寸的最大值，同一组尺寸用于所有格。只有否决权的解释按相对独立中心的两侧最远距离
 计算所需跨度，不能用它来确定中心。共同高度解释中若中间一整格两端都依赖推算，还需容纳
@@ -3490,6 +3490,23 @@ support span、独立区间中点或黄金坐标重新估计。所有 lane、slo
 选择窗口时复用原有测量，按格、原保护顶点和存活成员遍历，不重新读像素、不重新求解排列，
 不增加候选名额。正式选择前对最终尺寸做内容否决，逐格重新核对整个保护包络及
 每个成员、真实源边、照片归属和内容；通过后由原 Gate 和原图采样路径一次写出。
+
+**按整源尺寸复核短轴外推**（报告 schema 431）。逐照片共同 H 的相位已闭合、各格原预算
+均通过、外缘资格核验没有读取或复用片材证据时，可用剩余额度复核决定整源高度的格。
+仅适用于所有格的保护都在源内、没有外框否决专用成员和分区定位限制的情况。按照片排列方向
+取整源所需长轴跨度 W（含推算格最小过片跨度）与最大短轴跨度 H。仅 H 超过短轴目标、
+WH 超过目标面积且两轴均未超过原可接纳跨度时启动。按短轴跨度从大到小、同宽按原序号核验。
+新的最宽格已测、另一格不足以改变共同尺寸、无独立锚点或余额不足时停止。并列最宽格须
+全部收紧才能一起采用。整源长轴尺寸不得增加，短轴尺寸须实际减小。
+
+复用该格完整长轴保护、原测线和已登记长边锚点，按第 8.1 节双侧片材规则读取原始 RGB，
+两侧都须连到共同的外部锚点。保留全部成员的角色、尺寸和联合状态，逐成员保护全部可行角点、
+原始测线、连续测量、粗细关联和已接续片材测线的完整区间，原测量两端各计半像素。
+仅可限制片材外侧的外推，长轴两端不动。原成员重建、共同高度、逐格余量与正式窗口继续逐项核验。
+测量或核验失败保留原保护。报告按实测顺序重放，失败读取也计费。
+每格原双侧读数另预付 `8192+1024S+256T` 次及一次该格完整共同输出工作，S 为各成员在该格的
+联合状态数之和，T 为上述原始和关联测线总数。额外峰值按一格完整成员存储公式及 `512S`
+字节计。两项写入读数计划的 `composition_work` 和 `composition_scratch_bytes`，仍受原整源上限约束。
 
 `width_axis` 与 `sequence_direction` 明确横竖布局及 START/END 归属。单份 native 输出先使用
 canonical frame 包围框中心，再把中心限制到能够包含全部可见 mandatory 的区间。
@@ -8947,6 +8964,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_carrier_color_extent.py` | 按同格实测片材及全部独立原色域核验目标全宽外部 |
 | `photo_geometry/native_exterior_cross_support.py` | 核验从已独立确认照片外侧贯通待测区的原 RGB 过渡，为保留解释的推断 BOTTOM 提供完整外侧界限 |
 | `photo_geometry/native_dark_carrier.py` | 同侧实测短边与暗背景上的连通片材、原峰接点、对侧连续响应及双侧保护范围 |
+| `photo_geometry/native_composition_extent.py` | 按整源限制高度复核双侧片材，保留每份解释的原始测线和角点，核验两轴成片尺寸 |
 | `photo_geometry/native_separator_face_extension.py`、`native_stock_partition.py` | 原分隔双面、同一片基到真实外缘的连接、片带终端及照片分区 |
 | `photo_geometry/native_terminal_stock_faces.py`、`native_contact_separator.py`、`native_contact_spectral_faces.py` | 真实末端片基的两面及原接触边的独立正宽分隔证据 |
 | `photo_geometry/native_terminal_exterior_prefix.py`、`native_scanner_stock_partition.py`、`native_stock_raster_boundary.py` | 真实扫描背景、原生片基分隔及各格可见范围的独立测量 |

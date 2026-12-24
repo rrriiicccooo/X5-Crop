@@ -979,6 +979,11 @@ def collect_registered_exterior_support(
         if read is not None:
             reads.append(read)
             applied.update(read.applied_frame_ordinals)
+    if not reads and not applied and outputs and all(o.budget_supported for o in outputs):
+        from .native_composition_extent import refine_common_height
+
+        reads, applied = refine_common_height(batch, placements, projections, frame_indices, outputs,
+            size_proof, maximum_visits, maximum_bytes - prior_live_bytes - retained, observe)
     stage = (ExteriorCrossStage(source_id, source_extent, maximum_visits, maximum_bytes, prior_live_bytes,
                                 tuple(reads), tuple(sorted(applied)), tuple(reused)) if reads or reused else None)
     return outputs, stage

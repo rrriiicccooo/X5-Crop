@@ -1391,14 +1391,14 @@ def _fixed_source_window(placement, frame, mandatory, source_extent, authority, 
     return requested, required, saturation
 
 
-def reprotect_with_carrier(placement, projection, original, carrier, *, limits=None):
+def reprotect_with_carrier(placement, projection, original, carrier, *, limits=None, retained=None):
     """Reuse original state protection when only the measured exterior bound changes."""
     _assert_selected_output(placement, original)
     if original.native_compartment_protection is not None:
         raise ValueError('carrier reprotection requires the original unbounded Frame footprint')
     frame = _frame(placement, original.envelope.lane_ordinal)
     mandatory = _carrier_protected_footprint(placement, frame, original.mandatory_source_footprint,
-                                              carrier, limits=limits)
+                                              carrier, limits=limits, retained=retained)
     return _rebuild_protected_window(placement, projection, frame, original, mandatory)
 
 
@@ -1521,7 +1521,7 @@ def _carrier_observed_aperture_limits(placement, frame, evidence, limits):
     return limits
 
 
-def _carrier_protected_footprint(placement, frame, original, evidence, *, limits=None):
+def _carrier_protected_footprint(placement, frame, original, evidence, *, limits=None, retained=None):
     """Bound visible protection while retaining the original fitted geometry."""
     by_axis = tuple(zip(*original, strict=True))
     width_index = 0 if placement.width_axis == BoundaryAxis.X else 1
@@ -1555,6 +1555,11 @@ def _carrier_protected_footprint(placement, frame, original, evidence, *, limits
             raise ValueError("carrier protection conflicts with the original photo placement or directly measured aperture")
     native_minimum = max(min(normals), limits.minimum)
     native_maximum = min(max(normals), limits.maximum)
+    if retained is not None:
+        native_minimum = min(native_minimum, retained.minimum)
+        native_maximum = max(native_maximum, retained.maximum)
+        if native_minimum < min(normals) or native_maximum > max(normals):
+            raise ValueError("carrier refinement cannot change the original measurement domain")
     if native_minimum >= native_maximum:
         raise ValueError("carrier protection must retain a complete visible photo")
     return convex_hull(tuple(

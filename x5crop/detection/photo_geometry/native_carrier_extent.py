@@ -38,8 +38,14 @@ class CarrierExteriorPlan:
     bottom: CarrierSidePlan
     measured_sides: tuple[BoundaryRole, ...] = (BoundaryRole.TOP, BoundaryRole.BOTTOM)
     body_trace_coordinates_px: tuple[int, ...] = ()
+    composition_work: int = 0
+    composition_scratch_bytes: int = 0
 
     def __post_init__(self):
+        if (any(type(x) is not int or x < 0 for x in (self.composition_work, self.composition_scratch_bytes))
+                or bool(self.composition_work) != bool(self.composition_scratch_bytes)
+                or self.composition_work and len(self.measured_sides) != 2):
+            raise ValueError('composition requires a registered two-sided carrier read')
         if self.measured_sides not in ((BoundaryRole.TOP,), (BoundaryRole.BOTTOM,),
                                        (BoundaryRole.TOP, BoundaryRole.BOTTOM)):
             raise ValueError('carrier plan requires an ordered measured side')
@@ -60,14 +66,16 @@ class CarrierExteriorPlan:
     def value_visit_bound(self):
         width = self.source_trace_interval[1] - self.source_trace_interval[0]
         cells = width // self.cell_size
-        return sum((160 * width + 4 * self.body_witness_width) * side.row_count + side.contour_work_limit(cells)
-                   for side in self.side_plans)
+        return self.composition_work + sum(
+            (160 * width + 4 * self.body_witness_width) * side.row_count + side.contour_work_limit(cells)
+            for side in self.side_plans)
 
     @property
     def temporary_byte_bound(self):
         width = self.source_trace_interval[1] - self.source_trace_interval[0]
         rows = tuple(side.row_count for side in self.side_plans)
-        return 88 * width * max(rows) + (2 * width + 2 * self.body_witness_width) * sum(rows) + 65536
+        return (88 * width * max(rows) + (2 * width + 2 * self.body_witness_width) * sum(rows)
+                + 65536 + self.composition_scratch_bytes)
 
 
 @dataclass(frozen=True, slots=True)

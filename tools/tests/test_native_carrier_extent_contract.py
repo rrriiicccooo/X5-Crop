@@ -74,6 +74,21 @@ class NativeCarrierExtentTest(unittest.TestCase):
         self.pixels[125:145, 99:] = (62000, 63000, 61000)
         self.assertIsNone(observe_carrier_extent(self.pixels, self.plan))
 
+    def test_composition_keeps_raw_contact_beyond_the_two_verified_carrier_limits(self):
+        from x5crop.detection.photo_geometry.template_output import _carrier_protected_footprint
+
+        carrier = observe_carrier_extent(self.pixels, self.plan)
+        frame = SimpleNamespace(canonical_source_polygon=((10., 48.), (85., 132.)))
+        cross = SimpleNamespace(boundary_use=OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR)
+        placement = SimpleNamespace(cross_fit=cross, width_axis=BoundaryAxis.X)
+        original = ((10., 5.), (85., 5.), (85., 175.), (10., 175.))
+        kept = _carrier_protected_footprint(placement, frame, original, carrier,
+                                           retained=FiniteInterval(15., 167.))
+        self.assertEqual(set(kept), {(x, y) for x in (10., 85.) for y in (15., 167.)})
+        with self.assertRaisesRegex(ValueError, 'original measurement domain'):
+            _carrier_protected_footprint(placement, frame, original, carrier,
+                                         retained=FiniteInterval(3., 172.))
+
     def test_one_verified_margin_preserves_the_opposite_source_limit(self):
         original = observe_carrier_extent(self.pixels, self.plan)
         single = replace(self.plan, measured_sides=(BoundaryRole.BOTTOM,))
