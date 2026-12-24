@@ -15,8 +15,9 @@ def _fixture(delta=5):
     placements = (first, translated_h(first, delta))
     common = common_phase_output_footprint(placements, tuple(native_output(p) for p in placements))
     window = typed_read_model(common)
+    picture = [[0., 20.], [360., 20.], [360., 250.], [0., 250.]]
     gold = {"sample_id": "current-scope", "count": 1, "format_id": "120-66",
-            "confirmed_geometry": _directional_geometry(deepcopy(window["required_source_footprint"]))}
+            "confirmed_geometry": _directional_geometry(picture)}
     scoped = {"scope_id": "current", "state": "supported", "common_outputs": [window],
               "common_failure": None}
     historical = {"scope_id": "historical", "state": "supported", "common_outputs": [deepcopy(window)],

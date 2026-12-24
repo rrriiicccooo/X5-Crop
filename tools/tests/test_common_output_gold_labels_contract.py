@@ -23,7 +23,8 @@ def _fixture(delta=5):
     if common.failure is not None:
         raise AssertionError(common.failure)
     common_record = typed_read_model(common)
-    polygon = common_record["output_footprints"][0]["required_source_footprint"]
+    # Synthetic picture coordinates independent of the padded proposal.
+    polygon = [[0., 20.], [360., 20.], [360., 250.], [0., 250.]]
     gold = {"sample_id": "common-plan", "count": 1, "format_id": "120-66",
             "confirmed_geometry": _directional_geometry(deepcopy(polygon))}
     lane = {"placement_proposal": typed_read_model(retained_proposal_fixture("native", generated=False)),
@@ -41,6 +42,15 @@ def _analysis(labels):
 
 
 class CommonOutputGoldLabelsContractTest(unittest.TestCase):
+    def test_original_member_window_cannot_cover_a_cut_in_the_delivered_photo(self):
+        gold, lane = _fixture()
+        original = lane["common_h_output"]["output_footprints"][0]["required_source_footprint"]
+        gold["confirmed_geometry"] = _directional_geometry(deepcopy(original))
+        label = _retained_placement_gold_labels(gold, lane)[-1]
+        self.assertEqual(label["budget_state"], "passed")
+        self.assertEqual(label["geometry_conformance"], "unsafe")
+        self.assertTrue(label["frame_diagnostics"][0]["inward_failure_sides"])
+
     def test_complete_common_window_has_its_own_safe_budget_label(self):
         gold, lane = _fixture()
         labels = _retained_placement_gold_labels(gold, lane)

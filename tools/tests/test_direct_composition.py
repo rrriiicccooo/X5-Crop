@@ -146,9 +146,11 @@ class DirectCompositionTest(unittest.TestCase):
 
     def test_lane_boundary_has_no_authority_to_clip_a_joint_window(self):
         a = photo(1, 20., 100., 50.)
-        a = replace(a, sampling_authority_box=Box(22, 0, 151, 200))
+        a = replace(a, sampling_authority_box=Box(20, 0, 151, 200))
         b = photo(2, 175., 109., 53.)
-        plan = compose_source((a, b))
+        self.assertTrue(compose_source((a, b)).supported)
+        # Only a real obligation of the first photo can cross the lane now.
+        plan = compose_source((a, b), guards=(WindowGuard(FiniteInterval(18., 122.)), WindowGuard()))
         self.assertFalse(plan.supported)
         self.assertTrue(any(not f.source_boundary for f in plan.windows[0].saturation_facts))
 

@@ -534,7 +534,7 @@ class IndependentCrossRunnerReviewContractTest(unittest.TestCase):
         runner = portfolio.reviews[-1]
         gold, lane = label_fixture._gold_fixture(label_fixture._source_review())
         output = typed_read_model(runner.proposal.output_footprints[0])
-        polygon = output['required_source_footprint']
+        polygon = output['envelope']['canonical_source_footprint']
         geometry = gold['confirmed_geometry']
         geometry['count'] = gold['count'] = 1
         gold['format_id'] = '135'

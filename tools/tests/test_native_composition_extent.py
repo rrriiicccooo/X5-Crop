@@ -76,10 +76,11 @@ class CompositionExtentTest(unittest.TestCase):
             self.assertEqual(self.refine([self.output(height, width)], []), ([], set()))
         self.assertFalse(self.calls)
         frames = [self.output(109., 73.)]
-        reads, applied = self.refine(frames, [self.output(105., 73.)])
+        measured = self.output(105., 73.)
+        reads, applied = self.refine(frames, [measured])
         self.assertEqual(len(reads), 1)
         self.assertEqual(applied, {1})
-        self.assertEqual(frames, [self.output(105., 73.)])
+        self.assertIs(frames[0], measured)
 
     def test_unchanged_competition_and_source_domains_required(self):
         frame = self.output(109)
