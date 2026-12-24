@@ -60,27 +60,26 @@ class CompositionExtentTest(unittest.TestCase):
             self.assertEqual(applied, {1, 2, 3})
             self.assertEqual(items, [changes[1], changes[0], changes[2]])
 
-    def test_tied_heights_no_partial_application_and_failed_read_remains_charged(self):
+    def test_tied_heights_have_independent_permissions_and_failed_reads_remain_charged(self):
         frames = [self.output(109), self.output(109), self.output(108)]
         before = frames.copy()
-        reads, applied = self.refine(frames, [self.output(105), None])
-        self.assertFalse(applied)
-        self.assertEqual(len(reads), 2)
-        self.assertEqual(frames, before)
+        measured = self.output(105)
+        reads, applied = self.refine(frames, [measured, None, None])
+        self.assertEqual(applied, {1})
+        self.assertEqual(len(reads), 3)
+        self.assertEqual(frames, [measured, *before[1:]])
         self.assertGreater(reads[0].plan.value_visit_bound, self.plan.value_visit_bound)
         self.assertGreater(reads[0].plan.temporary_byte_bound, self.plan.temporary_byte_bound)
 
-    def test_untouched_or_already_allocated_width_cannot_be_spent_again(self):
-        for height, width in ((105., 75.), (109., 70.), (111., 75.)):
+    def test_only_a_local_height_excess_within_authority_is_remeasured(self):
+        for height, width in ((100., 75.), (109., 78.), (111., 75.)):
             self.assertEqual(self.refine([self.output(height, width)], []), ([], set()))
         self.assertFalse(self.calls)
-        # A height reduction through the target would increase the long axis.
         frames = [self.output(109., 73.)]
-        before = frames.copy()
         reads, applied = self.refine(frames, [self.output(105., 73.)])
         self.assertEqual(len(reads), 1)
-        self.assertFalse(applied)
-        self.assertEqual(frames, before)
+        self.assertEqual(applied, {1})
+        self.assertEqual(frames, [self.output(105., 73.)])
 
     def test_unchanged_competition_and_source_domains_required(self):
         frame = self.output(109)

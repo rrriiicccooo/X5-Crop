@@ -272,7 +272,7 @@ def cover_optical_ordinal_output(placement, outputs, protection):
     covered = _cover_measured_intervals(placement, outputs, tuple((long, short) for long in protection.long_intervals))
     if not covered or not _optical_windows_clear(covered, protection):
         return ()
-    # The largest obligation on the strip may widen a different slot.
+    # Recheck the actual delivered windows, including the final compartment centres.
     from .direct_composition import compose_source
     return covered if _optical_windows_clear(compose_source(covered).windows, protection) else ()
 

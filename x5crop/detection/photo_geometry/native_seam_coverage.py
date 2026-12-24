@@ -71,8 +71,8 @@ def _single_sides(cells, gap, normal, guard, lo, hi):
                  and (box.bottom-.5 > hi if side else box.top-.5 < lo)]
         if not group:
             continue
-        local = gap.projected_extent(normal, min(b.left for _, b in group)-.5,
-                                      max(b.right for _, b in group)-.5)
+        local = gap.visible_extent(normal, min(b.left for _, b in group)-.5,
+                                   max(b.right for _, b in group)-.5)
         for j, box in group:
             if (box.top-.5-guard > max(local.maximum, contact.material_extent.maximum) if side
                     else box.bottom-.5+guard < min(local.minimum, contact.material_extent.minimum)):
@@ -96,7 +96,7 @@ def _coverage(scan, scene, partition, witnesses, gap, kernels):
             or not a.minimum <= gap.paired_bounds[0][0]-.5 < gap.paired_bounds[-1][0]+.5 <= a.maximum
             or gap.projected_extent(normal, -.5, normal-.5) != gap.shared):
         return None, {}
-    projected = gap.projected_extent(normal, a.minimum, a.maximum)
+    projected = gap.visible_extent(normal, a.minimum, a.maximum)
     lo, hi = projected.minimum, projected.maximum
     if gap.closing is not None:
         contact = gap.closing

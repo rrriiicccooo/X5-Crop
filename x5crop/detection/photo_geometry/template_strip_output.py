@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 
 from ...domain import EvidenceState, FiniteInterval
-from .model import BoundaryAxis, BoundaryRole
+from .model import BoundaryAxis, BoundaryRole, MINIMUM_INDEPENDENT_SUPPORT_REGIONS
 from .native_exterior_strip import ExteriorStripProtection
 from .native_profile_scan import ProfileScanProtection
 from .native_profile_surround import SurroundProtection
@@ -17,7 +17,7 @@ from .native_wall_contacts import divided_contacts, output_intervals
 from .native_seam_coverage import seam_sides
 from .output_model import OutputBoundaryUse
 from .template_cross_model import (
-    CrossFailureKind, CrossFitStatus, CrossHeightInferenceBasis, CrossLongitudinalProjectionFailureKind,
+    CrossEvidence, CrossFailureKind, CrossFitStatus, CrossHeightInferenceBasis, CrossLongitudinalProjectionFailureKind,
 )
 from .template_family_membership import MembershipState
 from .template_local_protection import (
@@ -244,6 +244,9 @@ def strip_work(history, context, scan):
         models = 128*roles*len(history) if not isinstance(scan, ExteriorStripProtection) else 0
         if isinstance(scan, TaperedScanProtection):
             models += 8192 + contacts + 512*roles*len(history) + 64*vertices + 32*roles*(scan.guard+16)
+            other = context.competition.runner_up
+            if other is not None:
+                models += 256*(roles+sum(len(b.trace_coordinates_px) for b in other.direct_bindings))
             # The connection producer already verified the joint physical
             # region. Visit its actual vertices and every localization tail.
             models += 16*dense + 128*sum(1+len(b.line_evidence.effective_physical_line_region.vertices)
@@ -815,6 +818,50 @@ def alternative_obligations(scan, placement, originals, context, *, intervals=()
     return tuple(row.mandatory_source_footprint for row in rows)
 
 
+def distant_cross_extrapolations(scan, context, alternate):
+    """Find whole windows outside the alternate pair's measured trace span.
+
+    The four connected borders provide a per-column exterior certificate for
+    every possible window. Only a remote extrapolation into that exterior is
+    eligible. Keep the full alternate projection for provenance and replay.
+    """
+    if (not isinstance(scan, TaperedScanProtection) or len(alternate) != len(scan.intervals)
+            or context is None or not context.local_refinements_closed):
+        return ()
+    pair = context.competition.runner_up
+    if (pair is None or not pair.direct_pair or pair.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+            or pair.conditional_family_ids or pair.measurement_scope_id is not None
+            or len(pair.direct_bindings) != 2
+            or {b.role for b in pair.direct_bindings} != {BoundaryRole.TOP, BoundaryRole.BOTTOM}):
+        return ()
+    spans = []
+    traces = []
+    for binding in pair.direct_bindings:
+        if (binding.evidence != CrossEvidence.DIRECT or not binding.role_authorized
+                or binding.independent_support_region_count < MINIMUM_INDEPENDENT_SUPPORT_REGIONS
+                or not binding.trace_coordinates_px or not binding.trace_position_intervals_px
+                or len(binding.trace_position_intervals_px) != len(binding.trace_coordinates_px)):
+            return ()
+        traces.extend(binding.trace_coordinates_px)
+        spans.extend((binding.full_interval_px, *binding.trace_position_intervals_px))
+    first, last = min(traces)-.5, max(traces)+.5
+    low, high = min(v.minimum for v in spans), max(v.maximum for v in spans)
+    axis = int(scan.width_axis == BoundaryAxis.Y)
+    guard = scan.guard
+    result = []
+    for i, (points, (_, y), (a, b)) in enumerate(zip(
+            alternate, scan.intervals, scan.column_ranges, strict=True), 1):
+        if (not points or not (last+guard < a-.5 or first-guard > b-.5)
+                or low-guard < y.minimum or high+guard > y.maximum
+                or any(not a-.5 <= p[axis] <= b-.5 for p in points)):
+            continue
+        start, stop = min(p[1-axis] for p in points), max(p[1-axis] for p in points)
+        if (-.5 <= start < y.maximum and y.minimum < stop <= scan.source_shape[1]-.5
+                and (start < y.minimum-guard or stop > y.maximum+guard)):
+            result.append(i)
+    return tuple(result)
+
+
 @dataclass(frozen=True, slots=True)
 class StripMemberProtection:
     scan: (StripScanProtection | ExteriorStripProtection | ProfileScanProtection | TailScanProtection
@@ -825,8 +872,15 @@ class StripMemberProtection:
     enclosing_mandatory: tuple[tuple[tuple[float, float], ...], ...] = ()
     local_coordinates: tuple[LocalCoordinateProof, ...] = ()
     transverse: FiniteInterval | None = None
+    distant_cross_ordinals: tuple[int, ...] = ()
 
     def __post_init__(self):
+        if self.distant_cross_ordinals and (
+                not isinstance(self.scan, TaperedScanProtection)
+                or self.distant_cross_ordinals != tuple(sorted(set(self.distant_cross_ordinals)))
+                or any(type(i) is not int or not 1 <= i <= len(self.scan.intervals)
+                       for i in self.distant_cross_ordinals)):
+            raise ValueError("remote alternate Cross requires the complete measured scanner windows")
         if self.transverse is not None and not isinstance(self.scan, ProjectedScanProtection):
             raise ValueError("only the closed projected scan registers all transverse peaks")
         if self.local_coordinates and (not isinstance(self.scan, TaperedScanProtection)
@@ -855,14 +909,21 @@ class StripMemberProtection:
                            for x, cell in zip(self.original_lengths, self.scan.chambers, strict=True))):
                 return ()
             return tuple((x, self.transverse) for x in self.original_lengths)
+        distant = frozenset(self.distant_cross_ordinals)
         for (x, y), history, points in zip(output_intervals(self.scan), self.original_lengths,
                                           obligations, strict=True):
             if not points or not history.minimum <= x.minimum < x.maximum <= history.maximum:
                 return ()
             long = [p[axis] for p in points]
             short = [p[1-axis] for p in points]
+            low, high = min(short), max(short)
+            if len(result)+1 in distant:
+                # The entire scanner band and a further local half-kernel
+                # stay protected. The primary polygon is added unmodified.
+                low = max(low, y.minimum-self.scan.guard)
+                high = min(high, y.maximum+self.scan.guard)
             result.append((FiniteInterval(min(history.minimum, min(long)), max(history.maximum, max(long))),
-                           FiniteInterval(min(y.minimum, min(short)), max(y.maximum, max(short)))))
+                           FiniteInterval(min(y.minimum, low), max(y.maximum, high))))
         if isinstance(self.scan, SurroundProtection) and any(
                 x.minimum < d.minimum or x.maximum > d.maximum
                 for (x, _), d in zip(result, self.scan.domains, strict=True)):

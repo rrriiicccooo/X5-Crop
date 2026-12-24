@@ -10,7 +10,7 @@ from .direct_composition import SourceComposition, WindowGuard, compose_source, 
 from .model import BoundaryAxis
 from ...run_local_identity import run_local_id
 from ..gate_checks import DetectionFailureFact, GateGap, failure_fact
-from .output_model import CommonOutputFootprint, OutputFootprint
+from .output_model import CommonOutputFootprint, OutputFootprint, visible_mandatory_footprint
 from .template_output import (
     common_direct_use_budget_assessment,
     common_h_output_footprint,
@@ -345,6 +345,29 @@ def _validate_plan_against_originals(
         raise ValueError("fixed-window center Review metadata changed its source input")
 
 
+def _interior_reference(output, pitch, left, right):
+    """Show one possible transport step when neither photo edge was measured.
+
+    Two measured neighbours bound the unassigned gap instead. This is
+    local Review context only. Neither the pitch nor a gap locates a face.
+    """
+    if left is not None and right is not None:
+        length = max(right.minimum-left.maximum, left.minimum-right.maximum)
+    else:
+        length = pitch.maximum
+    extent = output.source_extent
+    axis = int(output.width_axis == BoundaryAxis.Y)
+    source_length = (extent.width, extent.height)[axis]
+    length = min(length, output.fixed_size.maximum_width_px, source_length)
+    visible = visible_mandatory_footprint(output.mandatory_source_footprint, extent)
+    positions = [p[axis] for p in visible]
+    low, high = min(positions), max(positions)
+    if length <= high-low:
+        return None
+    start = max(-.5, min((low+high-length)/2, source_length-.5-length))
+    return FiniteInterval(start, start+length)
+
+
 @dataclass(frozen=True)
 class FixedWindowCenterReview:
     """One complete centered-window proposal retained for Review only."""
@@ -454,12 +477,10 @@ class FixedWindowCenterReview:
                     length = FiniteInterval(min(a.minimum, b.minimum), max(a.maximum, b.maximum))
                 elif 0 < i < plan.frame_count-1:
                     left, right = bindings[2*i-1], bindings[2*i+2]
-                    if anchored(left) and anchored(right):
-                        # Neither gap belongs to the inferred photo. Show as
-                        # much of the unassigned space as the Review permits.
-                        a, b = left.full_position_interval_px, right.full_position_interval_px
-                        gap = max(b.minimum-a.maximum, a.minimum-b.maximum)
-                        reserve = max(reserve, min(gap, self.output_footprints[i].fixed_size.maximum_width_px))
+                    length = _interior_reference(
+                        self.output_footprints[i], parent.sequence_fit.template.pitch_px,
+                        left.full_position_interval_px if anchored(left) else None,
+                        right.full_position_interval_px if anchored(right) else None)
             guards.append(WindowGuard(length, self.cross_hints[i] if self.cross_hints else None))
         object.__setattr__(self, "composition", compose_source(self.output_footprints,
             reserve, guards=guards))

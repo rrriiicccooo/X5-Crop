@@ -45,6 +45,7 @@ class TaperedGap:
     line_bounds: tuple[tuple[float, FiniteInterval], ...]
     shared: FiniteInterval
     closing: ClosingStockContact | None = None
+    joint_output_bounds: tuple[tuple[float, FiniteInterval], ...] = ()
 
     def __post_init__(self):
         if (self.closing is not None and (len(self.closing.reference.windows) != len(self.cores)
@@ -64,6 +65,11 @@ class TaperedGap:
                 or any(not self.shared.minimum <= b.minimum < b.maximum <= self.shared.maximum
                        for _, b in self.paired_bounds)):
             raise ValueError("partial separation requires ordered signed measurements and a shared envelope")
+        if self.joint_output_bounds and (
+                len(self.joint_output_bounds) != len(self.line_bounds)
+                or any(t != u or not a.minimum <= b.minimum <= b.maximum <= a.maximum
+                       for (t, a), (u, b) in zip(self.line_bounds, self.joint_output_bounds, strict=True))):
+            raise ValueError("joint output projection changed the measured seam domain")
 
     @property
     def span_count(self):
@@ -79,6 +85,10 @@ class TaperedGap:
 
     def projected_extent(self, transverse, first, last):
         return _gap_extent(self.paired_bounds, self.line_bounds, transverse, self.closing, first, last)
+
+    def visible_extent(self, transverse, first, last):
+        return _gap_extent(self.paired_bounds, self.joint_output_bounds or self.line_bounds,
+                           transverse, self.closing, first, last)
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,7 +307,7 @@ def _registered_rays(shape, query, records, edges, raw, work):
     return tuple(result) if len({spatial_support_region_index(traces, t) for t in common}) >= 2 else ()
 
 
-def _original_bounds(records, edges, raw, domain):
+def _original_bounds(records, edges, raw, domain, *, independent=None):
     """Also protect unpaired peaks and the entire marginal and joint line families."""
     spans = []
     for b in records:
@@ -305,12 +315,47 @@ def _original_bounds(records, edges, raw, domain):
             edge = edges[key]
             spans.extend(raw[k].physical_position_interval_px for k in edge.transition_ids
                          if domain.contains(raw[k].trace_coordinate_px))
+            angle = edge.full_direction_interval_degrees
+            if independent is not None and key in independent:
+                # Preserve every original direction at the fitted positions,
+                # plus every joint vertex at its own offset and slope.
+                spans.append(native_sequence_projection(edge.fit_position_interval_px, angle,
+                    edge.reference_trace_px, edge.physical_line_region, domain))
+                angle = independent[key]
             for p in (edge.full_position_interval_px, edge.effective_full_position_interval_px,
                       edge.position_protection_interval_px):
                 if p is not None:
-                    spans.append(native_sequence_projection(p, edge.full_direction_interval_degrees,
+                    spans.append(native_sequence_projection(p, angle,
                                                            edge.reference_trace_px, edge.physical_line_region, domain))
     return FiniteInterval(min(s.minimum for s in spans), max(s.maximum for s in spans))
+
+
+def _joint_output_bounds(records, edges, raw, original, query, work, live, sites):
+    """Preserve registration. Only an independently verified visible strip can consume this projection."""
+    from .sequence_direction_measurement import independent_residual_direction
+
+    keys = tuple(k for b in records for k in (b.left_edge_observation_id, b.right_edge_observation_id))
+    if any(edges[k].position_protection_interval_px is None for k in keys):
+        return ()
+    count = sum(len(edges[k].transition_ids)**2 for k in keys)
+    retain = 4096 + 512*len(original)
+    visits = 8192 + 512*(sites*len(original) + count)
+    if not work.reserve(Stage.STOCK_STRIP_PROFILE, visits, live+retain+32768+2048*sites, retain=retain):
+        return ()
+    independent = {}
+    for k in keys:
+        edge = edges[k]
+        angle = independent_residual_direction(edge, raw, query.boundary_axis_scale_px_per_mm.maximum)
+        if angle != edge.full_direction_interval_degrees:
+            independent[k] = angle
+    if not independent:
+        return ()
+    measured = tuple((t, _original_bounds(records, edges, raw, FiniteInterval.exact(t),
+                                          independent=independent)) for t, _ in original)
+    if any(not a.minimum <= b.minimum <= b.maximum <= a.maximum
+           for (_, a), (_, b) in zip(original, measured, strict=True)):
+        return ()
+    return measured if measured != original else ()
 
 
 def measure_tapered_gap(source, shape, query, template, runs, windows, stock, bands, edges, raw,
@@ -389,8 +434,9 @@ def measure_tapered_gap(source, shape, query, template, runs, windows, stock, ba
     shared = _gap_extent(bounds, original, shape[1], closing)
     if not start < shared.minimum < shared.maximum < stop or shared.maximum-shared.minimum > maximum_gap:
         return None
+    joint = _joint_output_bounds(records, edges, raw, original, query, work, live, sites)
     return TaperedGap(ordinal, cores, tuple(b.observation_id for b in records), _rgb_bytes(values), bounds,
-                      original, shared, closing)
+                      original, shared, closing, joint)
 
 
 def split_tapered_interval(geometry, gap, cells, transverse, work):

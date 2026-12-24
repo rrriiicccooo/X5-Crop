@@ -500,13 +500,15 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
         if strip_protection is not None:
             from .template_strip_output import (
                 InteriorFieldProtection, enclosing_obligations, measured_strip_windows, strip_original_placement, strip_supports,
-                alternative_obligations, covered_strip_rows, strip_prior_supported,
+                alternative_obligations, covered_strip_rows, distant_cross_extrapolations, strip_prior_supported,
             )
             from .template_output import template_direct_use_budget_assessment
 
             scan = strip_protection.scan
             original = None if placement is None else strip_original_placement(scan, placement, cross_context)
             if (placement is None or source_reconciliation is not None or not optical_original_outputs
+                    or strip_protection.distant_cross_ordinals != distant_cross_extrapolations(
+                        scan, cross_context, strip_protection.alternate_mandatory)
                     or shared and strip_protection.alternate_mandatory != alternative_obligations(
                         scan, original, optical_original_outputs, cross_context)
                     or isinstance(scan, InteriorFieldProtection) and strip_protection.alternate_mandatory != tuple(

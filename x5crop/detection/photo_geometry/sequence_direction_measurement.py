@@ -21,6 +21,7 @@ from .model import (
 )
 from .observation_types import ProfileRun
 from .robust_line_fit import (
+    LINE_REGION_ARITHMETIC_EPSILON_PX,
     TransitionLineFit,
     fit_transition_line,
     physical_line_region,
@@ -299,6 +300,55 @@ def _direction_from_fit(
             max(full.maximum, physical_full.maximum),
         )
     return canonical, fit, full
+
+
+def independent_residual_direction(edge, raw, scale):
+    """Keep the independent angular error, excluding only a reconstructed joint slope marginal.
+
+    Used after registration. No new fit, selection or clipping of a physical line.
+    An extra observation or an unexplained directional tail keeps the original box.
+    """
+    full = edge.full_direction_interval_degrees
+    guard = edge.position_protection_interval_px
+    if (guard is None or full is None or edge.physical_line_region is None
+            or edge.canonical_direction_degrees is None or edge.fit_direction_interval_degrees is None
+            or edge.native_broad_supports or edge.sequence_connection_constraint is not None):
+        return full
+    spec = PHOTO_BOUNDARY_MEASUREMENT_SPEC
+    samples = tuple(raw[k] for k in edge.transition_ids)
+    traces = tuple(p.trace_coordinate_px for p in samples)
+    if traces != edge.trace_coordinates_px or len(traces) < 2 or min(traces) == max(traces):
+        return full
+    limit = math.tan(math.radians(spec.maximum_measurable_line_angle_degrees))
+    reference = edge.reference_trace_px
+    region = physical_line_region(tuple((float(t), p.physical_position_interval_px)
+                                        for t, p in zip(traces, samples, strict=True)), limit, reference)
+    if region != edge.physical_line_region:
+        return full
+    slopes = physical_slope_interval(tuple(TransitionPoint(p, float(p.trace_coordinate_px), float(p.coordinate_px))
+                                           for p in samples), limit)
+    if slopes is None:
+        return full
+    # Retain the entire original endpoint error on top of the full position
+    # uncertainty. The second bound uses the original symmetric position
+    # protection, before the physical line region was included in that axis.
+    position = edge.canonical_position_px
+    slope = -math.tan(math.radians(edge.canonical_direction_degrees))
+    measured = max(abs(p.coordinate_px - position - slope*(p.trace_coordinate_px-reference))
+                   + p.localization_interval_px.width/2 for p in samples)
+    stored = max(position-guard.minimum, guard.maximum-position) - spec.line_connection_allowance_px(scale)
+    error = max(measured, stored) + LINE_REGION_ARITHMETIC_EPSILON_PX
+    delta = spec.angle_endpoint_uncertainty_multiplier * error / (max(traces)-min(traces))
+    fit = edge.fit_direction_interval_degrees
+    low = min(fit.minimum, math.degrees(math.atan(-(slope+delta))))
+    high = max(fit.maximum, math.degrees(math.atan(-(slope-delta))))
+    # Each endpoint must be exactly the slope produced by the original
+    # physical constraints. An independent residual may still control it.
+    if full.minimum != math.degrees(math.atan(-slopes.maximum)) or low <= full.minimum:
+        low = full.minimum
+    if full.maximum != math.degrees(math.atan(-slopes.minimum)) or high >= full.maximum:
+        high = full.maximum
+    return FiniteInterval(low, high)
 
 
 def sequence_run_line_measurement(

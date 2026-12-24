@@ -6,6 +6,7 @@ import math
 
 from ...domain import FiniteInterval, PositiveInterval
 from ...formats import FramePhysicalSpec, OUTPUT_PROTECTION_SPEC
+from ...geometry.affine import MAXIMUM_CLEANUP_ANGLE_DEGREES, MAXIMUM_CLEANUP_ENDPOINT_DISPLACEMENT_PX
 from .joint_axis_geometry import JointAxisGeometry
 from .physical_identity import physical_fact_id
 from ..evidence.scan_canvas import CanvasAxisScaleIntervals
@@ -49,21 +50,35 @@ class SourceFixedOutputSize:
     def height_for_span(self, span: float) -> float:
         return min(self.maximum_height_px, max(self.output_height_px, span))
 
-    def composition_dimensions(self, required_width: float, required_height: float) -> tuple[float, float]:
-        """Keep target area when one axis needs extra protection and the other has slack.
+    def raster_target(self, source_length: int) -> tuple[float, float]:
+        """Fit the nominal aspect ratio inside the final integer-pixel target.
 
-        A physical obligation always wins. If an axis exceeds the admitted
-        span, keep a failed proposal at the bound without spending any slack.
+        A rotated span is bounded by its length plus sin(angle) times the
+        other dimension. Outward rounding occupies at most ceil(span)+1
+        cells, independent of subpixel phase. Only optional space is spent.
         """
-        width = self.width_for_span(required_width)
-        height = self.height_for_span(required_height)
+        angle = min(math.radians(MAXIMUM_CLEANUP_ANGLE_DEGREES),
+                    math.atan(MAXIMUM_CLEANUP_ENDPOINT_DISPLACEMENT_PX / source_length))
+        sine = math.sin(angle)
+        w, h = self.output_width_px, self.output_height_px
+        scale = max(1. / (1. + 2. * self.margin_ratio_per_side),
+                    min((math.floor(w)-1)/(w+sine*h), (math.floor(h)-1)/(h+sine*w)))
+        return w*scale, h*scale
+
+    def composition_dimensions(self, required_width, required_height, target):
+        """Keep each photo's full protection, failing coverage above the original limits."""
+        width = min(self.maximum_width_px, max(target[0], required_width))
+        height = min(self.maximum_height_px, max(target[1], required_height))
         if width < required_width or height < required_height:
             return width, height
+        # An unavoidable excess can consume optional space on the other
+        # axis of this photo only. Never spend the raster allowance twice.
         area = self.output_width_px * self.output_height_px
-        if width > self.output_width_px and height == self.output_height_px:
-            height = max(required_height, area / width)
-        elif height > self.output_height_px and width == self.output_width_px:
-            width = max(required_width, area / height)
+        if width * height > area:
+            if width == target[0]:
+                width = max(required_width, area / height)
+            elif height == target[1]:
+                height = max(required_height, area / width)
         return width, height
 
 

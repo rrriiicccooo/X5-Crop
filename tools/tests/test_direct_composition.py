@@ -1,4 +1,4 @@
-"""The delivered size is solved once from the complete physical set."""
+"""One physical calibration, with independent protection for each delivered photo."""
 
 from dataclasses import replace
 from types import SimpleNamespace
@@ -25,29 +25,59 @@ def photo(index, x, w, h):
 
 
 class DirectCompositionTest(unittest.TestCase):
-    def test_independent_axes_share_the_largest_required_span(self):
+    def test_maxima_from_different_photos_do_not_combine_into_a_larger_crop(self):
         a = photo(1, 20., 108., 50.)
         b = photo(2, 175., 100., 54.)
         plan = compose_source((a, b))
         self.assertTrue(plan.supported)
         self.assertEqual((plan.width_px, plan.height_px), (108., 54.))
+        target = a.fixed_size.raster_target(400)
+        self.assertEqual([w.joint_spans_px for w in plan.windows], [(108., target[1]), (target[0], 54.)])
         for window, original in zip(plan.windows, (a, b), strict=True):
-            self.assertEqual(window.joint_spans_px, (108., 54.))
+            self.assertEqual(window.joint_spans_px, window.expected_dimensions(0., target))
+            self.assertEqual(window.joint_spans_px, compose_source((original,)).windows[0].joint_spans_px)
             self.assertEqual(window.mandatory_source_footprint, original.mandatory_source_footprint)
             self.assertEqual(window.member_budgets, (window.coverage,))
             x, y = zip(*window.required_source_footprint)
-            self.assertEqual((max(x)-min(x), max(y)-min(y)), (108., 54.))
+            self.assertAlmostEqual(max(x)-min(x), window.joint_spans_px[0])
+            self.assertAlmostEqual(max(y)-min(y), window.joint_spans_px[1])
+        with self.assertRaisesRegex(ValueError, "physical calibrations"):
+            compose_source((a, replace(b, fixed_size=replace(b.fixed_size, source_geometry_id="other"))))
+
+    def test_final_raster_target_covers_rotation_and_outward_rounding_in_both_orientations(self):
+        from x5crop.geometry.affine import AffineCoordinateTransform, MAXIMUM_CLEANUP_ANGLE_DEGREES
+        from x5crop.geometry.convex import mapped_half_open_box
+
+        size = SourceFixedOutputSize("strip", 2823.25, 1910.7)
+        target = size.raster_target(16000)
+        self.assertAlmostEqual(target[0]/target[1], size.frame_width_px/size.frame_height_px)
+        self.assertGreater(size.raster_target(40000)[0], target[0])
+        for order in (1, -1):
+            for angle in (-MAXIMUM_CLEANUP_ANGLE_DEGREES, 0., MAXIMUM_CLEANUP_ANGLE_DEGREES):
+                rotation = AffineCoordinateTransform.expanded_rotation(*(16000, 4500)[::order], angle)
+                for phase in (.001, .499, .501, .999):
+                    polygon = rectangle(100.+phase, 200.-phase, *target[::order])
+                    box = mapped_half_open_box(polygon, rotation.map_point)
+                    w, h = (box.right-box.left, box.bottom-box.top)[::order]
+                    self.assertLessEqual(w, size.output_width_px)
+                    self.assertLessEqual(h, size.output_height_px)
+
+    def test_a_wider_photo_does_not_discharge_another_transport_obligation(self):
+        plan = compose_source((photo(1, 20., 109., 50.), photo(2, 175., 100., 54.)), cycle=107.)
+        self.assertTrue(plan.supported)
+        self.assertEqual([w.joint_spans_px[0] for w in plan.windows], [109., 107.])
+        self.assertFalse(replace(plan, inferred_cycle_px=108.).supported)
 
     def test_target_is_direct_and_one_excess_axis_cannot_be_offset_by_another(self):
         plan = compose_source((photo(1, 20., 100., 50.),))
-        self.assertEqual((plan.width_px, plan.height_px), (106., 53.))
+        self.assertEqual((plan.width_px, plan.height_px), plan.windows[0].fixed_size.raster_target(400))
         self.assertFalse(compose_source((photo(1, 20., 111., 40.),)).supported)
         self.assertFalse(compose_source((photo(1, 20., 100., 50.),), cycle=111.).supported)
 
     def test_spare_space_can_move_between_axes_but_never_spends_mandatory(self):
-        plan = compose_source((photo(1, 20., 100., 54.),))
+        plan = compose_source((photo(1, 20., 100., 55.),))
         self.assertAlmostEqual(plan.width_px * plan.height_px, 106.*53.)
-        self.assertEqual(plan.height_px, 54.)
+        self.assertEqual(plan.height_px, 55.)
         self.assertLess(plan.width_px, 106.)
         self.assertTrue(plan.supported)
         tight = compose_source((photo(1, 20., 105., 54.),))
@@ -61,6 +91,19 @@ class DirectCompositionTest(unittest.TestCase):
                                         preferred_center=(45., 180.))
         x, y = zip(*window)
         self.assertEqual((max(x)-min(x), min(y), max(y)), (53., 93.5, 199.5))
+
+    def test_interior_review_uses_local_unassigned_span_or_a_single_transport_step(self):
+        from x5crop.detection.photo_geometry.fixed_window_center_review import _interior_reference
+
+        row = photo(1, 20., 100., 50.)
+        pitch = FiniteInterval(101., 108.)
+        left, right = FiniteInterval(10., 17.), FiniteInterval(122., 125.)
+        self.assertEqual(_interior_reference(row, pitch, left, None), FiniteInterval(16., 124.))
+        for a, b in ((left, right), (right, left)):
+            self.assertEqual(_interior_reference(row, pitch, a, b), FiniteInterval(17.5, 122.5))
+        self.assertIsNone(_interior_reference(row, pitch, left, left))
+        end = photo(2, 299., 100., 50.)
+        self.assertEqual(_interior_reference(end, pitch, None, None), FiniteInterval(291.5, 399.5))
 
     def test_tight_face_never_rounds_inwards(self):
         low, high = 1965.8072188330948, 4614.5
@@ -87,7 +130,9 @@ class DirectCompositionTest(unittest.TestCase):
         balanced = replace(row, balanced_review_width=True, requested_source_footprint=window,
                            required_source_footprint=window)
         solved, = compose_source((balanced,)).windows
-        self.assertEqual(solved.required_source_footprint, window)
+        xs = [x for x, _ in solved.required_source_footprint]
+        self.assertAlmostEqual((min(xs)+max(xs))/2., 70.)
+        self.assertLess(max(xs)-min(xs), 106.)
 
     def test_optical_clearance_applies_to_the_wider_delivered_window(self):
         from x5crop.detection.photo_geometry.native_compartment_output import _optical_windows_clear
@@ -101,7 +146,7 @@ class DirectCompositionTest(unittest.TestCase):
 
     def test_lane_boundary_has_no_authority_to_clip_a_joint_window(self):
         a = photo(1, 20., 100., 50.)
-        a = replace(a, sampling_authority_box=Box(20, 0, 151, 200))
+        a = replace(a, sampling_authority_box=Box(22, 0, 151, 200))
         b = photo(2, 175., 109., 53.)
         plan = compose_source((a, b))
         self.assertFalse(plan.supported)

@@ -42,6 +42,9 @@ run reports an output error.
 
 ## Read the result
 
+X5 Crop writes TIFFs directly from the scan, aiming for about 3% on each side while preserving the full
+photo. Margins and pixel dimensions can vary between photos on the same strip.
+
 ```text
 x5_crop_output/
   source_name_01.tif

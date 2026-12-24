@@ -688,13 +688,13 @@ coverage and background texture within each photo's actual extent. A short photo
 inside a long scan. Every photo and its full uncertainty must pass; missing boundaries or unresolved competing
 interpretations still require manual review.
 When photo order and longitudinal boundaries have independent evidence, the program can also measure top/bottom
-boundaries for each photo, retain every complete interpretation, and protect them with one fixed box per photo using
-the source-wide size. Shared dimensions preserve the full measured range and avoid size shifts caused by repeated
+boundaries for each photo, retain every complete interpretation, and choose a crop that protects them all for that
+photo. Shared measurements preserve the full measured range and avoid size shifts caused by repeated
 representations of the same geometry. Independent pairs from complete photos may establish the source-wide height;
 partial boundaries
 still require independent position and height evidence. Official TIFFs require every photo, competing member,
 protection budget, and source-wide safety check to pass.
-Complete boundary pairs from unambiguous photos may independently establish the common crop size. Direct-boundary
+Complete boundary pairs from unambiguous photos may independently establish the common photo dimensions. Direct-boundary
 and enclosing-support interpretations of every other photo remain intact, including their full measurement uncertainty.
 Each interpretation must fit the same fixed window; insufficient space or any failed safety check still requires review.
 When independent complete-photo boundary pairs establish the size, the program may also retain one measured-size
@@ -705,7 +705,7 @@ to support this whole-scan Review proposal. The unresolved evidence remains visi
 If a new common plan still needs review, the independent Review proposal may remain available alongside it.
 The report shows each plan's protection and remaining margin separately.
 A common plan with complete independent safety evidence can also use independent photo boundary pairs to establish
-one size. All original interpretations and protection remain; TIFF output requires every slot budget, content check,
+the photo dimensions. All original interpretations and protection remain. TIFF output requires every slot budget, content check,
 and source-wide safety check to pass.
 When photo extents have independent evidence, the program checks each photo's top/bottom boundaries before
 continuing the whole-scan competing-evidence search. All checks share the same resource limits; any incomplete
@@ -818,8 +818,8 @@ at both ends of the strip to verify the visible extent of each photo.
 When photos are spaced farther apart than expected, X5 Crop checks their spacing and order against measured
 edges from several photos. It also checks whether a narrow strip of film base connects the photo to the scanner
 background. If the scan ends partway through a separator transition, the program requires independent background
-measurements at other separators and both ends of the strip. It keeps the entire transition in both adjacent crops
-at the fixed crop size. Insufficient evidence sends the scan to review.
+measurements at other separators and both ends of the strip. It keeps the entire transition in both adjacent crops.
+Insufficient evidence sends the scan to review.
 Before fitting a non-overlapping sequence, the program checks whether adjacent boundaries can retain their order,
 so a clearly conflicting pair does not distort other photo positions. Uncertain ranges remain subject to review;
 actual overlaps are assessed using independent overlap evidence.
@@ -838,20 +838,21 @@ or centers a placement. Both lanes of 135-dual must be complete.
 
 ## Margins, image protection, and deskew
 
-X5 Crop aims for a margin of about **3% per side**, measured against the photo width and height.
-It checks every frame and corner on the strip, positions a common crop size for each photo, and writes
-each TIFF directly from the original scan in one pass. When one direction needs more room,
-the other can use narrower margins where safe. This applies to both horizontal and vertical scans.
-Uncertain edges may require wider margins to preserve the full image. Near the end of a scan,
-opposite margins may be uneven.
-If an uncertain edge on one frame would widen the margins on the whole strip, X5 Crop can recheck
-both outer edges of the film at that frame. When all four corners of every photo remain protected,
-it can trim the margins across the strip without increasing the crop size along the strip.
+X5 Crop measures photo dimensions and positions across the strip, then chooses each crop individually.
+It aims for a margin of about **3% per side** relative to the photo width and height, and writes each
+TIFF directly from the original scan in one pass. **TIFFs from the same strip can differ in pixel dimensions.**
+Extra space for one photo leaves the others free to use narrower margins. The margins along and across
+the strip can also differ. This applies to both horizontal and vertical scans.
+
+X5 Crop allows room for deskew and pixel rounding while protecting the entire image and all four corners.
+When an edge is uncertain, the program can recheck both outer edges of the film at that photo.
+Margins may exceed 3% or be uneven near the end of a scan. Wider margins still allow automatic output
+when all safety checks pass.
 When unexposed film separates the photo from a bright scanner background, X5 Crop can check the
 color transitions on both sides of the strip to avoid overestimating photo size. It retains the
 original edges when checking that the crop preserves the entire image.
 
-When two lanes share output dimensions, their complete established dimension constraints are retained.
+When two lanes share photo measurements, the program retains both lanes' full dimension constraints.
 Conflicting constraints keep the entire source in manual review.
 
 The program prefers positions that preserve the whole photo and keep neighboring photos out of the crop.
@@ -943,7 +944,7 @@ rotates only when both sides support one stable small angle; missing, conflictin
 source orientation. `--deskew off` skips observation. When rotation is applied, the source and already-safe polygons use
 the same affine transform before an axis-aligned envelope is taken. Small black no-data corners may remain, but protected
 content cannot be cut. Deskew's axis-aligned envelope, true-TIFF edge clipping, and integer rounding can change final
-pixel width and height. The fixed dimensions apply in source coordinates.
+pixel width and height.
 
 ## Install the Development Source
 

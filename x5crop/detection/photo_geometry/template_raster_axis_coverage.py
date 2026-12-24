@@ -242,14 +242,17 @@ def plan_scanner_stock_axis_coverage(placement, phase, source_extent, measured):
 
 
 def fixed_compartment_window_starts(visible, protected, width, long_length):
-    """Locate each protected span, or solve all starts at a given joint width."""
+    """Locate each protected span using calibrated, common or per-slot widths."""
     if len(visible) != len(protected) or any(a.maximum >= b.minimum for a, b in zip(visible, visible[1:])):
         return None
     starts = []
     source_maximum = long_length - .5
     sizing = width
     for index, own in enumerate(protected):
-        width = sizing.width_for_span(own.width) if isinstance(sizing, SourceFixedOutputSize) else sizing
+        if isinstance(sizing, SourceFixedOutputSize):
+            width = sizing.width_for_span(own.width)
+        else:
+            width = sizing[index] if isinstance(sizing, tuple) else sizing
         previous_end = -.5 if index == 0 else visible[index - 1].maximum
         next_start = source_maximum if index == len(visible) - 1 else visible[index + 1].minimum
         left = previous_end if index == 0 else math.ceil(previous_end + 1.)

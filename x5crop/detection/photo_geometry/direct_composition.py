@@ -64,6 +64,15 @@ class DirectPhotoWindow:
     saturation_facts: tuple[FootprintSaturationFact, ...]
     coverage: DirectUseBudgetAssessment
     member_budgets: tuple[DirectUseBudgetAssessment, ...]
+    veto_position_basis: ConvexPolygon | None = None
+
+    def expected_dimensions(self, cycle, target):
+        """Reconstruct local limits without trusting the requested size or centre."""
+        requirement = (self.mandatory_source_footprint if self.guard == WindowGuard()
+                       else self.guard.include_visible(self))
+        w, h = visible_spans(requirement, self.source_extent, self.width_axis,
+                             basis=self.veto_position_basis)
+        return self.fixed_size.composition_dimensions(max(cycle, w), h, target)
 
     @property
     def supported(self):
@@ -76,6 +85,7 @@ class DirectPhotoWindow:
 
 @dataclass(frozen=True, slots=True)
 class SourceComposition:
+    """Width and height are diagnostics of the two maxima, never a crop size."""
     width_px: float
     height_px: float
     inferred_cycle_px: float
@@ -83,8 +93,18 @@ class SourceComposition:
 
     @property
     def supported(self):
-        return (self.width_px >= self.inferred_cycle_px and bool(self.windows)
-                and all(w.supported for w in self.windows))
+        return bool(self.windows) and all(
+            w.joint_spans_px[0] >= self.inferred_cycle_px and w.supported for w in self.windows)
+
+    @classmethod
+    def from_windows(cls, cycle, windows):
+        return cls(max(w.joint_spans_px[0] for w in windows),
+                   max(w.joint_spans_px[1] for w in windows), cycle, windows)
+
+
+def raster_target(row):
+    source = row.source_extent
+    return row.fixed_size.raster_target(source.width if row.width_axis == BoundaryAxis.X else source.height)
 
 
 def inferred_cycle(fit):
@@ -115,7 +135,7 @@ def _basis(row):
     return row.mandatory_source_footprint
 
 
-def _lane_centers(rows, width):
+def _lane_centers(rows, widths):
     """Use clear space between disjoint measured compartments when it exists."""
     from .template_raster_axis_coverage import fixed_compartment_window_starts
 
@@ -131,10 +151,10 @@ def _lane_centers(rows, width):
     for row in rows[::order]:
         points = visible_mandatory_footprint(row.mandatory_source_footprint, row.source_extent)
         spans.append(FiniteInterval(min(p[k] for p in points), max(p[k] for p in points)))
-    starts = fixed_compartment_window_starts(spans, spans, width, length)
+    starts = fixed_compartment_window_starts(spans, spans, widths[::order], length)
     if starts is None:
         return (None,) * len(rows)
-    return tuple(s.center + width / 2 for s in starts[::order])
+    return tuple(s.center + width / 2 for s, width in zip(starts[::order], widths, strict=True))
 
 
 def _window(row, basis, dimensions, long_center, guard):
@@ -161,11 +181,11 @@ def _window(row, basis, dimensions, long_center, guard):
     coverage = fixed_output_coverage(row, requested=requested) if common else budgets[0]
     return DirectPhotoWindow(row.geometry_id, row.lane_id, row.lane_ordinal, row.width_axis,
         row.sequence_direction, row.fixed_size, dimensions, source, authority, mandatory, guard, requested,
-        required, saturation, coverage, budgets)
+        required, saturation, coverage, budgets, basis if common and row.enclosing_veto_indices else None)
 
 
 def compose_source(rows, cycle=0., *, guards=None):
-    """All slots and lanes share one W/H. The two axes may need different reserves."""
+    """Share calibration across lanes. Protect every live interpretation of each slot."""
     if not rows:
         return None
     first = rows[0]
@@ -181,11 +201,17 @@ def compose_source(rows, cycle=0., *, guards=None):
                   for r, req in zip(rows, requirements, strict=True))
     spans = tuple(visible_spans(req, r.source_extent, r.width_axis, basis=b)
                   for r, req, b in zip(rows, requirements, bases, strict=True))
-    width, height = size.composition_dimensions(max(cycle, max(s[0] for s in spans)), max(s[1] for s in spans))
-    centers = tuple(center for _, lane in groupby(rows, key=lambda r: r.lane_id)
-                    for center in _lane_centers(tuple(lane), width))
-    return SourceComposition(width, height, cycle, tuple(
-        _window(r, b, (width, height), c, g) for r, b, c, g in zip(rows, bases, centers, guards, strict=True)))
+    target = raster_target(first)
+    dimensions = tuple(size.composition_dimensions(max(cycle, w), h, target) for w, h in spans)
+    centers = []
+    for _, lane in groupby(rows, key=lambda r: r.lane_id):
+        group = tuple(lane)
+        start = len(centers)
+        widths = tuple(w for w, _ in dimensions[start:start+len(group)])
+        centers.extend(_lane_centers(group, widths))
+    return SourceComposition.from_windows(cycle, tuple(
+        _window(r, b, dims, c, g)
+        for r, b, dims, c, g in zip(rows, bases, dimensions, centers, guards, strict=True)))
 
 
 def compose_phase(proof, evidence):

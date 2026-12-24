@@ -6,7 +6,9 @@ from dataclasses import dataclass
 import math
 
 from ...domain import EvidenceState
-from ...geometry.affine import AffineCoordinateTransform
+from ...geometry.affine import (
+    AffineCoordinateTransform, MAXIMUM_CLEANUP_ANGLE_DEGREES, MAXIMUM_CLEANUP_ENDPOINT_DISPLACEMENT_PX,
+)
 from ..output_deskew import (
     DeskewSkipReason,
     LightweightDeskewObservation,
@@ -17,8 +19,6 @@ _MINIMUM_ABSOLUTE_ANGLE_DEGREES = 0.03
 _MINIMUM_ENDPOINT_DISPLACEMENT_RATIO = 0.0005
 _MINIMUM_ENDPOINT_DISPLACEMENT_FLOOR_PX = 3.0
 _MINIMUM_ENDPOINT_DISPLACEMENT_CAP_PX = 12.0
-_MAXIMUM_CLEANUP_ANGLE_DEGREES = 0.35
-_MAXIMUM_CLEANUP_ENDPOINT_DISPLACEMENT_PX = 120.0
 _OBSERVED_SKIP_REASONS = {
     DeskewSkipReason.ROTATION_NOT_NEEDED,
     DeskewSkipReason.ROTATION_EXCEEDS_CLEANUP_LIMIT,
@@ -119,8 +119,8 @@ def assess_output_deskew(
         ),
     )
     if (
-        abs(observed_angle) > _MAXIMUM_CLEANUP_ANGLE_DEGREES
-        or endpoint_displacement > _MAXIMUM_CLEANUP_ENDPOINT_DISPLACEMENT_PX
+        abs(observed_angle) > MAXIMUM_CLEANUP_ANGLE_DEGREES
+        or endpoint_displacement > MAXIMUM_CLEANUP_ENDPOINT_DISPLACEMENT_PX
     ):
         return OutputDeskewAssessment(
             deskew_applied=False,

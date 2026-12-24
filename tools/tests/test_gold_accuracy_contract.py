@@ -516,10 +516,11 @@ class GoldAccuracyContractTest(unittest.TestCase):
                 {"output": {"finalization": {"output_footprints": [output]}}},
             )
 
-    def test_joint_size_cannot_hide_one_excessive_edge_or_shrink_the_area(self) -> None:
+    def test_joint_size_cannot_hide_one_excessive_axis_or_forge_the_target(self) -> None:
         polygon = [[0., 0.], [560., 0.], [560., 560.], [0., 560.]]
         record = _basis_aware_record(start_basis="directly_visible")
         output = _output(polygon)
+        output["source_extent"] = {"width": 4000, "height": 1000}
         for width, height in ((617., 580.), (585., 595.), (594., 598.)):
             with self.subTest(width=width, height=height), self.assertRaisesRegex(ValueError, "fixed_size"):
                 output["joint_spans_px"] = [width, height]

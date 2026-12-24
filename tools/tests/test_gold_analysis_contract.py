@@ -854,6 +854,7 @@ class GoldAnalysisContractTest(unittest.TestCase):
             lambda row: row.update(composition_supported=None),
             lambda row: row.update(composition_supported=1),
             lambda row: row["output_footprints"][0]["member_budgets"].clear(),
+            lambda row: row["output_footprints"][0]["joint_spans_px"].__setitem__(0, 1.),
             lambda row: row.update(composition_inferred_cycle_px=1e9),
         ):
             record = deepcopy(original)

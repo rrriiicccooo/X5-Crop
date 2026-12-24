@@ -65,8 +65,8 @@ from .gold_native_connections import native_local_connection_diagnostic
 from .gold_composition import photo_composition, summarize_composition
 
 
-ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v49"
-ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v51"
+ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v50"
+ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v52"
 RETAINED_PLACEMENT_SCOPE = "retained_canonical_conditional_independent_phase_source_size_review_native_member_review_complete_common_output_and_window_center_review"
 STAGE_INDEX_CONTRACT = "x5crop_gold_optimization_stage_index_v1"
 STAGE_ONE_MAX_LATTICE_RESIDUAL_FRACTION = 0.02
@@ -1308,7 +1308,7 @@ def _retained_placement_gold_labels(
 
 def _retained_budget_state(item, count):
     """Require both the original recipe and the complete delivered-window proof."""
-    from x5crop.detection.photo_geometry.direct_composition import DirectPhotoWindow, SourceComposition
+    from x5crop.detection.photo_geometry.direct_composition import DirectPhotoWindow, SourceComposition, raster_target
 
     raw = _runtime_budget_state(item["direct_use_budget_assessments"], expected_count=count)
     cycle = item.get("composition_inferred_cycle_px")
@@ -1323,10 +1323,11 @@ def _retained_budget_state(item, count):
         raise ValueError("generated proposal lacks a composition proof")
     windows = tuple(_read_common_proof(row, DirectPhotoWindow) for row in item["output_footprints"])
     first = windows[0]
-    plan = SourceComposition(*first.joint_spans_px, cycle, windows)
+    plan = SourceComposition.from_windows(cycle, windows)
+    target = raster_target(first)
     if (members != [[b.geometry_id for b in w.member_budgets] for w in windows]
             or any(not w.member_budgets or w.geometry_id != w.coverage.geometry_id
-                   or w.joint_spans_px != first.joint_spans_px or w.fixed_size != first.fixed_size
+                   or w.fixed_size != first.fixed_size or w.joint_spans_px != w.expected_dimensions(cycle, target)
                    or w.width_axis != first.width_axis or w.source_extent != first.source_extent
                    for w in windows)
             or plan.supported != item["composition_supported"]):

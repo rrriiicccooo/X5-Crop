@@ -336,7 +336,7 @@ def _validate_original_protection(proof, guarded, divider):
             originals = member.output_footprints
         elif getattr(member, 'strip_protection', None) is not None:
             from x5crop.detection.photo_geometry.template_strip_output import (
-                alternative_obligations, strip_original_placement, strip_scan,
+                alternative_obligations, distant_cross_extrapolations, strip_original_placement, strip_scan,
             )
 
             scan = strip_scan(divider)
@@ -346,7 +346,9 @@ def _validate_original_protection(proof, guarded, divider):
             original_placement = strip_original_placement(scan, member.placement, context)
             if (alternative_obligations(scan, original_placement, originals, context,
                                         intervals=member.guarded_optical_intervals)
-                    != member.strip_protection.alternate_mandatory):
+                    != member.strip_protection.alternate_mandatory
+                    or distant_cross_extrapolations(scan, context, member.strip_protection.alternate_mandatory)
+                    != member.strip_protection.distant_cross_ordinals):
                 raise ValueError("ordered strip lost its own alternate fixed placement or unmodified budget")
         elif getattr(member, 'bracketed_protection', None) is not None:
             from x5crop.detection.photo_geometry.template_bracketed_output import partition_protection

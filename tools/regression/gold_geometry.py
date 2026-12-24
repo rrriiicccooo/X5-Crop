@@ -671,7 +671,6 @@ def _validate_fixed_size_outputs(
         raise ValueError(f"{sample_id} fixed-size output slot count is invalid")
 
     shared_metadata: dict[str, object] | None = None
-    shared_spans = None
     for output_index, output in enumerate(outputs, start=1):
         if not isinstance(output, dict):
             raise ValueError(f"{sample_id} output slot {output_index} is invalid")
@@ -724,13 +723,22 @@ def _validate_fixed_size_outputs(
             )
         factor = 1.0 + 2.0 * margin
         joint = output.get("joint_spans_px", (width * factor, height * factor))
+        if "joint_spans_px" in output:
+            from x5crop.detection.photo_geometry.source_geometry import SourceFixedOutputSize
+            extent = output.get("source_extent")
+            length = (extent.get("width" if strip_orientation == "horizontal" else "height")
+                      if isinstance(extent, dict) else None)
+            if type(length) is not int or length <= 0:
+                raise ValueError(f"{sample_id} fixed_size target requires the measured source extent")
+            minimum = SourceFixedOutputSize(source_geometry_id, width, height).raster_target(length)
+        else:
+            minimum = (width * factor, height * factor)
         if (not isinstance(joint, (tuple, list)) or len(joint) != 2
                 or any(_fixed_size_number(v) is None or not 0 < v <= d * 1.10
                        for v, d in zip(joint, (width, height), strict=True))
-                or joint[0] * joint[1] < (width * factor) * (height * factor) * (1. - 1.e-12)
-                or shared_spans is not None and tuple(joint) != shared_spans):
+                or (any(v < low for v, low in zip(joint, minimum, strict=True))
+                    and joint[0] * joint[1] < (width * factor) * (height * factor) * (1. - 1.e-12))):
             raise ValueError(f"{sample_id} fixed_size joint dimensions are invalid")
-        shared_spans = tuple(joint)
         expected_x_span, expected_y_span = joint if strip_orientation == "horizontal" else joint[::-1]
         if not (
             math.isclose(spans[0], expected_x_span, rel_tol=0.0, abs_tol=1.0e-6)

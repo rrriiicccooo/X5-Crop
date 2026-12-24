@@ -80,6 +80,52 @@ class ClosingFieldTest(unittest.TestCase):
             d.roles.original_witnesses, s.gap, s.kernels, Row(frame_width_px=Span(minimum, 150.)), self.work)
         return s.closing_field.protection
 
+    def test_visible_joint_projection_preserves_registration_and_all_measured_pairs(self):
+        self.seam_setup()
+        original = self.stock.gap
+        rows = tuple((t, Span(max(a.minimum, 490.), min(a.maximum, 540.))) for t, a in original.line_bounds)
+        gap = replace(original, joint_output_bounds=rows)
+        self.assertEqual(gap.projected_extent(150, -.5, 149.5), original.shared)
+        visible = gap.visible_extent(150, -.5, 149.5)
+        self.assertLess(visible.width, original.shared.width)
+        for _, span in gap.paired_bounds:
+            self.assertLessEqual(visible.minimum, span.minimum)
+            self.assertGreaterEqual(visible.maximum, span.maximum)
+        for forged in (rows[:-1], ((0., rows[0][1]), *rows[1:]), ((-.5, Span(470., 550.)), *rows[1:])):
+            with self.assertRaisesRegex(ValueError, "joint output projection"):
+                replace(original, joint_output_bounds=forged)
+
+    def test_unexplained_angle_or_changed_raw_trace_keeps_the_original_envelope(self):
+        import math
+        from x5crop.detection.photo_geometry import sequence_direction_measurement as owner
+
+        spec = owner.PHOTO_BOUNDARY_MEASUREMENT_SPEC
+        traces = (0., 100., 200.)
+        points = {t: Row(trace_coordinate_px=t, coordinate_px=200., localization_interval_px=Span(199.5, 200.5),
+                         physical_position_interval_px=Span(196., 204.)) for t in traces}
+        region = owner.physical_line_region(tuple((t, p.physical_position_interval_px) for t, p in points.items()),
+            math.tan(math.radians(spec.maximum_measurable_line_angle_degrees)), 100.)
+        limit = math.degrees(math.atan(.04))
+        full = Span(-limit, limit)
+        allowance = spec.line_connection_allowance_px(100.)
+        edge = Row(full_direction_interval_degrees=full, physical_line_region=region, reference_trace_px=100.,
+                   canonical_position_px=200., canonical_direction_degrees=0., fit_direction_interval_degrees=Span(-.1, .1),
+                   position_protection_interval_px=Span(199.5-allowance, 200.5+allowance),
+                   transition_ids=traces, trace_coordinates_px=traces, native_broad_supports=(),
+                   sequence_connection_constraint=None)
+        reduced = owner.independent_residual_direction(edge, points, 100.)
+        self.assertLess(reduced.width, full.width)
+        self.assertLessEqual(reduced.minimum, -.1)
+        self.assertGreaterEqual(reduced.maximum, .1)
+        edge.full_direction_interval_degrees = Span(-limit, limit+.2)
+        self.assertEqual(owner.independent_residual_direction(edge, points, 100.).maximum, limit+.2)
+        edge.full_direction_interval_degrees = full
+        edge.sequence_connection_constraint = object()
+        self.assertEqual(owner.independent_residual_direction(edge, points, 100.), full)
+        edge.sequence_connection_constraint = None
+        points[0.].physical_position_interval_px = Span(197., 203.)
+        self.assertEqual(owner.independent_residual_direction(edge, points, 100.), full)
+
     def test_connected_component_excludes_only_cells_wholly_on_its_measured_side(self):
         self.seam_setup()
         scan = self.remeasure()

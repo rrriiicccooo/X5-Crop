@@ -60,8 +60,8 @@ def _reserve(plan, group, projections, item, ordinal):
 
 def refine_common_height(batch, placements, projections, frame_indices, outputs, size_proof,
                          visits, memory, observe):
-    """Only recheck a limiting frame. Stop as soon as a wider untouched obligation dominates."""
-    from .direct_composition import inferred_cycle
+    """Measure the tallest excesses first. A failed read cannot change another photo."""
+    from .direct_composition import inferred_cycle, raster_target
     from .template_photo_frame_collection import PhotoFrameInterpretationScope
 
     reads, applied = [], set()
@@ -77,27 +77,25 @@ def refine_common_height(batch, placements, projections, frame_indices, outputs,
     if any(not -.5 <= span.minimum < span.maximum <= length-.5
            for length, bounds in zip(dims, (normals, spans), strict=True) for span in bounds):
         return reads, applied
-    width = max(inferred_cycle(placements[0].sequence_fit), max(v.width for v in spans))
-    height = max(v.width for v in normals)
-    if (height <= size.output_height_px or width <= size.output_width_px * size.output_height_px / height
-            or width > size.maximum_width_px or height > size.maximum_height_px):
+    cycle = inferred_cycle(placements[0].sequence_fit)
+    target = raster_target(first)
+    if (max(cycle, max(v.width for v in spans)) > size.maximum_width_px
+            or max(v.width for v in normals) > size.maximum_height_px):
         return reads, applied
 
-    # Tied limits must all move before changing any member of the group.
-    pending = {}
     for i in sorted(range(len(outputs)), key=lambda i: -normals[i].width):
-        if normals[i].width < height or height <= size.output_height_px:
+        if normals[i].width <= target[1]:
             break
         indices = frame_indices[i]
         group = tuple(placements[j] for j in indices)
         projected = tuple(projections[j] for j in indices)
         scope = batch.frame_scopes[i]
         if any(p.photo_frame_measurement_scope != scope for p in group):
-            break
+            continue
         adjacent = (batch.frame_scopes[i-1], batch.frame_scopes[i+1]) if 0 < i < len(outputs)-1 else ()
         plan = carrier_exterior_plan(dims, spans[i], normals[i], scope, adjoining=adjacent)
         if plan is None:
-            break
+            continue
         plan = _reserve(plan, group, projected, outputs[i], i+1)
         if plan.value_visit_bound > visits or plan.temporary_byte_bound > memory:
             break
@@ -108,23 +106,11 @@ def refine_common_height(batch, placements, projections, frame_indices, outputs,
         memory -= read.retained_byte_bound
         rebuilt = _rebuild(group, projected, outputs[i], observation, size_proof, 1-axis)
         if rebuilt is None or _span(rebuilt.mandatory_source_footprint, axis) != spans[i]:
-            break
+            continue
         refined = _span(rebuilt.mandatory_source_footprint, 1-axis)
         if (refined.width >= normals[i].width or refined.minimum < normals[i].minimum
                 or refined.maximum > normals[i].maximum):
-            break
-        normals[i] = refined
-        pending[i] = rebuilt
-        reduced = max(v.width for v in normals)
-        if reduced == height:
             continue
-        old_w, old_h = size.composition_dimensions(width, height)
-        new_w, new_h = size.composition_dimensions(width, reduced)
-        if new_w > old_w or new_h >= old_h:
-            break
-        for index, replacement in pending.items():
-            outputs[index] = replacement
-            applied.add(index+1)
-        pending.clear()
-        height = reduced
+        outputs[i] = rebuilt
+        applied.add(i+1)
     return reads, applied

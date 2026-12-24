@@ -45,6 +45,49 @@ class NativeWallContactsTest(unittest.TestCase):
         self.kernels = (20, 40, 5)
         self.template = Row(frame_width_px=Span(95., 160.))
 
+    def test_only_remote_cross_extrapolation_into_verified_background_is_bounded(self):
+        from x5crop.detection.photo_geometry.model import BoundaryRole
+        from x5crop.detection.photo_geometry.output_model import OutputBoundaryUse
+        from x5crop.detection.photo_geometry.template_cross_model import CrossEvidence
+        from x5crop.detection.photo_geometry.template_strip_output import (
+            StripMemberProtection, distant_cross_extrapolations,
+        )
+
+        def binding(role, band):
+            return Row(role=role, evidence=CrossEvidence.DIRECT, role_authorized=True,
+                       independent_support_region_count=2, trace_coordinates_px=(395., 405.),
+                       trace_position_intervals_px=(band, band), full_interval_px=band)
+        top = binding(BoundaryRole.TOP, Span(40., 44.))
+        bottom = binding(BoundaryRole.BOTTOM, Span(83., 85.))
+        pair = Row(direct_pair=True, direct_bindings=(top, bottom),
+                   boundary_use=OutputBoundaryUse.APERTURE_PAIR, conditional_family_ids=(), measurement_scope_id=None)
+        context = Row(local_refinements_closed=True, competition=Row(runner_up=pair))
+        original = self.read.protection
+        lengths = tuple(x for x, _ in original.intervals)
+        for axis, step in ((BoundaryAxis.X, 1), (BoundaryAxis.Y, -1)):
+            scan = replace(original, width_axis=axis, source_shape=(500, 150),
+                           intervals=tuple((x, Span(20., 117.)) for x in lengths))
+            polygons = tuple(tuple((x, y)[::step] for x in (s.minimum, s.maximum)
+                                   for y in (30., 142. if i in (0, 3) else 100.))
+                             for i, s in enumerate(lengths))
+            selected = distant_cross_extrapolations(scan, context, polygons)
+            self.assertEqual(selected, (1,))
+            protection = StripMemberProtection(scan, lengths, polygons, distant_cross_ordinals=selected)
+            self.assertEqual(protection.intervals[0][1], Span(20., 127.))
+            self.assertEqual(protection.intervals[-1][1], Span(20., 142.))
+            self.assertEqual(protection.alternate_mandatory, polygons)
+            self.assertEqual(replace(protection, distant_cross_ordinals=()).intervals[0][1].maximum, 142.)
+        for key, value in (("trace_coordinates_px", (30., 45.)), ("full_interval_px", Span(27., 44.)),
+                           ("role_authorized", False), ("independent_support_region_count", 1)):
+            previous = getattr(top, key)
+            setattr(top, key, value)
+            self.assertFalse(distant_cross_extrapolations(scan, context, polygons))
+            setattr(top, key, previous)
+        pair.measurement_scope_id = "conditional"
+        self.assertFalse(distant_cross_extrapolations(scan, context, polygons))
+        with self.assertRaisesRegex(ValueError, "remote alternate"):
+            replace(protection, distant_cross_ordinals=(1, 1))
+
     def measure(self, *, visits=10**7, memory=10**7, partial=1):
         self.work = NativeCompartmentBudget('s', 'l', available_value_visits=visits,
             persistent_input_bytes=0, maximum_temporary_bytes=memory)

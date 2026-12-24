@@ -11,6 +11,9 @@ AFFINE_INVERTIBILITY_FLOOR = 1e-12
 # source-centre extent.  This creates only representational background corners;
 # it never enlarges a physical crop envelope or its direct-use budget.
 AFFINE_OUTPUT_RASTER_GUARD_PX = 1.0
+# Shared bounds only. Actual correction still depends on a post-Gate observation.
+MAXIMUM_CLEANUP_ANGLE_DEGREES = 0.35
+MAXIMUM_CLEANUP_ENDPOINT_DISPLACEMENT_PX = 120.0
 
 
 @dataclass(frozen=True)

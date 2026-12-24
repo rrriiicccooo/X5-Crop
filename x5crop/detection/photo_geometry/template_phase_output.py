@@ -32,7 +32,7 @@ from .native_closing_field import ClosingFieldProtection
 from .native_projected_scan import ProjectedScanProtection
 from .template_projected_output import projected_transverse
 from .template_strip_output import (
-    StripMemberProtection, TailWidth, alternative_obligations, has_projected_scan,
+    StripMemberProtection, TailWidth, alternative_obligations, distant_cross_extrapolations, has_projected_scan,
     independent_strip_height, covered_strip_rows, strip_prior_supported,
     strip_history_protection, strip_scan, strip_supports, strip_work,
     enclosing_obligations, is_enclosing_strip, measured_strip_windows, strip_history, strip_witnesses_covered,
@@ -605,6 +605,7 @@ def _member_retained_bytes(proof, role_count):
            + (256*len(proof.strip_protection.scan.cuts)
               if isinstance(proof.strip_protection.scan, (InteriorFieldProtection, ClosingFieldProtection)) else 0)
            + 768*len(proof.strip_protection.local_coordinates)
+           + 128*len(proof.strip_protection.distant_cross_ordinals)
            + 128*sum(len(p) for p in (*proof.strip_protection.alternate_mandatory,
                                       *proof.strip_protection.enclosing_mandatory)))
         + (0 if proof.raster_protection is None else 4096 + 8192 * len(proof.output_footprints)
@@ -1153,6 +1154,8 @@ class PhaseMemberOutputProof:
                 or self.native_photo_output is not None or self.raster_protection is not None
                 or self.guarded_scene_aperture_faces or self.bracketed_protection or self.separated_protection
                 or not self.optical_original_outputs or self.guarded_optical_intervals != self.strip_protection.intervals
+                or self.strip_protection.distant_cross_ordinals != distant_cross_extrapolations(
+                    self.strip_protection.scan, self.cross_context, self.strip_protection.alternate_mandatory)
                 or isinstance(self.strip_protection.scan, ProjectedScanProtection)
                 and self.strip_protection.transverse != projected_transverse(self.strip_protection.scan, self.cross_context)
                 or any(not p.matches_placement(self.placement) for p in self.strip_protection.local_coordinates)
@@ -2729,7 +2732,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                     alternate = alternative_obligations(strip, placement, outputs, member_cross_context,
                                                         intervals=physical)
                     enclosing = enclosing_obligations(strip, placement, outputs)
-                    protected = StripMemberProtection(strip, lengths, alternate, enclosing, local_coordinates, transverse)
+                    distant = distant_cross_extrapolations(strip, member_cross_context, alternate)
+                    protected = StripMemberProtection(strip, lengths, alternate, enclosing, local_coordinates, transverse,
+                                                      distant)
                     measured_intervals = protected.intervals
                     measured_placement, resized = measured_strip_windows(strip, placement, outputs,
                                                                         context=member_cross_context,

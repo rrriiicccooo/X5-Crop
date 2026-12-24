@@ -774,10 +774,14 @@ def selected_output_safety_summary(detection: FinalDetection) -> str:
             f"MAX {maximum_overflow:.1f}px"
         )
     )
-    width, height = outputs[0].joint_spans_px
+    def span_range(axis):
+        values = [w.joint_spans_px[axis] for w in outputs]
+        lo, hi = f"{min(values):.1f}", f"{max(values):.1f}"
+        return lo if lo == hi else f"{lo}–{hi}"
+    width, height = span_range(0), span_range(1)
     return (
         f"SELECTED OUTPUT SAFETY · {uses} · JOINT {measurement:.1f}px · "
-        f"RESIDUAL {residual:.1f}px · WINDOW {width:.1f} × {height:.1f}px · COVERAGE USE {maximum}"
+        f"RESIDUAL {residual:.1f}px · WINDOW {width} × {height}px · COVERAGE USE {maximum}"
         f"{enclosing_risk}{saturation}"
     )
 
