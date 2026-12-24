@@ -90,10 +90,12 @@ class MeasuredTransportTest(unittest.TestCase):
 
     def test_one_sided_contour_never_pads_the_other_side(self):
         for axis in (BoundaryAxis.X, BoundaryAxis.Y):
+            polygon = self.row.mandatory_source_footprint
+            if axis == BoundaryAxis.Y:
+                polygon = tuple((y, x) for x, y in reversed(polygon))
             for direction in (1, -1):
                 row = NS(enclosing_veto_indices=(), source_extent=self.row.source_extent, width_axis=axis,
-                         mandatory_source_footprint=tuple(p if axis == BoundaryAxis.X else p[::-1]
-                             for p in self.row.mandatory_source_footprint))
+                         mandatory_source_footprint=polygon)
                 for dark in (False, True):
                     original = Span(20., 140.) if dark else Span(0., 120.)
                     part = NS(original_normal_interval_px=original)
