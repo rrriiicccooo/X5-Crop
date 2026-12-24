@@ -450,6 +450,7 @@ def _selected_output_gate_fact(
         placement_competition=SimpleNamespace(placements=(object(),)),
         selected_placement=object(),
         placement_proposal=SimpleNamespace(composition=compose_source((output,))),
+        terminal_composition=None,
         primary_output_qualification=None,
         output_footprints=(output,),
         calibrated_nominal_grid_authority=(
