@@ -62,6 +62,7 @@ from .output_model import (
 from .search_model import SequenceAnchorDiscoveryDomain
 from .source_geometry import SourceScanGeometry
 from .direct_composition import DirectPhotoWindow, SourceComposition, compose_selected
+from .native_raster_exterior import RasterExteriorRead
 from .template_cross_model import (
     CrossBoundaryFamilyResolution,
     CrossEvidence,
@@ -1797,6 +1798,7 @@ class TemplateLaneReconstruction:
     fixed_window_center_review: FixedWindowCenterReview | None = None
     preceding_content: PrecedingContentSeparation | None = None
     terminal_composition: SourceComposition | None = None
+    raster_exterior: RasterExteriorRead | None = None
 
     @property
     def common_h_output(self) -> CommonHOutput | None:
@@ -2233,6 +2235,10 @@ class TemplateLaneReconstruction:
                 raise ValueError("every output footprint requires one direct-use assessment")
         elif self.direct_use_budget_assessments:
             raise ValueError("direct-use assessments require output footprints")
+        if self.raster_exterior is not None and (self.terminal_composition is not None
+                or self.raster_exterior.plan.lane_id != self.lane_id
+                or self.work.peak_temporary_bytes < self.raster_exterior.peak_bytes):
+            raise ValueError("raster exterior requires its original lane and work reservation")
         if self.terminal_composition is not None:
             from .native_terminal_balance import balance_registered_ends
 

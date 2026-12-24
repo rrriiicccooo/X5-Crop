@@ -2549,6 +2549,7 @@ def _common_proof_reader(kind):
 
 def _read_common_proof(value: Any, model: type) -> Any:
     """Rehydrate only explicitly allowed current evidence roots for pure owners."""
+    from x5crop.detection.photo_geometry.native_raster_exterior import RasterExteriorRead
     from x5crop.detection.photo_geometry.direct_composition import DirectPhotoWindow
     from x5crop.configuration.model import ResolvedSlotCount
     from x5crop.detection.photo_geometry.native_optical_compartments import NativeOpticalCompartmentProtection
@@ -2585,7 +2586,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
     from x5crop.detection.photo_geometry.native_frame_contact_stage import NativeFrameContactStage
     from x5crop.detection.photo_geometry.native_terminal_padding_model import NativeSourceTerminalWork
     from x5crop.detection.photo_geometry.template_contact import ContactEdgeObservation
-    if model not in (OutputFootprint, DirectPhotoWindow, CommonOutputFootprint, CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, PhaseFitResult,
+    if model not in (OutputFootprint, DirectPhotoWindow, RasterExteriorRead, CommonOutputFootprint, CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, PhaseFitResult,
                      TerminalFrameReview, TerminalSequenceReview, ContactGapReview,
                      CrossFitCompetition, CrossRoleBinding, PhotoBoundaryObservation, CrossBoundaryFamilyResolution,
                      RobustLineFitReceipt, ConstrainedLineFitReceipt,
@@ -2956,6 +2957,21 @@ def _replay_source_composition(geometry, phase_selections, development=None):
         else:
             rows.extend(_read_common_proof(o, OutputFootprint) for o in lane["output_footprints"])
     expected = phase_plan or compose_source(tuple(rows), cycle)
+    if any(lane.get("raster_exterior") is not None for lane in geometry["lanes"]):
+        from x5crop.detection.photo_geometry.native_raster_exterior import RasterExteriorRead, compose_raster_material
+
+        if len(geometry["lanes"]) != 1:
+            raise ValueError("scanner exterior cannot cross lane authority")
+        lane = geometry["lanes"][0]
+        read = _read_common_proof(lane["raster_exterior"], RasterExteriorRead)
+        if (read.peak_bytes > lane["peak_temporary_bytes"] or read.plan.lane_id != lane["lane_id"]
+                or lane.get("common_h_output") is not None or lane.get("photo_frame_output_work") is not None
+                or any(w.get("terminal_pair") is not None
+                       for w in (geometry.get("source_composition") or {}).get("windows", ()))):
+            raise ValueError("raster exterior lost its peak or lane")
+        if expected is not None:
+            scale = lane["source_scan_geometry"]["scale_authority"]["height_axis_px_per_mm"]["maximum"]
+            expected = compose_raster_material(expected, rows, read, scale)
     if expected is not None and phase_plan is None and any(
             w.get("terminal_pair") is not None for w in (geometry.get("source_composition") or {}).get("windows", ())):
         expected = _replay_terminal_pairs(expected, rows, geometry, development)

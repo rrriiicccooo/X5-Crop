@@ -456,8 +456,13 @@ def fixed_output_coverage(
 ) -> DirectUseBudgetAssessment:
     """Reproduce containment without a per-side actual outward cap."""
     window = requested if requested is not None else output.requested_source_footprint
+    return measured_output_coverage(output, window, output.mandatory_source_footprint, geometry_id=geometry_id)
+
+
+def measured_output_coverage(output, window, mandatory, *, geometry_id=None):
+    """Check the complete protected polygon on the measured material domain."""
     left, top, right, bottom = _polygon_bounds(window)
-    ml, mt, mr, mb = _polygon_bounds(visible_mandatory_footprint(output.mandatory_source_footprint, output.source_extent))
+    ml, mt, mr, mb = _polygon_bounds(visible_mandatory_footprint(mandatory, output.source_extent))
     cx, cy = (left + right) / 2.0, (top + bottom) / 2.0
     reach = {"left": max(0.0, cx - ml), "right": max(0.0, mr - cx),
              "top": max(0.0, cy - mt), "bottom": max(0.0, mb - cy)}

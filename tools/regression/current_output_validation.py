@@ -307,6 +307,21 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
     if work_raw != production['primary_output_qualification_work']:
         raise ValueError('development current primary geometry changed its complete work receipt')
     capture, qualification = read_current_output_records(production, read_proof=read_proof)
+    if production.get("raster_exterior") is not None:
+        from x5crop.detection.photo_geometry.native_raster_exterior import RasterExteriorRead, raster_exterior_reserve
+        from x5crop.detection.photo_geometry.template_photo_frame_collection import PhotoFrameCrossCollection
+
+        exterior = read_proof(production["raster_exterior"], RasterExteriorRead)
+        raw_frame = production["photo_frame_cross_attempt"]
+        frame = None if raw_frame is None else read_proof(raw_frame, PhotoFrameCrossCollection)
+        live = production["complete_phase_live_bytes"]
+        peak = 0 if live is None else live + production["complete_phase_output"]["peak_temporary_bytes"]
+        if qualification is None or production["photo_frame_output_work"] is not None:
+            raise ValueError("raster exterior cannot bypass earlier native source work")
+        expected = raster_exterior_reserve(exterior.plan, prepared, qualification, frame, peak)
+        if expected is None or (exterior.available_visits, exterior.live_bytes, exterior.maximum_bytes) != (
+                expected.available_visits, expected.live_bytes, expected.maximum_bytes):
+            raise ValueError("raster exterior changed its original source pool")
     result = None
     if (qualification is not None and qualification.evidence is not None
             and qualification.evidence.scoped_optical_attempt is not None):

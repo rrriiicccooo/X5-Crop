@@ -67,6 +67,7 @@ class DirectPhotoWindow:
     member_budgets: tuple[DirectUseBudgetAssessment, ...]
     veto_position_basis: ConvexPolygon | None = None
     terminal_pair: TerminalPair | None = None
+    raster_source_footprint: ConvexPolygon | None = None
 
     def expected_dimensions(self, cycle, target):
         """Reconstruct local limits without trusting the requested size or centre."""
@@ -254,9 +255,14 @@ def compose_selected(lanes):
                     row.geometry_id for row in lane.output_footprints):
                 raise ValueError("end balance changed the selected photo identities")
             return lane.terminal_composition
-        if isinstance(target, (CommonHOutput, CommonPhaseOutput)):
-            return target.composition
-        return lane.placement_proposal.composition
+        plan = (target.composition if isinstance(target, (CommonHOutput, CommonPhaseOutput))
+                else lane.placement_proposal.composition)
+        if lane.raster_exterior is not None:
+            from .native_raster_exterior import compose_raster_material
+
+            plan = compose_raster_material(plan, lane.output_footprints, lane.raster_exterior,
+                lane.prepared.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum)
+        return plan
     rows = tuple(row for lane in lanes for row in lane.output_footprints)
     cycle = max((inferred_cycle(lane.selected_placement.sequence_fit) for lane in lanes
                  if isinstance(lane.selected_placement, CommonHOutput)), default=0.)

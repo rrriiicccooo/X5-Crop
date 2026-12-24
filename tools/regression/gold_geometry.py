@@ -735,6 +735,8 @@ def _validate_fixed_size_outputs(
                 # The report replay has rejoined both measured faces and
                 # recomputed this exact single-axis reduction before scoring.
                 minimum = width, minimum[1]
+            if output.get("raster_source_footprint") is not None:
+                minimum = minimum[0], height
         else:
             minimum = (width * factor, height * factor)
         if (not isinstance(joint, (tuple, list)) or len(joint) != 2

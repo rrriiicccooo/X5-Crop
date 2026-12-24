@@ -320,6 +320,7 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 ),
                 "complete_phase_output": lane.complete_phase_output,
                 "complete_phase_live_bytes": lane.complete_phase_live_bytes,
+                "raster_exterior": lane.raster_exterior,
                 "common_phase_selection": common_phase_selection(lane.placement_competition),
                 "contact_edge_observations": (
                     lane.prepared.phase_input.contact_edge_observations

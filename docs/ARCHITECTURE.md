@@ -3502,7 +3502,7 @@ k = max(1/1.06, min((floor(A)−1)/(A+sB), (floor(B)−1)/(B+sA)))
 角度和端点上限与最终纠偏共用 `geometry/affine.py` 的常量。实际角度观测只在批准后发生，
 即使关闭纠偏，原图窗口也相同。最终仍用实际变换投影四角并向外取整，原图内的损伤不能靠取整抵消。
 
-报告 schema 436 中，原生与共同提案保留自己的测量、原始强制保护多边形和逐格包含检查。
+报告 schema 437 中，原生与共同提案保留自己的测量、原始强制保护多边形和逐格包含检查。
 `direct_composition.py` 从整源完整集合直接求 `source_composition`。各通道和格位共享
 物理标定。每格的 `joint_spans_px` 仅联合这张照片的全部有效解释、附加保护及推算周期要求。
 整源 `width_px` 和 `height_px` 只汇总两个最大值，不参与定位，实际 TIFF 尺寸可以逐张不同。
@@ -3562,6 +3562,31 @@ canonical frame 中心，仍使用完整可见需求中点。
 实测片带分区先确认各格归属、顺序及保护域。每格可行起点由本格完整保护和真实 TIFF 源域确定，
 按可行区间中点均衡留边。边框中的片基、扫描背景和邻照同等对待，邻照占比只供内部观察，
 不参与排序、定位或批准。用于建立照片归属的实测分隔、独立光学分区条件和内容否决仍须成立。
+
+**完整短轴内的扫描背景**。单通道至少两格已独立取得整条短轴覆盖，且每格所有有效成员都有
+`raster_axis_long_start_px` 时，才可区分片材与连到扫描外缘的背景。各格须使用同一原图全域、
+同一物理尺寸，长轴请求未截短，原保护和可见窗口覆盖完整短轴。附加短轴保护、仅有否决权的
+定位依据、另一次首尾调整或其他输出补救均不适用。保留原始成员、完整短轴提案和源外记录。
+
+设原图沿排列方向长 L、横跨胶片长 B，物理照片高度 H，读取深度 `D=ceil(B−H)`。
+用原高度比例上限换算过渡间隔 g 和局部核 d。原始 RGB16 两端各 g 列全宽必须同色，
+每通道距饱和至多一个原生码值，且只有一条纵向外缘整行同色。逐列在 D 内从该侧读到任一
+通道首次变化为止，连一个 16 位单位的差异也保留。自变化处向内 g、2g 或 d、d+g 两次
+采样的每一通道都低于背景最小通道两个原生码值以上，才计一次片材响应。不同距离不重复计证。
+按每格完整长轴窗口向两端各扩 `ceil(B tan 4°)+g`。两端转弯处各 d 列仍限制可移除深度。
+其余片材区至少 3d 列，每一列均须有变化，相邻深度差不超过 d，每个 d 列滑窗须过半有响应，
+且对侧扫描边分三区分别过半有暗色接触。单独的纯色、高光或无纹理区域不能证明背景。
+
+仅在上述扩展范围内逐格取最短同色段，再留下 g 个像素。不得改变另一侧、长轴、序号和物理 H。
+短轴不得短于 H。报告 `raster_exterior` 记录原色、方向、每列深度、五个接触读数与工作额度。
+最终窗口的 `raster_source_footprint` 留存原整轴保护。重放时仅以核实的片材范围限制整轴替代保护，
+逐一重算每个原始成员和共同窗口的包含余量，并对实际成片执行内容否决与两级 Gate。
+开发验证回读原 TIFF，逐列比对整份证据。原始候选和人工参考不能借用成片复核结果。
+
+每源至多读取一次。P 为格数，M 为各格原始成员总数。扣除原测量、Frame、扫描与光学分区读数后，
+预留 `8192+12LD+32gB+384L+8192P+512M` 次值访问。保留父证据并计入完整相位峰值后，
+新增峰值上界为 `65536+8LD+384L+32gB+16384P+2048M` 字节。无余额不读取，失败也计费。
+不增加整图旋转、排列求解或二次成片。
 
 **扫描尽头的单侧留白**。`native_terminal_balance.py` 复用 V5 已登记的原图亮度台阶、
 梯度、原生 RGB 亮度的双向纹理和直线联合域。沿用 4.2.8 的多特征、局部复核、分隔双面核对和
@@ -4489,7 +4514,8 @@ membership 与原始局部竞争闭合分别核验，不能用某个当前窗口
 
 用实测分隔和两端围出的每个可见照片区间按源方向关联到当前相位的全部序号。固定窗口同时保护原
 长轴 mandatory 范围、该格可能的全部可见像素和扫描 TIFF 的完整短轴。片间净距不足时，按第 10 节
-核验固定留边。尺寸、原相位与原 Cross 记录继续保留。
+核验固定留边。尺寸、原相位与原 Cross 记录继续保留。仅在第 10 节完整短轴内的扫描背景
+另有原图证明时，最终窗口可逐格去掉已核实的外部背景。
 相位准入、原 native/Grid、内容检查、输出余量以及两级 Gate 均核验实际窗口。报告重放实测 RGB、
 片基分隔、原场景、源方向、旧 mandatory 和新窗口，并核对晚期证明使用的源预算。
 
@@ -8009,7 +8035,7 @@ Cross、原几何保护和输出。复用最多预留 128 KiB；每份历史成�
 外缘复核另保存实际色域、原 RGB 测线和已获权分隔接面身份。报告以原坐标、极性与读区重放接点、
 分隔计划、片基颜色供体和逐侧角色关联。
 普通报告从原注册测量重放读区、分隔、原峰关联和实际费用，开发详情重放全部历史成员。
-黄金 record／summary 为 49／51。
+黄金记录与汇总版本见第 14 节。
 `PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留完整 producer 账本、
 已有提案、独立 Review 方案与两级 Gate。前置证明实际启动时共同保存 `complete_phase_live_bytes` 和
@@ -9060,6 +9086,8 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_exterior_cross_support.py` | 核验从已独立确认照片外侧贯通待测区的原 RGB 过渡，为保留解释的推断 BOTTOM 提供完整外侧界限 |
 | `photo_geometry/native_dark_carrier.py` | 同侧实测短边与暗背景上的连通片材、原峰接点、对侧连续响应及双侧保护范围 |
 | `photo_geometry/native_composition_extent.py` | 逐格复核双侧片材，保留每份解释的原始测线和角点，检查可收紧的短轴外推 |
+| `photo_geometry/native_raster_exterior.py` | 读取完整短轴的原始外缘与片材接点，逐格重放扫描背景范围及所有成员保护 |
+| `photo_geometry/native_terminal_balance.py` | 复核首末格内侧分隔的双面原测量与角点，收窄已确认的单侧留白 |
 | `photo_geometry/native_separator_face_extension.py`、`native_stock_partition.py` | 原分隔双面、同一片基到真实外缘的连接、片带终端及照片分区 |
 | `photo_geometry/native_terminal_stock_faces.py`、`native_contact_separator.py`、`native_contact_spectral_faces.py` | 真实末端片基的两面及原接触边的独立正宽分隔证据 |
 | `photo_geometry/native_terminal_exterior_prefix.py`、`native_scanner_stock_partition.py`、`native_stock_raster_boundary.py` | 真实扫描背景、原生片基分隔及各格可见范围的独立测量 |
@@ -9295,7 +9323,7 @@ identity、task mapping、Frame 语义或相邻关系；只有用户完成原生
   顶点序号猜测 START/END/TOP/BOTTOM。对每个有人工几何的格位，先验证同一序号的实际源内裁切与
   确认 polygon 有正面积交集。沿两个凸多边形的全部非零边法向分别检查投影，只有接点、共边或
   外接矩形相交均不够。不设覆盖率下限，不把人工估计边升级为保护边，也不从相邻格借用画面。
-  黄金分析 record v51 的 `has_frame_overlap` 独立记录这一结果，summary v53 的危险逐格诊断和同源
+  黄金分析 record v52 的 `has_frame_overlap` 独立记录这一结果，summary v54 的危险逐格诊断和同源
   不同格数比较同时检查对应关系与逐侧保护。完整包含确认 polygon 时，各种权限组合均通过向内检查；否则
   逐条检查属于受保护侧的输出边半平面是否包含全部实际确认顶点，且每个受保护侧都必须实际参与检查。
   未裁剪的人工物理线可以延伸到 TIFF 外，不能因此要求输出超出已冻结的源内 polygon。判定与逐侧诊断
@@ -9493,7 +9521,7 @@ identity、task mapping、Frame 语义或相邻关系；只有用户完成原生
   metadata 预留为 `4096+128(Q+L)+256P+512R` 次访问、`8192+1024(Q+L+P+2R)` bytes；值访问加入
   原 `128N` 总池，索引／锚点保留量加入原内存预检。先按长度预检，再建索引与读像素，失败整批不读。
   所需预留量与是否完成处理分别记录，不把失败的预留值声称为已测量工作。
-  以上诊断随 development gold 绑定 source SHA 与 comparator manifest；分析记录／汇总 schema 为 49／51。
+  以上诊断随 development gold 绑定 source SHA 与 comparator manifest。
   它们帮助区分测量缺口与关联缺口，不改变黄金包含判据、Gate 或共同窗口资格。
   `tools/verify accuracy` 继续负责完整 release detection gate。
 - 边界特征研究使用 `tools/verify diagnostic --gold-boundary-features --axes HW --output-root <new-root>`。

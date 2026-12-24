@@ -65,8 +65,8 @@ from .gold_native_connections import native_local_connection_diagnostic
 from .gold_composition import photo_composition, summarize_composition
 
 
-ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v51"
-ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v53"
+ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v52"
+ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v54"
 RETAINED_PLACEMENT_SCOPE = "retained_canonical_conditional_independent_phase_source_size_review_native_member_review_complete_common_output_and_window_center_review"
 STAGE_INDEX_CONTRACT = "x5crop_gold_optimization_stage_index_v1"
 STAGE_ONE_MAX_LATTICE_RESIDUAL_FRACTION = 0.02
@@ -1326,7 +1326,8 @@ def _retained_budget_state(item, count):
     plan = SourceComposition.from_windows(cycle, windows)
     target = raster_target(first)
     if (members != [[b.geometry_id for b in w.member_budgets] for w in windows]
-            or any(w.terminal_pair is not None or not w.member_budgets or w.geometry_id != w.coverage.geometry_id
+            or any(w.terminal_pair is not None or w.raster_source_footprint is not None
+                   or not w.member_budgets or w.geometry_id != w.coverage.geometry_id
                    or w.fixed_size != first.fixed_size or w.joint_spans_px != w.expected_dimensions(cycle, target)
                    or w.width_axis != first.width_axis or w.source_extent != first.source_extent
                    for w in windows)
@@ -1601,6 +1602,13 @@ def run_gold_analysis_task(record: dict[str, Any], *, report_directory: Path | N
                 from .scoped_photo_texture_validation import validate_scoped_source_pixels
 
                 validate_scoped_source_pixels(source, lane, read_proof=_read_common_proof)
+                if lane.get("raster_exterior") is not None:
+                    from x5crop.detection.photo_geometry.native_raster_exterior import RasterExteriorRead, read_raster_exterior
+
+                    proof = _read_common_proof(lane["raster_exterior"], RasterExteriorRead)
+                    reserve = RasterExteriorRead(proof.plan, proof.available_visits, proof.live_bytes, proof.maximum_bytes)
+                    if read_raster_exterior(read_tiff(source)[0], reserve) != proof:
+                        raise ValueError("raster exterior changed its original RGB16 perimeter or signed profiles")
                 if lane.get("optical_stock_topology") is not None:
                     from .native_optical_compartment_validation import validate_optical_topology_source_pixels
 

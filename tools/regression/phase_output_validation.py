@@ -1057,8 +1057,16 @@ def validate_common_phase_content(selection, lane, production, measurement, *, l
     if len(rows) != 1:
         raise ValueError("common phase selection lost its original content observations")
     content = read_proof(rows[0], ContentOccupancyObservationSet)
-    footprints = tuple(output.required_source_footprint for output in selection.composition.windows)
-    assessment = content_veto_assessment(selection, footprints, build_content_topology_index(content, layout=layout))
+    plan = selection.composition
+    if production.get("raster_exterior") is not None:
+        from x5crop.detection.photo_geometry.native_raster_exterior import RasterExteriorRead, compose_raster_material
+
+        read = read_proof(production["raster_exterior"], RasterExteriorRead)
+        scale = production["source_scan_geometry"]["scale_authority"]["height_axis_px_per_mm"]["maximum"]
+        plan = compose_raster_material(plan, selection.output_footprints, read, scale)
+    footprints = tuple(output.required_source_footprint for output in plan.windows)
+    assessment = content_veto_assessment(selection, footprints, build_content_topology_index(content, layout=layout),
+                                         joint_plan=plan)
     if (typed_read_model(assessment.facts) != lane["content_veto_facts"]
             or assessment.vetoed and production["selected_placement_id"] == selection.placement_id):
         raise ValueError("common phase selected windows changed their original content protection")

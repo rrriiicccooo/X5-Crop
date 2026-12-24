@@ -686,6 +686,7 @@ def reconstruct_photo_geometry(
     # Both lanes must see the actual shared dimensions before either veto.
     joint_plan = None
     terminal_plan = None
+    raster_exterior = None
     if (len(plans) > 1 and shared_geometry is not None and all(plans)
             and all(w.fixed_size == shared_geometry.fixed_output_size for plan in plans for w in plan.windows)):
         from .direct_composition import compose_source
@@ -703,6 +704,17 @@ def reconstruct_photo_geometry(
             balanced = balance_registered_ends(plan, tuple(physical_rows), lane)
             if balanced is not plan:
                 terminal_plan = joint_plan = balanced
+        if (len(prepared) == 1 and joint_plan is None and target is not None and primary_qualification is not None
+                and common_h_output is None
+                and photo_frame_output_attempt is None and global_size_recovery is None and plan is not None):
+            from .native_raster_exterior import compose_raster_material, measure_raster_exterior
+
+            rows = tuple(physical_rows)
+            raster_exterior = measure_raster_exterior(plan, rows, lane, field.source_rgb,
+                primary_qualification, photo_frame_cross, complete, complete_live)
+            if raster_exterior is not None:
+                joint_plan = compose_raster_material(plan, rows, raster_exterior,
+                    lane.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum)
         target_outputs = (() if plan is None else plan.windows) if joint_plan is None else tuple(
             w for w in joint_plan.windows if w.lane_id == lane.lane.domain.lane_id)
         proof = primary_qualification.evidence
@@ -927,6 +939,7 @@ def reconstruct_photo_geometry(
                 ),
                 preceding_content=None if content_assessment is None else content_assessment.preceding_content,
                 terminal_composition=terminal_plan if selected is not None else None,
+                raster_exterior=raster_exterior,
                 work=TemplatePlacementWorkReceipt(
                     placement_evaluation_count=len(competition.placements),
                     boundary_evaluation_count=sum(
@@ -947,6 +960,7 @@ def reconstruct_photo_geometry(
                     peak_temporary_bytes=max(template_placement_peak_temporary_bytes(
                         lane,values.photo_frame_cross,values.photo_frame_output_attempt,
                         values.primary_output_qualification),
+                        0 if raster_exterior is None else raster_exterior.peak_bytes,
                         0 if competition.common_h_output is None
                              or competition.common_h_output.exterior_cross_stage is None else
                              competition.common_h_output.exterior_cross_stage.source_peak_byte_bound,

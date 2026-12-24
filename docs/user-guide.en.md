@@ -848,6 +848,9 @@ X5 Crop allows room for deskew and pixel rounding while protecting the entire im
 When an edge is uncertain, the program can recheck both outer edges of the film at that photo.
 Margins may exceed 3% or be uneven near the end of a scan. Wider margins still allow automatic output
 when all safety checks pass.
+If a bright band extends from the film to the edge of the scan, X5 Crop can check its width for each
+photo. When it can locate the film edge, it trims only the background side and keeps the transition
+area. If the edge is uncertain, the original coverage stays in place.
 When unexposed film separates the photo from a bright scanner background, X5 Crop can check the
 color transitions on both sides of the strip to avoid overestimating photo size. It retains the
 original edges when checking that the crop preserves the entire image.
