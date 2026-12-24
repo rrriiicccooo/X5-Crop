@@ -14,6 +14,7 @@ from .native_tapered_scan import TaperedScanProtection
 from .native_interior_field import InteriorFieldProtection
 from .native_closing_field import ClosingFieldProtection
 from .native_wall_contacts import divided_contacts, output_intervals
+from .native_seam_coverage import seam_sides
 from .output_model import OutputBoundaryUse
 from .template_cross_model import (
     CrossFailureKind, CrossFitStatus, CrossHeightInferenceBasis, CrossLongitudinalProjectionFailureKind,
@@ -138,6 +139,13 @@ def strip_review_only(divider, common, authority):
 
 def strip_witnesses_covered(scan, divider):
     intervals = output_intervals(scan)
+    single = {}
+    if isinstance(scan, (ClosingFieldProtection, TaperedScanProtection)):
+        optical = divider.connected_optical
+        stock = optical.tapered_stock
+        if stock is None:
+            return False
+        single = seam_sides(scan, divider, stock)
 
     def contains(ordinal, box):
         if not 1 <= ordinal <= len(scan.intervals):
@@ -151,20 +159,17 @@ def strip_witnesses_covered(scan, divider):
     for item in divider.partition.unassigned:
         if not item.intersected_ordinals or not all(
                 contains(i, divider.roles.original_witnesses[item.witness_index][0])
-                for i in item.intersected_ordinals):
+                for i in item.intersected_ordinals if single.get(item.witness_index, i) == i):
             return False
     if isinstance(scan, (ClosingFieldProtection, TaperedScanProtection)):
-        optical = divider.connected_optical
-        stock = optical.tapered_stock
-        if stock is None:
-            return False
         divided = divided_contacts(scan, divider, stock)
         if isinstance(scan, ClosingFieldProtection) or divided:
             shared = optical.bounded_scene_read.shared_wall_cells
             if (len(shared) != len(divider.partition.unassigned)
                     or not all(contains(i, divider.roles.original_witnesses[item.witness_index][0])
                                for (_, wall), item in zip(shared, divider.partition.unassigned, strict=True)
-                               for i in (wall, wall+1) if wall not in divided)):
+                               for i in (wall, wall+1) if wall not in divided
+                               and single.get(item.witness_index, i) == i)):
                 return False
     if isinstance(scan, ClosingFieldProtection):
         return (stock.closing_field.protection == scan and scan.measured == divider.width_evidence
@@ -208,8 +213,11 @@ def strip_work(history, context, scan):
     vertices = sum(len(b.line_evidence.physical_line_region.vertices) for b in bound
                    if b.line_evidence and b.line_evidence.physical_line_region)
     roles = len(history[-1].role_bindings)
-    contacts = (128*(len(scan.intervals)+len(scan.contact_divisions))
-                if isinstance(scan, (ClosingFieldProtection, TaperedScanProtection)) and scan.contact_divisions else 0)
+    contacts = 0
+    if isinstance(scan, (ClosingFieldProtection, TaperedScanProtection)):
+        count = len(scan.contact_divisions)+int(scan.visible_seam is not None)
+        if count:
+            contacts = 128*(len(scan.intervals)+count)
     if isinstance(scan, ClosingFieldProtection):
         rays = sum(len(b.trace_coordinates_px) for pair in (context.competition.best, context.competition.runner_up)
                    if pair for b in pair.direct_bindings)
@@ -238,7 +246,7 @@ def strip_work(history, context, scan):
             models += 8192 + contacts + 512*roles*len(history) + 64*vertices + 32*roles*(scan.guard+16)
             # The connection producer already verified the joint physical
             # region. Visit its actual vertices and every localization tail.
-            models += 16*dense + 64*sum(len(b.line_evidence.effective_physical_line_region.vertices)
+            models += 16*dense + 128*sum(1+len(b.line_evidence.effective_physical_line_region.vertices)
                 for b in bound if b.line_evidence and b.line_evidence.sequence_connection_constraint)
         return (8192+models+512*roles+256*len(bound)+64*vertices+16*dense+64*len(context.membership_scope_states))
     return (4096+256*roles+48*len(bound)+8*vertices+32*len(context.membership_scope_states)
@@ -491,7 +499,10 @@ def strip_history_protection(scan, history, refuted, propagation, phase, width, 
     if isinstance(scan, ClosingFieldProtection):
         from .template_closing_field import closing_history
 
-        return (() if refuted or context is None else closing_history(scan, history, association, context)), ()
+        spans = () if refuted or context is None else closing_history(scan, history, association, context)
+        if spans and scan.visible_seam is not None:
+            spans = scan.visible_seam.preserve_adjacency(spans, phase)
+        return spans, ()
     if isinstance(scan, InteriorFieldProtection):
         from .template_interior_field import field_history
 
@@ -504,7 +515,10 @@ def strip_history_protection(scan, history, refuted, propagation, phase, width, 
              if isinstance(scan, TaperedScanProtection) else ())
     if local:
         local = stock_prediction_guards(scan, local, propagation.input_fit, propagation.output_fit)
-    return _strip_history_bounds(scan, history, refuted, local), local
+    spans = _strip_history_bounds(scan, history, refuted, local)
+    if spans and isinstance(scan, TaperedScanProtection) and scan.visible_seam is not None:
+        spans = scan.visible_seam.preserve_adjacency(spans, phase)
+    return spans, local
 
 
 def strip_history_bounds(scan, history, refuted):
@@ -623,16 +637,20 @@ def _strip_history_bounds(scan, history, refuted, local):
             q = native_sequence_projection(p, line.fit_direction_interval_degrees, line.reference_trace_px,
                                            line.physical_line_region, t)
             if tapered and connection is not None:
-                # Keep the entire parent projection. Center the additional
-                # kernel on every still possible line across the full TIFF,
-                # including the dense raw and localization envelopes.
+                # Keep both full-raster line families and all localization
+                # tails. Only the extra measurement kernel needs a trace site.
                 low, high = min(low, q.minimum), max(high, q.maximum)
                 dense = connection.localization_enclosure_intervals_px or connection.trace_position_intervals_px
                 protected = connection.position_protection_interval_px
                 low = min(low, min(protected.minimum, min(span.minimum for span in dense))-guard)
                 high = max(high, max(protected.maximum, max(span.maximum for span in dense))+guard)
-                q = native_sequence_projection(p, line.fit_direction_interval_degrees, line.reference_trace_px,
-                                               line.effective_physical_line_region, t)
+                args = p, line.fit_direction_interval_degrees, line.reference_trace_px, line.effective_physical_line_region
+                q = native_sequence_projection(*args, t)
+                low, high = min(low, q.minimum), max(high, q.maximum)
+                band = scan.intervals[i//2][1]
+                traces = connection.trace_coordinates_px
+                if band.minimum <= traces[0]-.5 and traces[-1]+.5 <= band.maximum:
+                    q = native_sequence_projection(*args, band)
             low, high = min(low, min(p.minimum, q.minimum)-guard), max(high, max(p.maximum, q.maximum)+guard)
             if not -.5 < low < high < scan.source_shape[0]-.5:
                 return ()

@@ -12,6 +12,7 @@ from .native_paired_advance import ClosingAdvance
 from .native_profile_scan import ProfileBorder, _border
 from .native_profile_width import ProfileWidthRead, measure_profile_width
 from .native_separated_coverage import FullScanProtection
+from .native_seam_coverage import VisibleSeam
 from .native_wall_contacts import WallContactDivision, validate_divisions
 from .native_stock_partition import _stock_trace_sampling
 from .native_strip_scan import strip_background
@@ -100,6 +101,7 @@ class ClosingFieldProtection(FullScanProtection):
     limits: tuple[ContinuedWallLimit, ...]
     cuts: tuple[tuple[int, float, float], ...]
     contact_divisions: tuple[WallContactDivision, ...] = ()
+    visible_seam: VisibleSeam | None = None
 
     def __post_init__(self):
         length, normal = self.source_shape

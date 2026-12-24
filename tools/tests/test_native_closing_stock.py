@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import Box, ObservationId
+from x5crop.domain import Box, FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.native_closing_scenes import _probe_pair
 from x5crop.detection.photo_geometry.native_closing_stock import PairedStockReference, closing_contact
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
@@ -40,6 +40,7 @@ class ClosingStockTest(unittest.TestCase):
     def test_cannot_bridge_unseen_stock_or_reuse_a_donor(self):
         measured, steps = self.contact()
         self.assertEqual((measured.trace_extent, measured.missing_trace), ((10, 89), 100))
+        self.assertEqual(measured.material_extent, FiniteInterval(24.5, 29.5))
         self.assertEqual(self.contact(measured), (measured, steps))
         self.assertIsNone(self.contact(visits=sum(s.value_visit_bound for s in steps)-1)[0])
         with self.assertRaises(ValueError):

@@ -206,6 +206,28 @@ class ConnectedScanTest(unittest.TestCase):
         self.assertAlmostEqual(extent(replace(connection, position_protection_interval_px=Span(209., 228.))),
                                228.+scan.guard)
 
+    def test_measurement_kernel_follows_visible_film_but_full_tilt_and_distant_sites_survive(self):
+        scan = self.measure()[0].protection
+        edge = Id("connected")
+        parent = PhysicalLineRegion(90., ((216., .1),))
+
+        def extent(start):
+            traces = tuple(range(start, 101))
+            spans = tuple(Span.exact(216.+(t-90.)*.1) for t in traces)
+            connection = SequenceConnectionConstraint(edge, "query", (Id("point"),), parent, traces, spans,
+                Span(210., 217.), SequenceConnectionBasis.CONNECTED_SIGNAL_ENCLOSURE, spans)
+            line = Row(physical_line_region=parent, observation_id=edge, physical_position_offset_px=Span.exact(0.),
+                       reference_trace_px=90., fit_direction_interval_degrees=Span.exact(0.),
+                       sequence_connection_constraint=connection, effective_physical_line_region=parent)
+            binding = Row(line_evidence=line, observation_id=edge, canonical_position_px=216.,
+                          full_position_interval_px=Span(210., 217.))
+            fit = Row(template=self.template, role_bindings=(None, binding)+(None,)*6,
+                      model_full_role_intervals_px=(Span.exact(216.),)*8)
+            return strip_history_bounds(scan, (fit,), ())[0].maximum
+
+        self.assertAlmostEqual(extent(32), 216.+(147.5-90.)*.1+scan.guard)
+        self.assertAlmostEqual(extent(31), 216.+(179.5-90.)*.1+scan.guard)
+
     def test_original_tilt_and_old_binding_survive_the_loss_of_a_terminal(self):
         scan = self.measure()[0].protection
         edge = Id('native')

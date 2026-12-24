@@ -28,6 +28,7 @@ from .native_tapered_scan import TaperedScanRead, measure_tapered_scan
 from .native_tapered_terminal import StockEndRead, measure_stock_ends
 from .native_wall_continuation import WallContinuation, measure_wall_continuations
 from .native_wall_contacts import measure_wall_contacts
+from .native_seam_coverage import measure_visible_seam
 from .native_wall_scene import WallSceneRead
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis, SeparatorBandMeasurementBasis as Band
 from .robust_line_fit import intersect_physical_line_regions, physical_line_region_intersection_work_bound
@@ -75,6 +76,9 @@ class TaperedGap:
 
     def at_trace(self, trace):
         return self.shared
+
+    def projected_extent(self, transverse, first, last):
+        return _gap_extent(self.paired_bounds, self.line_bounds, transverse, self.closing, first, last)
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,6 +248,16 @@ def _shared_extent(rows, projections, transverse, first=-.5, last=None):
     return FiniteInterval(low, high)
 
 
+def _gap_extent(bounds, original, transverse, closing, first=-.5, last=None):
+    shared = _shared_extent(bounds, original, transverse, first, last)
+    if closing is None:
+        return shared
+    # A peak at the open end cannot shorten the last intact pair's reach.
+    intact = tuple(row for row in bounds if row[0] != closing.missing_trace)
+    extended = _shared_extent(intact, original, transverse, first, last)
+    return FiniteInterval(min(shared.minimum, extended.minimum), max(shared.maximum, extended.maximum))
+
+
 def _registered_rays(shape, query, records, edges, raw, work):
     """The two groupings of one acquisition cannot vote as independent exposures."""
     traces = query.trace_positions_px
@@ -372,12 +386,7 @@ def measure_tapered_gap(source, shape, query, template, runs, windows, stock, ba
                         live+1024*sites+512*len(traces), retain=512*len(traces)):
         return None
     original = tuple((t, _original_bounds(records, edges, raw, FiniteInterval.exact(t))) for t in traces)
-    shared = _shared_extent(bounds, original, shape[1])
-    if closing is not None:
-        # A raw peak at the open end cannot shorten the projection of the last intact pair.
-        intact = tuple(row for row in bounds if row[0] != closing.missing_trace)
-        extended = _shared_extent(intact, original, shape[1])
-        shared = FiniteInterval(min(shared.minimum, extended.minimum), max(shared.maximum, extended.maximum))
+    shared = _gap_extent(bounds, original, shape[1], closing)
     if not start < shared.minimum < shared.maximum < stop or shared.maximum-shared.minimum > maximum_gap:
         return None
     return TaperedGap(ordinal, cores, tuple(b.observation_id for b in records), _rgb_bytes(values), bounds,
@@ -476,6 +485,7 @@ def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap,
             partition, rim, advance, work, None if replay is None else replay.closing_field,
             continuations=continuations, edges=edges, traces=cross_traces)
         field = measure_wall_contacts(field, walls, inventory, partition, cells, gap.ordinal, kernels, template, work)
+        field = measure_visible_seam(field, inventory, partition, cells, gap, kernels, template, work)
         return TaperedStockRead(gap, samples, chains, anchors, kernels, later, (), None,
                                  closing_rim=rim, closing_advance=advance, wall_continuations=continuations,
                                  closing_field=field)
@@ -510,5 +520,6 @@ def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap,
                                 kernels, work, None if replay is None else replay.scan)
     advance = measure_paired_advance(shape, query, stock, gap, walls, faces, terminals, scan, bands, edges, raw, work)
     scan = measure_wall_contacts(scan, walls, inventory, partition, cells, gap.ordinal, kernels, template, work)
+    scan = measure_visible_seam(scan, inventory, partition, cells, gap, kernels, template, work)
     return TaperedStockRead(gap, measured.samples, chains, measured.anchors, kernels, flanks,
                             measured.wall_scenes, faces, terminals, rim, scan, advance)

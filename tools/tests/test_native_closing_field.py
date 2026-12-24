@@ -6,9 +6,20 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import EvidenceState as State, FiniteInterval as Span, ObservationId as Id
+from x5crop.domain import Box, EvidenceState as State, FiniteInterval as Span, ObservationId as Id
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole as Role, SPATIAL_SUPPORT_REGION_COUNT
-from x5crop.detection.photo_geometry.native_closing_field import ClosingFieldProtection, continued_limit
+from x5crop.detection.photo_geometry.native_closing_field import ClosingFieldProtection, ClosingFieldRead, continued_limit
+from x5crop.detection.photo_geometry.native_closing_stock import ClosingStockContact
+from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
+from x5crop.detection.photo_geometry.native_material_compartments import (
+    NativeCompartmentUnassignedWitness as Hit, NativeMaterialCompartment as Part,
+    NativeMaterialPartition as Partition,
+)
+from x5crop.detection.photo_geometry.native_partition_scene_inventory import NativePartitionSceneRead
+from x5crop.detection.photo_geometry.native_seam_coverage import measure_visible_seam, seam_sides
+from x5crop.detection.photo_geometry.native_tapered_stock import TaperedGap, _gap_extent, _shared_extent
+from x5crop.detection.photo_geometry.native_wall_contacts import contact_replay_work, output_intervals
+from x5crop.detection.photo_geometry.template_strip_output import strip_witnesses_covered
 from x5crop.detection.photo_geometry.native_paired_advance import ClosingAdvance
 from x5crop.detection.photo_geometry.output_model import OutputBoundaryUse
 from x5crop.detection.photo_geometry.template_adjacency_coverage import AdjacencyCoverageState
@@ -34,6 +45,100 @@ class ClosingFieldTest(unittest.TestCase):
             tuple((Span(5.+100*i, 125.+100*i), Span(5., 145.)) for i in range(7)),
             (Id('top'), Id('bottom')), Span(90., 110.), measured, advance, Span(509., 520.), 2, (),
             ((101, 12., 138.), (210, 13., 139.)))
+
+    def seam_setup(self, *, end=116):
+        pair = Span(510., 520.)
+        full = Span(480., 550.)
+        contact = ClosingStockContact(Row(windows=((),)*5), 'abcd', (30, end), 125, Span(511.5, 518.5))
+        peaks = tuple((t, pair) for t in (30, 75, 110, 125))
+        gap = TaperedGap(5, tuple((i, i+2) for i in range(100, 600, 100)), (Id('b'), Id('c')),
+                         'abcd', peaks, ((-.5, full), *peaks, (149.5, full)), full, contact)
+        spans = [x for x, _ in self.scan.intervals]
+        spans[4:6] = Span(405., 550.), Span(480., 625.)
+        raw = tuple(Part(i, x, (), ()) for i, x in enumerate(spans, 1))
+        spans[4:6] = Span(405., 552.5), Span(478.5, 625.)
+        intervals = tuple((x, Span(19.5, 129.5)) for x in spans)
+        scan = replace(self.scan, intervals=intervals, shared=full)
+        width = Row(evidence=scan.measured, sites=tuple(Row(role_index=i) for i in (2, 3, 6, 7)),
+                    witnesses=tuple(enumerate(range(4))))
+        self.read = ClosingFieldRead(width, (None,)*4, scan)
+        hits = tuple(Hit(i, (5, 6)) for i in range(3))
+        boxes = Box(33, 479, 42, 490), Box(92, 540, 107, 553), Box(80, 507, 85, 534)
+        witnesses = tuple((b, 0) for b in boxes)
+        scene = NativePartitionSceneRead(Partition(raw, hits), (), (0, 1, 2),
+            tuple((b, Id(str(i)), (0.,)*3) for i, b in enumerate(boxes)), ((0, 5), (1, 5), (2, 5)))
+        self.stock = Row(gap=gap, kernels=(4, 8, 1), chains=(), flanks=())
+        self.divider = Row(partition=Partition(tuple(Part(i, x, (), ()) for i, x in enumerate(spans, 1)), hits),
+            connected_optical=Row(tapered_stock=self.stock, bounded_scene_read=scene),
+            roles=Row(original_witnesses=witnesses), width_evidence=scan.measured)
+
+    def remeasure(self, visits=10**6, memory=10**6, minimum=90.):
+        d, s = self.divider, self.stock
+        self.work = NativeCompartmentBudget('scan', 'lane', available_value_visits=visits,
+            persistent_input_bytes=0, maximum_temporary_bytes=memory)
+        s.closing_field = measure_visible_seam(self.read, d.connected_optical.bounded_scene_read, d.partition,
+            d.roles.original_witnesses, s.gap, s.kernels, Row(frame_width_px=Span(minimum, 150.)), self.work)
+        return s.closing_field.protection
+
+    def test_connected_component_excludes_only_cells_wholly_on_its_measured_side(self):
+        self.seam_setup()
+        scan = self.remeasure()
+        seam = scan.visible_seam
+        self.assertEqual(scan.intervals, self.read.protection.intervals)
+        self.assertEqual(seam_sides(scan, self.divider, self.stock), {0: 5, 1: 6})
+        self.assertEqual(seam.shared, Span(seam.projected.minimum, 533.5))
+        intervals = output_intervals(scan)
+        self.assertEqual(intervals[4][0].maximum, 533.5)
+        self.assertEqual(intervals[5][0].minimum, seam.projected.minimum)
+        self.assertTrue(strip_witnesses_covered(scan, self.divider))
+        self.assertEqual(contact_replay_work(scan, self.divider), self.work.steps[0].value_visit_bound)
+        self.assertEqual(output_intervals(replace(scan, width_axis=BoundaryAxis.Y)), intervals)
+        self.divider.roles.original_witnesses = self.divider.roles.original_witnesses[::-1]
+        with self.assertRaisesRegex(ValueError, 'visible seam'):
+            strip_witnesses_covered(scan, self.divider)
+
+    def test_no_horizontal_or_vertical_continuation_past_actual_stock(self):
+        self.seam_setup(end=105)
+        scan = self.remeasure()
+        self.assertEqual(seam_sides(scan, self.divider, self.stock), {0: 5})
+        self.assertEqual(scan.visible_seam.shared.maximum, 552.5)
+        self.stock.gap = replace(self.stock.gap, closing=replace(self.stock.gap.closing,
+                                 material_extent=Span(490.5, 518.5)))
+        self.assertIs(self.remeasure(), self.read.protection)
+
+    def test_member_specific_adjacency_survives_in_both_windows(self):
+        self.seam_setup()
+        scan = self.remeasure()
+        seam = scan.visible_seam
+        rows = [Row(relation_ordinal=i, required_interval_px=Span(495., 534.)) for i in range(1, 7)]
+        phase = Row(adjacency_continuity_observations=rows)
+        original = tuple(x for x, _ in output_intervals(scan))
+        protected = seam.preserve_adjacency(original, phase)
+        self.assertEqual(protected[4:6], (Span(405., 534.), Span(495., 625.)))
+        rows[4].relation_ordinal = 4
+        self.assertFalse(seam.preserve_adjacency(original, phase))
+        with self.assertRaises(ValueError):
+            replace(scan, visible_seam=replace(seam, ordinal=4))
+        with self.assertRaises(ValueError):
+            replace(seam, shared=Span(510., 520.))
+
+    def test_visible_seam_budget_and_original_contact_identity_are_mandatory(self):
+        self.seam_setup()
+        self.assertIsNotNone(self.remeasure().visible_seam)
+        visits = self.work.steps[0].value_visit_bound
+        for kw in (dict(memory=1), dict(visits=visits-1), dict(minimum=125.)):
+            self.assertIs(self.remeasure(**kw), self.read.protection)
+        optical = self.divider.connected_optical
+        optical.bounded_scene_read = replace(optical.bounded_scene_read, measured_indices=(1, 0, 2))
+        self.assertIs(self.remeasure(), self.read.protection)
+
+    def test_missing_peak_does_not_stop_drift_at_the_last_intact_trace(self):
+        peaks = ((10, Span(510., 520.)), (60, Span(510., 520.)), (125, Span(511., 519.)))
+        lines = ((-.5, Span(510., 520.)), (149.5, Span(510., 520.)))
+        closing = Row(missing_trace=125)
+        actual = _gap_extent(peaks, lines, 150, closing, 120., 140.)
+        self.assertEqual(actual, _shared_extent(peaks[:-1], lines, 150, 120., 140.))
+        self.assertGreater(actual.width, _shared_extent(peaks, lines, 150, 120., 140.).width)
 
     def test_wall_must_reach_both_edges_and_cross_the_sampled_strip(self):
         pixels = np.zeros((22, 31), dtype=bool)

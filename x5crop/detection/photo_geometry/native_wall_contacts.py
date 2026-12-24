@@ -36,41 +36,48 @@ def _inventory_size(scene, partition, witnesses):
 
 
 def contact_replay_work(scan, divider):
+    from .native_seam_coverage import seam_replay_work
+
+    seam = seam_replay_work(scan, divider)
     if not scan.contact_divisions:
-        return 0
-    return 8192+256*_inventory_size(divider.connected_optical.bounded_scene_read, divider.partition,
-                                    divider.roles.original_witnesses)
+        return seam
+    return seam+8192+256*_inventory_size(divider.connected_optical.bounded_scene_read, divider.partition,
+                                         divider.roles.original_witnesses)
 
 
-def _candidates(scan, scene, partition, witnesses, partial, kernels):
+def registered_wall_cells(scan, scene, partition, witnesses, partial):
     """Recover both cells' exact positions in the original and retained inventories."""
-    local, _, guard = kernels
-    groups = {}
-    if len(scene.shared_wall_cells) != len(partition.unassigned):
-        return ()
     raw = scene.geometry.compartments
-    if (len(raw) != len(partition.compartments) or len(raw) != len(scan.intervals)
+    if (len(scene.shared_wall_cells) != len(partition.unassigned)
+            or len(raw) != len(partition.compartments) or len(raw) != len(scan.intervals)
             or len(scene.measured_indices) != len(scene.original_medians) or not 1 <= partial < len(raw)):
-        return ()
+        return None
     hits = {p.witness_index: p.intersected_ordinals for p in scene.geometry.unassigned}
     boxes = {i: row[0] for i, row in zip(scene.measured_indices, scene.original_medians, strict=True)}
     if (len(hits) != len(scene.geometry.unassigned) or len(boxes) != len(scene.measured_indices)
             or len({i for i, _ in scene.shared_wall_cells}) != len(scene.shared_wall_cells)
             or len({item.witness_index for item in partition.unassigned}) != len(partition.unassigned)):
-        return ()
+        return None
+    result = []
     for (index, k), item in zip(scene.shared_wall_cells, partition.unassigned, strict=True):
         if (not 1 <= k < len(raw) or hits.get(index) != item.intersected_ordinals
                 or not 0 <= item.witness_index < len(witnesses)):
-            return ()
+            return None
         box = witnesses[item.witness_index][0]
-        if box != boxes.get(index):
-            return ()
+        allowed = ((k, k+1),) if k == partial else ((k,), (k+1,))
+        if box != boxes.get(index) or item.intersected_ordinals not in allowed:
+            return None
+        result.append((k, item, box))
+    return result
+
+
+def _candidates(scan, scene, partition, witnesses, partial, kernels):
+    local, _, guard = kernels
+    groups = {}
+    raw = scene.geometry.compartments
+    for k, item, box in registered_wall_cells(scan, scene, partition, witnesses, partial) or ():
         if k == partial:
-            if item.intersected_ordinals != (k, k+1):
-                return ()
             continue
-        if item.intersected_ordinals not in ((k,), (k+1,)):
-            return ()
         groups.setdefault(k, ([], []))[item.intersected_ordinals[0]-k].append(box)
     result = []
     for k in range(1, len(raw)):
@@ -144,6 +151,8 @@ def measure_wall_contacts(read, walls, scene, partition, witnesses, partial, ker
 
 
 def validate_divisions(scan, partial):
+    if scan.visible_seam is not None:
+        scan.visible_seam.validate(scan, partial)
     if not isinstance(scan.contact_divisions, tuple):
         raise ValueError("wall divisions require an immutable inventory")
     previous = 0
@@ -161,6 +170,9 @@ def validate_divisions(scan, partial):
 def output_intervals(scan):
     """Keep the original registration and Grid bounds intact. Change only duplicate contact padding."""
     divisions = getattr(scan, "contact_divisions", ())
+    seam = getattr(scan, "visible_seam", None)
+    if seam is not None:
+        divisions = (*divisions, seam)
     if not divisions:
         return scan.intervals
     bounds = list(scan.intervals)

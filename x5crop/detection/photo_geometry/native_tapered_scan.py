@@ -13,6 +13,7 @@ from .model import BoundaryAxis, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_profile_scan import ProfileBorder, _border
 from .native_separated_coverage import FullScanProtection
+from .native_seam_coverage import VisibleSeam
 from .native_strip_scan import strip_background
 from .native_wall_contacts import WallContactDivision, validate_divisions
 
@@ -99,6 +100,7 @@ class TaperedScanProtection(FullScanProtection):
     column_ranges: tuple[tuple[int, int], ...]
     through_stock: tuple[ThroughStockColumns | None, ...]
     contact_divisions: tuple[WallContactDivision, ...] = ()
+    visible_seam: VisibleSeam | None = None
 
     def __post_init__(self):
         validate_divisions(self, self.partial_ordinal)

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import ndimage
 
-from ...domain import ObservationId
+from ...domain import FiniteInterval, ObservationId
 from .model import SPATIAL_SUPPORT_REGION_COUNT, spatial_support_region_index
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage as Stage
@@ -35,10 +35,12 @@ class ClosingStockContact:
     original_rgb_hex: str
     trace_extent: tuple[int, int]
     missing_trace: int
+    material_extent: FiniteInterval
 
     def __post_init__(self):
         lo, hi = self.trace_extent
-        if not self.original_rgb_hex or not 0 <= lo < hi or lo <= self.missing_trace <= hi:
+        if (not self.original_rgb_hex or not 0 <= lo < hi or lo <= self.missing_trace <= hi
+                or self.material_extent.minimum < -.5 or self.material_extent.width < 1):
             raise ValueError("the measured component must stop before the unresolved trace")
 
 
@@ -101,7 +103,7 @@ def closing_contact(source, query, rows, records, values, reference, broad, work
     area = (stop-start)*(hi-lo+1)
     facets = len(reference.planes)
     keep = 8192+12*area
-    if not work.reserve(Stage.STOCK_STRIP_PROFILE, 8192+(256+64*facets)*area,
+    if not work.reserve(Stage.STOCK_STRIP_PROFILE, 8192+(260+64*facets)*area,
                         keep+(512+32*facets)*area, retain=keep):
         return None
     if source is None:
@@ -145,4 +147,6 @@ def closing_contact(source, query, rows, records, values, reference, broad, work
     absent, = missing
     if extent[0] <= absent <= extent[1]:
         return None
-    return ClosingStockContact(reference, _rgb_bytes(rgb), extent, absent)
+    sites = np.flatnonzero(component.any(axis=1))+start
+    material = FiniteInterval(int(sites[0])-.5, int(sites[-1])+.5)
+    return ClosingStockContact(reference, _rgb_bytes(rgb), extent, absent, material)
