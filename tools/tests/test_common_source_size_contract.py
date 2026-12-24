@@ -10,6 +10,7 @@ from tools.tests.template_test_support import (
 )
 from x5crop.domain import EvidenceState, FiniteInterval, ObservationId
 from x5crop.formats import FramePhysicalSpec
+from x5crop.detection.photo_geometry.native_scan_rail_height import ScanRailWitness
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_common_source_size import (
     CommonSourceSizeGap, DirectFrameHeightObservation, prove_common_source_size,
@@ -56,6 +57,7 @@ class CommonSourceSizeContractTest(unittest.TestCase):
             placement = replace(placement, placement_id=f"common-size:{index}", source_scan_geometry=source)
             placements.append(placement)
             contexts.append(SimpleNamespace(source_scan_geometry=source, competition=competition,
+                cross_input=SimpleNamespace(scan_rail_witness=None),
                 membership_projection_complete=True, local_refinements_closed=True,
                 membership_state=MembershipState.COMPLETE, membership_scope_states=(MembershipState.COMPLETE,)))
         keys = (("scope", 0), ("scope", 1))
@@ -148,6 +150,14 @@ class CommonSourceSizeContractTest(unittest.TestCase):
         contexts[1].membership_projection_complete = False
         incomplete = prove_common_source_size(initial, keys, ids, phases, contexts, observations)
         self.assertIn(CommonSourceSizeGap.INDEPENDENT_HEIGHT_PAIR_UNAVAILABLE, incomplete.gaps)
+
+    def test_global_rail_veto_cannot_become_an_independent_member_height(self):
+        initial, keys, ids, phases, contexts, observations, _ = self._problem()
+        contexts[1].cross_input.scan_rail_witness = ScanRailWitness(
+            tuple((t, 19.5, 259.5) for t in (32, 48, 64)), (True, False), 8, 2)
+        proof = prove_common_source_size(initial, keys, ids, phases, contexts, observations)
+        self.assertIn(CommonSourceSizeGap.INDEPENDENT_HEIGHT_PAIR_UNAVAILABLE, proof.gaps)
+        self.assertEqual(proof.state, EvidenceState.UNAVAILABLE)
 
     def test_native_measurements_cannot_be_deleted_or_replaced_in_a_supported_proof(self):
         initial, keys, ids, phases, contexts, observations, _ = self._problem()
