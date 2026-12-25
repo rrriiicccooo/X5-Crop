@@ -169,7 +169,7 @@ class SourceSamplingDomainContractTest(unittest.TestCase):
                 "resolved_output_slots": {"lane_output_slot_counts": [1]},
                 "output_slot_count": 1,
                 "slot_identities": [{"lane_id": "lane:0", "lane_ordinal": 1}],
-                "lanes": [{"output_footprints": [output]}],
+                "lanes": [{"output_footprints": [output], "primary_output_qualification": None}],
                 "source_composition": typed_read_model(plan),
             },
             "output": {
