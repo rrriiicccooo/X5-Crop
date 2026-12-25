@@ -205,21 +205,18 @@ def _window(row, basis, dimensions, long_center, guard):
 def _contain_contour_centers(centers, rows, widths, coverage):
     """Use recovered space on the measured side without padding the opposite side."""
     k = int(rows[0].width_axis == BoundaryAxis.Y)
-    sides = {}
-    for read in coverage.contour_reads:
-        if read.protected_limit_px is not None:
-            index = read.divider_ordinal - int(read.increasing_side_dark)
-            sides.setdefault(index, set()).add(read.increasing_side_dark)
-    for source_index, measured in sides.items():
+    for source_index, photo in enumerate(coverage.photos):
+        prior = photo.prior_normal_interval_px
+        if prior is None:
+            continue
         i = source_index if coverage.direction == 1 else len(rows)-1-source_index
         row = rows[i]
         if row.enclosing_veto_indices:
             continue
         points = visible_mandatory_footprint(row.mandatory_source_footprint, row.source_extent)
         low, high = min(p[k] for p in points), max(p[k] for p in points)
-        original = coverage.photos[source_index].original_normal_interval_px
-        old_low = min(original.minimum, low) if False in measured else low
-        old_high = max(original.maximum, high) if True in measured else high
+        old_low = min(prior.minimum, low)
+        old_high = max(prior.maximum, high)
         if (low, high) == (old_low, old_high):
             continue
         half = widths[i]/2

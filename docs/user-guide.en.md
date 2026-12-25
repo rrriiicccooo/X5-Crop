@@ -851,6 +851,10 @@ size measured across the strip to check whether both ends point to the same over
 It trims only the excess on that side and leaves the opposite edge in place. If an estimated edge
 lacks consistent support along the gap, the original margin stays in place.
 
+For a slanted gap, X5 Crop checks the edge at several points along its length. If only one end is
+unclear, it can check nearby color, brightness, and texture. A consistent edge can reduce the extra
+space allowed for tilt. Conflicting measurements keep the wider margin.
+
 X5 Crop allows room for deskew and pixel rounding while protecting the entire image and all four corners.
 When an edge is uncertain, the program can recheck both outer edges of the film at that photo.
 Margins may exceed 3% or be uneven near the end of a scan. Wider margins still allow automatic output

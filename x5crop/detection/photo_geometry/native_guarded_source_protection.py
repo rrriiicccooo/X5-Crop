@@ -9,6 +9,7 @@ from ...domain import FiniteInterval, ObservationId
 from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_compartment_work import NativeCompartmentStage
 from .native_guarded_contour import GuardedContourRead, measure_guarded_contour
+from .native_guarded_face_projection import reserve_face_projection, supported_face_reach
 from .native_partition_exterior import (
     PartitionExteriorPlan, PartitionExteriorRead, PartitionExteriorSide,
     observe_partition_exterior, replay_partition_exterior,
@@ -36,6 +37,7 @@ class GuardedSourcePhoto:
     left_face: GuardedSourceFace | None
     right_face: GuardedSourceFace | None
     exterior_read: PartitionExteriorRead
+    prior_normal_interval_px: FiniteInterval | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +69,10 @@ class GuardedSourceProtection:
             original, normal, trace = (photo.original_normal_interval_px, photo.protected_normal_interval_px,
                                        photo.protected_trace_interval_px)
             read = photo.exterior_read
+            prior = photo.prior_normal_interval_px
+            if prior is not None and not (original.minimum <= prior.minimum <= normal.minimum
+                                           and normal.maximum <= prior.maximum <= original.maximum):
+                raise ValueError('measured face escaped the preceding protection interval')
             if (photo.source_ordinal != index
                     or not -.5 <= original.minimum <= normal.minimum < normal.maximum <= original.maximum <= length - .5
                     or not -.5 <= trace.minimum < trace.maximum <= width - .5
@@ -142,18 +148,22 @@ def _verify_join_pixels(original, dividers, plan):
                 raise ValueError('photo protection used another scan rail instead of the original join')
 
 
+def _complete_faces(aliases, facts, raw, traces):
+    side = frozenset(aliases)
+    return tuple(fact for fact in facts
+                 if (fact.original_edge_id in side and fact.material_edge_id in side
+                     and tuple(sample.trace for sample in fact.samples) == traces
+                     and all(sample.source_transition_ids and all(
+                         (point := raw.get(key)) is not None and point.trace_coordinate_px == sample.trace
+                         for key in sample.source_transition_ids) for sample in fact.samples)))
+
+
 def _face_bounds(ordinal, dark, dividers, connected, edges, raw, traces, span):
     if not 1 <= ordinal <= len(dividers):
         return None
     divider = dividers[ordinal - 1]
     aliases = divider.plan.left_ids if dark else divider.plan.right_ids
-    side = frozenset(aliases)
-    completed = tuple(fact for fact in connected.get((ordinal, dark), ())
-                      if (fact.original_edge_id in side and fact.material_edge_id in side
-                          and tuple(sample.trace for sample in fact.samples) == traces
-                          and all(sample.source_transition_ids and all(
-                              (point := raw.get(key)) is not None and point.trace_coordinate_px == sample.trace
-                              for key in sample.source_transition_ids) for sample in fact.samples)))
+    completed = _complete_faces(aliases, connected.get((ordinal, dark), ()), raw, traces)
     if not completed or len({fact.material_group_id for fact in completed}) != 1:
         return None
     measured = _native_face_hull(aliases, dark, edges, raw, span)
@@ -163,7 +173,7 @@ def _face_bounds(ordinal, dark, dividers, connected, edges, raw, traces, span):
                              aliases, measured)
 
 
-def _native_face_hull(aliases, dark, edges, raw, span):
+def _native_face_hull(aliases, dark, edges, raw, span, *, faces=()):
     if not aliases:
         return None
     native = []
@@ -179,6 +189,13 @@ def _native_face_hull(aliases, dark, edges, raw, span):
         angles = edge.full_direction_interval_degrees
         cap = max(SPEC.maximum_measurable_line_angle_degrees, abs(angles.minimum), abs(angles.maximum))
         directions = FiniteInterval(-cap, cap)
+        if faces:
+            reach = supported_face_reach(edge, originals, faces, span, cap)
+            if reach is not None:
+                # Only the extra search angle is localized. The entire native
+                # position x direction box and joint vertices still apply.
+                native.append(reach)
+                directions = angles
         regions = [(edge.full_position_interval_px, edge.physical_line_region),
                    (edge.effective_full_position_interval_px, edge.physical_line_region)]
         if edge.position_protection_interval_px is not None:
@@ -191,6 +208,27 @@ def _native_face_hull(aliases, dark, edges, raw, span):
                       for position, region in regions)
         native.extend(point.physical_position_interval_px for point in originals)
     return FiniteInterval(min(x.minimum for x in native), max(x.maximum for x in native))
+
+
+def _tighten_registered_faces(photo, connected, edges, raw, traces, witness, guard, work):
+    lo, hi = photo.protected_normal_interval_px.minimum, photo.protected_normal_interval_px.maximum
+    for face in (photo.left_face, photo.right_face):
+        if face is None:
+            continue
+        dark = face.increasing_side_dark
+        if (hi <= witness.maximum if dark else lo >= witness.minimum):
+            continue
+        ids = face.original_edge_ids
+        facts = connected[face.divider_ordinal, dark]
+        if not reserve_face_projection(work, ids, edges, facts, len(traces)):
+            continue
+        complete = _complete_faces(ids, facts, raw, traces)
+        hull = _native_face_hull(ids, dark, edges, raw, photo.protected_trace_interval_px, faces=complete)
+        if dark:
+            hi = min(hi, max(witness.maximum, hull.maximum+guard))
+        else:
+            lo = max(lo, min(witness.minimum, hull.minimum-guard))
+    return FiniteInterval(lo, hi)
 
 
 def measure_guarded_source_protection(pixels, guarded, query, edges, raw, work, *, replay=None):
@@ -323,6 +361,7 @@ def measure_guarded_source_protection(pixels, guarded, query, edges, raw, work, 
         photos.append(GuardedSourcePhoto(part.ordinal, original, normal, span, left, right, exterior))
     # A verified face can identify the divider for a direct material check
     # across from it. Contour reads never serve as new opposite faces.
+    prior = tuple(photo.protected_normal_interval_px for photo in photos)
     reads = []
     for ordinal, divider in enumerate(dividers, 1):
         left_photo, right_photo = photos[ordinal-1:ordinal+1]
@@ -353,6 +392,10 @@ def measure_guarded_source_protection(pixels, guarded, query, edges, raw, work, 
         else:
             lo = max(lo, min(witness_bounds[index].minimum, read.protected_limit_px))
         photos[index] = replace(photo, protected_normal_interval_px=FiniteInterval(lo, hi))
+    for i, photo in enumerate(photos):
+        refined = _tighten_registered_faces(photo, connected, edges, raw, traces, witness_bounds[i], guard, work)
+        if refined != prior[i]:
+            photos[i] = replace(photo, protected_normal_interval_px=refined, prior_normal_interval_px=prior[i])
     result = GuardedSourceProtection(guarded.source_id, guarded.lane_id, query.query_id, guarded.width_axis,
                                     guarded.source_shape, guarded.direction, guard, exact_rgb, cuts, tuple(photos),
                                     tuple(reads))

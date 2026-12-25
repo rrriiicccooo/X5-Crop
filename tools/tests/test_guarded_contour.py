@@ -8,8 +8,11 @@ import numpy as np
 
 from x5crop.domain import FiniteInterval as Span, ObservationId
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
+from x5crop.detection.photo_geometry.measurement_model import BroadMaterialTraceObservation, MaterialBackgroundSide
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_guarded_contour import measure_guarded_contour
+from x5crop.detection.photo_geometry.native_guarded_face_projection import reserve_face_projection
+from x5crop.detection.photo_geometry.native_guarded_source_protection import _native_face_hull
 from x5crop.detection.photo_geometry.native_photo_material_membership import _pack
 
 
@@ -70,3 +73,91 @@ class GuardedContourTest(unittest.TestCase):
         self.assertFalse(self.work.exhausted)
         self.assertIsNone(self.run_read(memory=step.live_byte_bound-1))
         self.assertEqual(self.work.steps, [])
+
+    def clipped_read(self, dark, index, *, wrong_peak=False, detached=False, replay=None):
+        traces = (8, 18, 28, 38, 48)
+        contact, clipped = (39.5, 19.5) if dark else (79.5, 99.5)
+        first, past = (20, 120) if dark else (0, 100)
+        material = self.mask[first:past].copy()
+        if not detached:
+            material[0 if dark else -1, traces[index]] = True
+        left = NS(original_trace_bounds=tuple((t, Span(0., clipped if dark and j == index else 39.5))
+                                              for j, t in enumerate(traces)))
+        right = NS(original_trace_bounds=tuple((t, Span(clipped if not dark and j == index else 79.5, 119.5))
+                                               for j, t in enumerate(traces)))
+        divider = NS(material_mask_hex=_pack(material),
+            plan=NS(left_ids=(self.edge,), right_ids=(self.edge,), read_interval=(first, past)))
+        side = MaterialBackgroundSide.RIGHT if dark else MaterialBackgroundSide.LEFT
+        a, b = (200., 100.) if dark else (100., 200.)
+        raw = {}
+        for j, t in enumerate(traces):
+            pos = contact + (5 if wrong_peak and j == index else 0)
+            key = ObservationId(f"peak:{t}")
+            raw[key] = BroadMaterialTraceObservation(key, "registered", j//2, j, t, pos,
+                Span.exact(pos), Span(pos-1, pos+1), (.25, .5), (100., 98.), 10., 90., 1., a, b,
+                a/10, b/10, -1 if dark else 1, side, 1., 70., 1., True)
+        edge = NS(physical_line_region=PhysicalLineRegion(28., ((contact, 0.),)),
+                  sequence_connection_constraint=None, transition_ids=tuple(raw))
+        work = NativeCompartmentBudget("src", "lane", available_value_visits=self.limit,
+            persistent_input_bytes=0, maximum_temporary_bytes=self.limit)
+        return measure_guarded_contour(None if replay else self.image, divider, 1, dark, left, right, self.span,
+            Span(-.5, 119.5), Span(contact-10, contact+10), {self.edge: edge}, raw, self.refs, 2, 8,
+            self.image.shape[:2], work, replay=replay)
+
+    def test_clipped_end_requires_original_peak_and_one_fixed_midpoint(self):
+        for dark in (False, True):
+            for i, t, mid in ((0, 8, 13), (4, 48, 43)):
+                read = self.clipped_read(dark, i)
+                self.assertEqual(read.clipped_trace_cut, (t, 20 if dark else 100))
+                self.assertEqual(read.trace_cuts[i], (mid, 40 if dark else 80))
+                self.assertIsNotNone(read.protected_limit_px)
+                self.assertEqual(read, self.clipped_read(dark, i, replay=read))
+                self.assertIsNone(self.clipped_read(dark, i, wrong_peak=True))
+                self.assertIsNone(self.clipped_read(dark, i, detached=True))
+            self.assertIsNone(self.clipped_read(dark, 2))
+        self.mask[76, 43] = False
+        self.assertIsNone(self.clipped_read(False, 4))
+
+
+class GuardedFaceProjectionTest(unittest.TestCase):
+    def setUp(self):
+        self.span = Span(0., 1000.)
+        self.line = PhysicalLineRegion(500., ((300., 0.),))
+        self.raw = {t: NS(trace_coordinate_px=t, transition_id=t, physical_position_interval_px=Span(299., 301.))
+                    for t in (100, 500, 900)}
+        self.edge = NS(observation_id="A", polarity=1, physical_line_region=self.line, reference_trace_px=500.,
+            full_direction_interval_degrees=Span(-1., 1.), transition_ids=tuple(self.raw),
+            sequence_connection_constraint=None, full_position_interval_px=Span(298., 302.),
+            effective_full_position_interval_px=Span(298., 302.), position_protection_interval_px=None)
+        self.face = NS(samples=tuple(NS(trace=t, observed_center_px=Span(299., 301.)) for t in self.raw),
+                       shared_native_region=self.line)
+
+    def hull(self, faces=True):
+        return _native_face_hull(("A",), False, {"A": self.edge}, self.raw, self.span,
+                                 faces=(self.face,) if faces else ())
+
+    def test_whole_domain_keeps_unmeasured_gaps_native_angles_and_extra_positions(self):
+        original = self.hull(False)
+        self.assertGreater(self.hull().minimum, original.minimum)
+        self.assertLess(self.hull().minimum, 286.)  # half a trace pitch of unobserved reach
+        self.edge.position_protection_interval_px = Span(280., 310.)
+        self.assertLess(self.hull().minimum, 272.)  # independent full direction x position
+        self.raw[500].physical_position_interval_px = Span(255., 390.)
+        self.assertLessEqual(self.hull().minimum, 255.)
+        self.assertGreaterEqual(self.hull().maximum, 390.)
+
+    def test_mismatched_raw_joint_or_unobserved_zone_keeps_full_reach(self):
+        self.face.shared_native_region = PhysicalLineRegion(500., ((303., 0.),))
+        self.assertEqual(self.hull(), self.hull(False))
+        self.face.shared_native_region = self.line
+        self.raw[100].physical_position_interval_px = Span(302., 304.)
+        self.assertEqual(self.hull(), self.hull(False))
+        self.edge.transition_ids = (500, 900)
+        self.assertEqual(self.hull(), self.hull(False))
+
+    def test_no_room_for_optional_projection_preserves_the_existing_budget(self):
+        work = NativeCompartmentBudget("src", "lane", available_value_visits=1,
+                                       persistent_input_bytes=0, maximum_temporary_bytes=10**6)
+        self.assertFalse(reserve_face_projection(work, ("A",), {"A": self.edge}, (self.face,), 3))
+        self.assertFalse(work.exhausted)
+        self.assertFalse(work.steps)

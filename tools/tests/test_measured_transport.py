@@ -156,9 +156,9 @@ class MeasuredTransportTest(unittest.TestCase):
                          mandatory_source_footprint=polygon)
                 for dark in (False, True):
                     original = Span(20., 140.) if dark else Span(0., 120.)
-                    part = NS(original_normal_interval_px=original)
-                    read = NS(divider_ordinal=1, increasing_side_dark=dark, protected_limit_px=120. if dark else 20.)
-                    coverage = NS(contour_reads=(read,), direction=direction, photos=(part, part))
+                    part = NS(prior_normal_interval_px=original)
+                    other = NS(prior_normal_interval_px=None)
+                    coverage = NS(direction=direction, photos=(part, other) if dark else (other, part))
                     centers = [70., 70.]
                     _contain_contour_centers(centers, (row, row), (106., 106.), coverage)
                     expected = [73., 70.] if dark else [70., 67.]

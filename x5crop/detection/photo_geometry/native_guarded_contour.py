@@ -10,6 +10,8 @@ import math
 import numpy as np
 
 from ...domain import FiniteInterval, ObservationId
+from .inferred_contact import signed_broad_contact
+from .measurement_model import BroadMaterialTraceObservation
 from .model import (
     NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT,
     independent_spatial_support_count,
@@ -29,13 +31,20 @@ class GuardedContourRead:
     original_rgb_hex: str
     matching_edge_ids: tuple[ObservationId, ...]
     protected_limit_px: float | None
+    clipped_trace_cut: tuple[int, int] | None = None
 
 
-def _registered_contacts(cuts, aliases, edges, raw, gap, slope):
+def _registered_contacts(cuts, aliases, edges, raw, gap, slope, *, clipped=None, dark=False, lattice=()):
     # Compare one and the same straight edge to every measured cut. No
     # adaptive choice of the best trace, lateral shift or second-best peak.
     intervals = {t: FiniteInterval(c-.5-gap, c-.5+gap) for t, c in cuts}
     traces = tuple(intervals)
+    if clipped is not None:
+        # The midpoint is an extra RGB check, never a replacement raw peak.
+        # Require the original lattice including its dim endpoint on one edge.
+        covered = tuple(t for t in lattice if t in intervals)
+        if independent_spatial_support_count(lattice, covered) != SPATIAL_SUPPORT_REGION_COUNT:
+            return ()
     line = physical_line_region_in_slopes(tuple(intervals.items()), FiniteInterval(-slope, slope),
                                           .5*(traces[0]+traces[-1]))
     if line is None:
@@ -45,13 +54,31 @@ def _registered_contacts(cuts, aliases, edges, raw, gap, slope):
         edge = edges[key]
         samples = tuple(raw[k] for k in edge.transition_ids)
         original = tuple(s.trace_coordinate_px for s in samples)
+        if clipped is not None:
+            if (original != lattice or not all(isinstance(s, BroadMaterialTraceObservation)
+                    and signed_broad_contact(s) and s.polarity == (-1 if dark else 1) for s in samples)
+                    or len({s.query_id for s in samples}) != 1):
+                continue
+            end = samples[lattice.index(clipped[0])]
+            bound = end.physical_position_interval_px
+            if (bound.minimum <= clipped[1]-.5 if dark else bound.maximum >= clipped[1]-.5):
+                continue
+            witness = physical_line_region_in_slopes(((clipped[0], bound),), FiniteInterval(-slope, slope),
+                                                      line.reference_trace_px)
+            joint = intersect_physical_line_regions(line, witness) if witness is not None else None
+            if joint is None:
+                continue
+            samples = tuple(s for s in samples if s is not end)
+            original = tuple(s.trace_coordinate_px for s in samples)
+        else:
+            joint = line
         if (len(set(original)) != len(samples) or not set(original).issubset(intervals)
                 or independent_spatial_support_count(traces, original) != SPATIAL_SUPPORT_REGION_COUNT):
             continue
         if any(s.physical_position_interval_px.maximum < intervals[s.trace_coordinate_px].minimum
                or s.physical_position_interval_px.minimum > intervals[s.trace_coordinate_px].maximum for s in samples):
             continue
-        joint = intersect_physical_line_regions(line, edge.physical_line_region)
+        joint = intersect_physical_line_regions(joint, edge.physical_line_region)
         link = edge.sequence_connection_constraint
         if joint is not None and link is not None:
             joint = intersect_physical_line_regions(joint, link.original_physical_line_region)
@@ -60,6 +87,34 @@ def _registered_contacts(cuts, aliases, edges, raw, gap, slope):
         if joint is not None:
             result.append(key)
     return tuple(result)
+
+
+def _midpoint_contact(cuts, index, mask, first, gap, local, dark):
+    """Only a mask ending on the photo side of the first or last ray is censored."""
+    if len(cuts) < 4 or index not in (0, len(cuts)-1):
+        return None
+    trace, cut = cuts[index]
+    neighbor = cuts[1 if index == 0 else -2][0]
+    mid = (trace+neighbor)//2
+    if mid in (trace, neighbor):
+        return None
+    # Require material reaching the actual read boundary. A conflicting
+    # interior contact, even on an end ray, may not be skipped.
+    if not mask[0 if dark else -1, trace]:
+        return None
+    stock = np.flatnonzero(mask[:, mid])
+    if not stock.size:
+        return None
+    offset = int(stock[0] if dark else stock[-1]+1)
+    depth = 2*(local+gap)
+    flank = mask[offset:offset+depth, mid] if dark else mask[max(0, offset-depth):offset, mid]
+    if len(flank) != depth or not flank.all():
+        return None
+    contact = first + offset
+    if (not first+gap+local//2 <= contact <= first+len(mask)-gap-local//2
+            or (contact <= cut+gap if dark else contact >= cut-gap)):
+        return None
+    return mid, contact
 
 
 def _signed_contacts(patches, references, gap, local, dark):
@@ -131,24 +186,38 @@ def measure_guarded_contour(pixels, divider, ordinal, dark, left, right, span, o
             or not work.reserve(NativeCompartmentStage.GUARDED_CONTOUR, visits, peak, retain=retain)):
         return None
     cuts = []
+    clipped_index = None
+    margin = gap+local//2
     for (t, a), (u, b) in zip(left.original_trace_bounds, right.original_trace_bounds, strict=True):
         at = a.maximum if dark else b.minimum
         cut = math.ceil(at)
         if (t != u or not radius <= t < width-radius or cut-.5 != at or not span.contains(t)
                 or b.minimum-a.maximum < 2*(local+gap)
-                or not first+gap+local//2 <= cut <= past-gap-local//2
                 or not local+gap <= cut <= length-local-gap):
             return None
+        if not first+margin <= cut <= past-margin:
+            on_photo_side = cut < first+margin if dark else cut > past-margin
+            if clipped_index is not None or not first <= cut <= past or not on_photo_side:
+                return None
+            clipped_index = len(cuts)
         cuts.append((t, cut))
+    clipped = None
+    mask = _unpack(divider.material_mask_hex, (past-first, width))
+    if clipped_index is not None:
+        midpoint = _midpoint_contact(cuts, clipped_index, mask, first, gap, local, dark)
+        if midpoint is None or not local+gap <= midpoint[1] <= length-local-gap:
+            return None
+        clipped = cuts[clipped_index]
+        cuts[clipped_index] = midpoint
     cuts = tuple(cuts)
     if (not cuts or tuple(sorted(set(t for t, _ in cuts))) != tuple(t for t, _ in cuts)
             or cuts[0][0] + 2*radius >= cuts[-1][0]):
         return None
-    mask = _unpack(divider.material_mask_hex, (past-first, width))
     if not _continuous_contact(mask, first, cuts, gap, local//2, dark):
         return None
     slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
-    matched = _registered_contacts(cuts, aliases, edges, raw, gap, slope)
+    matched = _registered_contacts(cuts, aliases, edges, raw, gap, slope, clipped=clipped, dark=dark,
+                                    lattice=tuple(t for t, _ in left.original_trace_bounds))
     if not matched:
         return None
     patch_shape = (trace_count, 2*(local+gap), 2*radius+1, 3)
@@ -168,4 +237,4 @@ def measure_guarded_contour(pixels, divider, ordinal, dark, left, right, span, o
         else:
             limit = min(hull.minimum, min(c for _, c in cuts)-.5-gap-reach)-gap
     return GuardedContourRead(ordinal, dark, cuts, aliases, patches.astype("<u2", copy=False).tobytes().hex(),
-                              matched, limit)
+                              matched, limit, clipped)

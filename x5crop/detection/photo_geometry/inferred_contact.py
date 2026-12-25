@@ -20,7 +20,7 @@ class InferredContact:
     samples: tuple[BroadMaterialTraceObservation, ...]
 
 
-def _signed(t):
+def signed_broad_contact(t):
     side = MaterialBackgroundSide.RIGHT if t.polarity < 0 else MaterialBackgroundSide.LEFT
     return (t.native_broad_luma and t.background_side == side
             and t.polarity*(t.right_texture_mean-t.left_texture_mean) > 0
@@ -124,7 +124,7 @@ def confirm_inferred_end(common, placements, index, role, cross, anchor, source,
         return (cross.contains(t.trace_coordinate_px)
                 and abs(t.canonical_coordinate_px-edge.canonical_position_px) <= reach
                 and interval.minimum <= physical.maximum and physical.minimum <= interval.maximum
-                and _signed(t))
+                and signed_broad_contact(t))
     samples = tuple(t for t in source(index, left, right, reach) if matches(t))
     contact = _contacts(samples, high, cross, SPEC.local_window_px(scale))
     if contact is None:
