@@ -705,8 +705,10 @@ def reconstruct_photo_geometry(
             if balanced is not plan:
                 terminal_plan = joint_plan = balanced
         if (len(prepared) == 1 and joint_plan is None and common_phase_output is None
-                and common_h_output is not None and plan is not None and plan.inferred_cycle_px > 0):
-            joint_plan = common_h_output.delivery_composition
+                and common_h_output is not None and plan is not None):
+            from .inferred_contact import registered_contacts
+
+            joint_plan = common_h_output.delivery_composition(registered_contacts(lane))
         if (len(prepared) == 1 and joint_plan is None and target is not None and primary_qualification is not None
                 and common_h_output is None
                 and photo_frame_output_attempt is None and global_size_recovery is None and plan is not None):
@@ -718,6 +720,12 @@ def reconstruct_photo_geometry(
             if raster_exterior is not None:
                 joint_plan = compose_raster_material(plan, rows, raster_exterior,
                     lane.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum)
+        if (len(prepared) == 1 and joint_plan is None and isinstance(target, FormatPlacement)
+                and plan is not None and lane.phase_competition.status == PhaseFitStatus.RESOLVED
+                and primary_qualification.state == EvidenceState.SUPPORTED):
+            from .measured_transport import measured_transport_windows
+
+            joint_plan = measured_transport_windows(target, plan, primary_rows=tuple(physical_rows))
         target_outputs = (() if plan is None else plan.windows) if joint_plan is None else tuple(
             w for w in joint_plan.windows if w.lane_id == lane.lane.domain.lane_id)
         proof = primary_qualification.evidence

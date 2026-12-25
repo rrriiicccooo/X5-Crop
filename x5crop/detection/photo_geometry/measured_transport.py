@@ -1,27 +1,32 @@
-"""Apply a strip's inferred transport reserve only where it is still needed.
+"""Balance a photograph within its own registered transport constraints.
 
 A supported proposal keeps its original cycle. Before the final content check,
-two independently registered anchors may locate their own photograph. No
-inferred endpoint or another frame's measurement can take their place.
+registered ends may locate their own photograph. An inferred end needs
+separate source corroboration and retains its full aperture envelope.
 """
 
 from dataclasses import dataclass, replace
 
 from ...domain import FiniteInterval, ObservationId
+from .inferred_contact import InferredContact, confirm_inferred_end
 from .model import BoundaryAxis, BoundaryRole, PositionSource
 from .output_model import fixed_output_coverage, visible_mandatory_footprint
 from .template_model import SequenceBindingUse
-from .template_photo_support import native_sequence_projection
+from .template_photo_support import full_line_projection, native_sequence_projection
 
 
 @dataclass(frozen=True, slots=True)
 class MeasuredTransportPair:
-    start_id: ObservationId
-    end_id: ObservationId
+    start_id: ObservationId | None
+    end_id: ObservationId | None
     start_px: FiniteInterval
     end_px: FiniteInterval
     member_ids: tuple[str, ...]
     cycle_px: float
+    original_span_px: FiniteInterval
+    start_fit_px: FiniteInterval
+    end_fit_px: FiniteInterval
+    contact: InferredContact | None = None
 
     def protected_span(self, window):
         k = int(window.width_axis == BoundaryAxis.Y)
@@ -30,14 +35,62 @@ class MeasuredTransportPair:
         return FiniteInterval(min(own.minimum, self.start_px.minimum, self.end_px.minimum),
                               max(own.maximum, self.start_px.maximum, self.end_px.maximum))
 
+    def balanced_span(self, window, target):
+        """Reduce the wider side only when both independent centre predictions agree."""
+        original = self.original_span_px
+        protected = self.protected_span(window)
+        low, high = protected.minimum, protected.maximum
+        if not original.minimum <= low < high <= original.maximum:
+            return None
+        left, right = original.minimum, original.maximum
+        if self.cycle_px and self.contact is None:
+            # First isolate the portion needed by this measured slot, keeping
+            # the centre wherever protection permits. No second image crop.
+            width = max(target, protected.width)
+            if width >= min(original.width, self.cycle_px):
+                return None
+            left = min(low, max(left, high-width, original.center-width/2))
+            right = min(right, max(high, left+width))
+        first, last = (self.start_fit_px, self.end_fit_px)[::window.sequence_direction]
+        physical = window.fixed_size.frame_width_px
+        # Twice the centre predicted from each end using the shared aperture.
+        # Their hull also contains every midpoint of the two fitted ends.
+        lower = min(2*first.minimum+physical, 2*last.minimum-physical)
+        upper = max(2*first.maximum+physical, 2*last.maximum-physical)
+        minimum = physical
+        if self.contact is not None:
+            # Never cut on the directly observed side of a one-ended
+            # inference. The original raster target is also a lower bound.
+            minimum = max(physical, target)
+            if not (left+right > upper if self.contact.high else left+right < lower):
+                return None
+        if left+right < lower:
+            left = min(low, lower-right, right-minimum)
+        elif left+right > upper:
+            right = max(high, upper-left, left+minimum)
+        if right-left < minimum or left < original.minimum or right > original.maximum:
+            return None
+        return FiniteInterval(left, right)
+
     def covers(self, window, cycle):
         a, b = (self.start_px, self.end_px)[::window.sequence_direction]
         k = int(window.width_axis == BoundaryAxis.Y)
         length = _span(window.required_source_footprint, k)
+        absent = tuple(x is None for x in (self.start_id, self.end_id))[::window.sequence_direction]
+        if self.contact is None:
+            if any(absent):
+                return False
+        elif (not cycle or absent != (not self.contact.high, self.contact.high)
+              or not self.contact.samples):
+            return False
         return (self.cycle_px == cycle and self.start_id != self.end_id
                 and self.member_ids == tuple(member.geometry_id for member in window.member_budgets)
+                and length.width == window.joint_spans_px[0]
                 and length.minimum <= a.minimum <= a.maximum < b.minimum <= b.maximum <= length.maximum
-                and window.fixed_size.frame_width_px <= window.joint_spans_px[0] < cycle
+                and window.fixed_size.frame_width_px <= window.joint_spans_px[0] < self.original_span_px.width
+                and (cycle == 0 or window.joint_spans_px[0] < cycle)
+                and self.original_span_px.minimum <= length.minimum < length.maximum <= self.original_span_px.maximum
+                and window.requested_source_footprint == window.required_source_footprint
                 and window.guard.length is None and window.guard.cross is None
                 and not window.saturation_facts and window.terminal_pair is None
                 and window.raster_source_footprint is None and window.veto_position_basis is None)
@@ -48,14 +101,14 @@ def _span(polygon, k):
 
 
 def _independent_bindings(bindings):
-    if len(bindings) != 2 or any(b is None or b.use != SequenceBindingUse.PHASE_ANCHOR
+    if not bindings or any(b is None or b.use != SequenceBindingUse.PHASE_ANCHOR
             or b.line_evidence is None or b.line_evidence.physical_line_region is None
             or b.line_evidence.physical_position_offset_px != FiniteInterval.exact(0.)
             or b.line_evidence.sequence_connection_constraint is not None for b in bindings):
         return False
     groups = tuple({b.observation_id, b.evidence_group_id, b.binding_support_id,
                     *b.correlated_binding_group_ids} for b in bindings)
-    return groups[0].isdisjoint(groups[1])
+    return len(groups) == 1 or groups[0].isdisjoint(groups[1])
 
 
 def _extent(binding, cross):
@@ -74,6 +127,10 @@ def _same_frame(placement, member, index, bindings):
         return False
     for role, edge, binding in zip((BoundaryRole.START, BoundaryRole.END), (frame.start, frame.end),
                                     bindings, strict=True):
+        if binding is None:
+            if edge.role != role or edge.position_source != PositionSource.INFERRED_SEQUENCE:
+                return False
+            continue
         if (edge.role != role or edge.position_source != PositionSource.OBSERVED_TRANSITION
                 or edge.position_observation_ids != (binding.observation_id,)
                 or edge.line_evidence != binding.line_evidence
@@ -83,65 +140,84 @@ def _same_frame(placement, member, index, bindings):
     return True
 
 
-def _measured_window(common, index, original, cycle, target):
-    row = common.output_footprints[index]
-    bindings = common.sequence_fit.role_bindings[2*index:2*index+2]
-    if (original.joint_spans_px[0] != cycle or original.saturation_facts
+def _measured_window(owner, row, members, placements, index, original, cycle, target, contacts):
+    fit = owner.sequence_fit
+    bindings = fit.role_bindings[2*index:2*index+2]
+    direct = tuple(b for b in bindings if b is not None)
+    if ((cycle and original.joint_spans_px[0] != cycle) or original.saturation_facts
             or original.required_source_footprint != original.requested_source_footprint
             or original.guard.length is not None or original.guard.cross is not None
             or original.veto_position_basis is not None or row.compartment_window is not None
             or original.terminal_pair is not None or original.raster_source_footprint is not None
-            or not _independent_bindings(bindings)):
+            or len(bindings) != 2 or not _independent_bindings(direct)
+            or (len(direct) < 2 and (not cycle or contacts is None))):
         return original
-    indices = common.frame_member_indices[index] if common.frame_member_indices else range(len(common.placements))
-    if (not row.members or len(indices) != len(row.members) or any(
-            not _same_frame(common.placements[j], m, index, bindings)
-            for j, m in zip(indices, row.members, strict=True))):
+    if (not members or len(placements) != len(members) or any(
+            m.compartment_window is not None or m.raster_axis_long_start_px is not None
+            or m.native_compartment_protection is not None or m.balanced_review_width
+            or not _same_frame(p, m, index, bindings) for p, m in zip(placements, members, strict=True))):
         return original
     k = int(original.width_axis == BoundaryAxis.Y)
     cross = _span(original.required_source_footprint, 1-k)
-    edges = tuple(_extent(b, cross) for b in bindings)
+    edges = [_extent(b, cross) for b in direct]
+    # Use fits only to decide which way to balance. Full marginal and
+    # joint projected uncertainty still constrain both sides.
+    centers = [full_line_projection(x.fit_position_interval_px,
+        x.line_evidence.fit_direction_interval_degrees, x.line_evidence.reference_trace_px,
+        FiniteInterval.exact(cross.center)) for x in direct]
+    contact = None
+    if len(direct) == 1:
+        missing = bindings.index(None)
+        scale = placements[0].source_scan_geometry.scale_authority.width_axis_px_per_mm.maximum
+        result = confirm_inferred_end(owner, placements, index, missing, cross, edges[0], contacts, scale)
+        if result is None:
+            return original
+        contact, middle, bound = result
+        edges.insert(missing, bound)
+        centers.insert(missing, middle)
     a, b = edges[::original.sequence_direction]
-    aperture = common.sequence_fit.template.frame_width_px
+    aperture = fit.template.frame_width_px
     if (a.maximum >= b.minimum or b.maximum-a.minimum < aperture.minimum
             or b.minimum-a.maximum > aperture.maximum):
         return original
     current = _span(original.required_source_footprint, k)
-    proof = MeasuredTransportPair(bindings[0].observation_id, bindings[1].observation_id, *edges,
-                                  tuple(m.geometry_id for m in row.members), cycle)
-    span = proof.protected_span(original)
-    lo, hi = span.minimum, span.maximum
-    width = max(target, hi-lo)
-    if not current.minimum <= lo < hi <= current.maximum or width >= min(current.width, cycle):
+    ids = tuple(None if x is None else x.observation_id for x in bindings)
+    proof = MeasuredTransportPair(*ids, *edges, tuple(m.geometry_id for m in members),
+                                  cycle, current, *centers, contact)
+    span = proof.balanced_span(original, target)
+    if span is None or span.width >= current.width:
         return original
-    # Preserve the short side and the original centre wherever possible.
-    # Only remove optional space, never add it back on an opposite side.
-    left = max(current.minimum, hi-width, min(lo, current.center-width/2))
-    right = min(current.maximum, max(hi, left+width))
-    left = min(left, lo)
-    if right-left < original.fixed_size.frame_width_px:
-        return original
-    requested = tuple(tuple(v if axis != k else (left if v == current.minimum else right)
+    requested = tuple(tuple(v if axis != k else (span.minimum if v == current.minimum else span.maximum)
                       for axis, v in enumerate(vertex)) for vertex in original.requested_source_footprint)
-    budgets = tuple(fixed_output_coverage(m, requested=requested) for m in row.members)
-    trial = replace(original, joint_spans_px=(width, original.joint_spans_px[1]),
+    budgets = tuple(fixed_output_coverage(m, requested=requested) for m in members)
+    trial = replace(original, joint_spans_px=(span.width, original.joint_spans_px[1]),
                     required_source_footprint=requested, requested_source_footprint=requested,
                     coverage=fixed_output_coverage(row, requested=requested), member_budgets=budgets,
                     measured_transport=proof)
     return trial if trial.supported and proof.covers(trial, cycle) else original
 
 
-def measured_transport_windows(common, plan):
-    if (plan is None or plan.inferred_cycle_px <= 0 or not common.budget_supported or not plan.supported
-            or len(common.output_footprints) != len(plan.windows)):
+def measured_transport_windows(owner, plan, *, primary_rows=None, contacts=None):
+    primary = primary_rows is not None
+    rows = primary_rows if primary else owner.output_footprints
+    if (plan is None or not plan.supported or len(rows) != len(plan.windows)
+            or (not primary and not owner.budget_supported)):
         return plan
     head = plan.windows[0]
     length = head.source_extent.width if head.width_axis == BoundaryAxis.X else head.source_extent.height
     target = head.fixed_size.raster_target(length)[0]
-    if target >= plan.inferred_cycle_px:
+    if plan.inferred_cycle_px and target >= plan.inferred_cycle_px:
         return plan
-    windows = tuple(_measured_window(common, i, w, plan.inferred_cycle_px, target)
-                    for i, w in enumerate(plan.windows))
+    windows = []
+    for i, (row, original) in enumerate(zip(rows, plan.windows, strict=True)):
+        if primary:
+            members, placements = (row,), (owner,)
+        else:
+            members = row.members
+            placements = (tuple(owner.placements[j] for j in owner.frame_member_indices[i])
+                          if owner.frame_member_indices else owner.placements)
+        windows.append(_measured_window(owner, row, members, placements, i, original,
+                                        plan.inferred_cycle_px, target, contacts))
     if all(old is new for old, new in zip(plan.windows, windows, strict=True)):
         return plan
-    return plan.from_windows(plan.inferred_cycle_px, windows)
+    return plan.from_windows(plan.inferred_cycle_px, tuple(windows))

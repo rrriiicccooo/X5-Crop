@@ -441,10 +441,9 @@ class CommonHOutput:
         from .direct_composition import compose_source, inferred_cycle
         return compose_source(self.output_footprints, inferred_cycle(self.sequence_fit))
 
-    @cached_property
-    def delivery_composition(self):
+    def delivery_composition(self, contacts):
         from .measured_transport import measured_transport_windows
-        return measured_transport_windows(self, self.composition)
+        return measured_transport_windows(self, self.composition, contacts=contacts)
 
     @property
     def source_scan_geometry(self):

@@ -9,8 +9,10 @@ from x5crop.domain import FiniteInterval as Span, ObservationId
 from x5crop.detection.photo_geometry.direct_composition import (
     WindowGuard, compose_source, _contain_contour_centers,
 )
+from x5crop.detection.photo_geometry.inferred_contact import InferredContact, _contacts
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
-from x5crop.detection.photo_geometry.measured_transport import measured_transport_windows
+from x5crop.detection.photo_geometry.measured_transport import MeasuredTransportPair, measured_transport_windows
+from x5crop.detection.photo_geometry.measurement_model import BroadMaterialTraceObservation, MaterialBackgroundSide
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, PositionSource
 from x5crop.detection.photo_geometry.template_model import (
     SequenceBindingUse, SequenceRoleBinding, SequenceRoleLineEvidence,
@@ -43,6 +45,40 @@ class MeasuredTransportTest(unittest.TestCase):
         self.row = photo(1, 20., 100., 50.)
         self.plan = compose_source((self.row,), cycle=109.)
         self.pair = (anchor(20.), anchor(120.))
+
+    def test_common_and_ordinary_windows_balance_only_the_wider_side(self):
+        base = compose_source((self.row,))
+        original, = base.windows
+        left = min(x for x, _ in original.required_source_footprint)
+        right = max(x for x, _ in original.required_source_footprint)
+        a = left+1.1
+        common = frame_for(self.row, (anchor(a), anchor(a+100.)))
+        primary = measured_transport_windows(common.placements[0], base, primary_rows=(self.row,))
+        self.assertEqual(primary, measured_transport_windows(common, base))
+        self.assertTrue(primary.supported)
+        self.assertLess(primary.width_px, base.width_px)
+        w, = primary.windows
+        self.assertEqual(w.joint_spans_px, w.expected_dimensions(0., w.fixed_size.raster_target(400)))
+        self.assertEqual(w.measured_transport.original_span_px, Span(left, right))
+        self.assertEqual(min(x for x, _ in w.required_source_footprint), left)
+        self.assertAlmostEqual(max(x for x, _ in w.required_source_footprint), a+101.1)
+        shifted = tuple((x+.0625, y) for x, y in w.required_source_footprint)
+        with self.assertRaisesRegex(ValueError, "registered endpoints"):
+            replace(w, required_source_footprint=shifted, requested_source_footprint=shifted
+                    ).expected_dimensions(0., w.fixed_size.raster_target(400))
+        conflict = frame_for(self.row, (anchor(a), anchor(right-1.1)))
+        self.assertIs(measured_transport_windows(conflict, base), base)
+
+    def test_opposite_centre_predictions_must_agree_over_the_entire_fit(self):
+        window, = self.plan.windows
+        pair = MeasuredTransportPair(ObservationId("a"), ObservationId("b"), Span(20., 23.), Span(120., 124.),
+            ("slot:1",), 0., Span(18., 126.), Span(20., 22.), Span(121., 123.))
+        self.assertEqual(pair.balanced_span(window, 105.), pair.original_span_px)
+        certain = replace(pair, start_fit_px=Span(20., 21.), end_fit_px=Span(120., 121.))
+        self.assertEqual(certain.balanced_span(window, 105.), Span(18., 124.))
+        other_side = replace(certain, start_fit_px=Span(23., 23.), end_fit_px=Span(123., 124.))
+        self.assertEqual(other_side.balanced_span(window, 105.), Span(20., 126.))
+        self.assertIsNone(replace(pair, start_px=Span(17., 22.)).balanced_span(window, 105.))
 
     def test_cycle_and_all_member_checks_remain_replayable_in_either_direction(self):
         for direction in (1, -1):
@@ -105,3 +141,43 @@ class MeasuredTransportTest(unittest.TestCase):
                     _contain_contour_centers(centers, (row, row), (106., 106.), coverage)
                     expected = [73., 70.] if dark else [70., 67.]
                     self.assertEqual(centers, expected[::direction])
+
+
+class InferredContactTest(unittest.TestCase):
+    def sample(self, position, trace, polarity):
+        side = MaterialBackgroundSide.RIGHT if polarity < 0 else MaterialBackgroundSide.LEFT
+        photo, stock = ((200., 100.) if polarity < 0 else (100., 200.))
+        x = position + trace/100.
+        return BroadMaterialTraceObservation(ObservationId(f"b:{trace}:{position}"), "registered", trace//40,
+            trace//20, trace, x, Span(x-.5, x+.5), Span(x-1., x+1.), (.25, .5), (100., 98.),
+            10., 90., 1., photo, stock, photo/10., stock/10., polarity, side, 1., 70., 1., True)
+
+    def setUp(self):
+        self.cross = Span(0., 100.)
+        self.samples = tuple(self.sample(x, trace, sign) for trace in range(0, 101, 20)
+                             for x, sign in ((120, -1), (150, 1)))
+
+    def test_tilted_raw_pair_needs_consistent_stock_and_every_region(self):
+        for high, x in ((True, 120.), (False, 150.)):
+            middle, full = _contacts(self.samples, high, self.cross, 5)
+            self.assertTrue(middle.contains(x+.5))
+            self.assertTrue(full.contains(x-1.) and full.contains(x+2.))
+        self.assertIsNone(_contacts(self.samples[:-4], True, self.cross, 5))
+        self.assertIsNone(_contacts(self.samples[:4]+self.samples[8:], True, self.cross, 5))
+        self.assertIsNone(_contacts(self.samples[::2], True, self.cross, 5))
+        self.assertIsNone(_contacts(self.samples+self.samples[:1], True, self.cross, 5))
+        self.assertIsNone(_contacts(self.samples[:1]+(replace(self.samples[1], query_id="unrelated"),)
+                                    + self.samples[2:], True, self.cross, 5))
+        mismatch = tuple(replace(s, left_tone_mean=250.) if s.polarity > 0 else s for s in self.samples)
+        self.assertIsNone(_contacts(mismatch, True, self.cross, 5))
+        bent = self.samples[:6]+(self.sample(127, 60, -1),)+self.samples[7:]
+        self.assertIsNone(_contacts(bent, True, self.cross, 5))
+
+    def test_corroboration_preserves_measured_side_and_full_target(self):
+        window, = compose_source((photo(1, 20., 100., 50.),), 109.).windows
+        pair = MeasuredTransportPair(ObservationId("a"), None, Span(20., 21.), Span(118., 123.),
+            ("slot:1",), 109., Span(18., 127.), Span.exact(20.), Span.exact(120.),
+            InferredContact(True, self.samples))
+        self.assertEqual(pair.balanced_span(window, 106.), Span(18., 124.))
+        self.assertIsNone(replace(pair, contact=InferredContact(False, self.samples)).balanced_span(window, 106.))
+        self.assertIsNone(replace(pair, end_px=Span(118., 128.)).balanced_span(window, 106.))

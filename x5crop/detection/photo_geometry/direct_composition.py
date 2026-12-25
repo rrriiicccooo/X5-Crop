@@ -1,13 +1,15 @@
 """Solve the delivered source windows from physical obligations, before CandidateGate."""
 
+import math
 from dataclasses import dataclass
 from itertools import groupby
 
 from ...domain import Box, EvidenceState, FiniteInterval, WorkspaceExtent
 from ...geometry.convex import ConvexPolygon, clip_convex_polygon_to_bounds
+from .inferred_contact import registered_contacts
+from .measured_transport import MeasuredTransportPair, measured_transport_windows
 from .model import BoundaryAxis
 from .native_terminal_balance import TerminalPair
-from .measured_transport import MeasuredTransportPair
 from .output_model import (
     CommonOutputFootprint, DirectUseBudgetAssessment, FootprintSaturationFact,
     common_window_basis, fixed_output_coverage, fixed_output_rectangle,
@@ -79,9 +81,14 @@ class DirectPhotoWindow:
                              basis=self.veto_position_basis)
         dimensions = self.fixed_size.composition_dimensions(max(cycle, w), h, target)
         if self.measured_transport is not None:
-            if dimensions[0] != cycle or not self.measured_transport.covers(self, cycle):
-                raise ValueError("measured transport lost its original cycle or registered endpoints")
-            return max(target[0], self.measured_transport.protected_span(self).width), dimensions[1]
+            proof = self.measured_transport
+            span = proof.balanced_span(self, target[0])
+            coordinates = tuple(p[int(self.width_axis == BoundaryAxis.Y)] for p in self.required_source_footprint)
+            if ((cycle and dimensions[0] != cycle) or not proof.covers(self, cycle)
+                    or not math.isclose(proof.original_span_px.width, dimensions[0], rel_tol=0., abs_tol=1e-8)
+                    or span != FiniteInterval(min(coordinates), max(coordinates))):
+                raise ValueError("measured transport lost its original span or registered endpoints")
+            return span.width, dimensions[1]
         return dimensions
 
     @property
@@ -284,6 +291,7 @@ def compose_phase(proof, evidence):
 def compose_selected(lanes):
     from .template_common_output import CommonHOutput
     from .template_phase_output import CommonPhaseOutput
+    from .template_placement import FormatPlacement
 
     if len(lanes) == 1 and lanes[0].output_footprints:
         lane = lanes[0]
@@ -293,7 +301,7 @@ def compose_selected(lanes):
                     row.geometry_id for row in lane.output_footprints):
                 raise ValueError("end balance changed the selected photo identities")
             return lane.terminal_composition
-        plan = (target.delivery_composition if isinstance(target, CommonHOutput)
+        plan = (target.delivery_composition(registered_contacts(lane.prepared)) if isinstance(target, CommonHOutput)
                 else target.composition if isinstance(target, CommonPhaseOutput)
                 else lane.placement_proposal.composition)
         if lane.raster_exterior is not None:
@@ -301,6 +309,9 @@ def compose_selected(lanes):
 
             plan = compose_raster_material(plan, lane.output_footprints, lane.raster_exterior,
                 lane.prepared.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum)
+        elif (isinstance(target, FormatPlacement) and lane.primary_output_qualification is not None
+                and lane.primary_output_qualification.state == EvidenceState.SUPPORTED):
+            plan = measured_transport_windows(target, plan, primary_rows=lane.output_footprints)
         return plan
     rows = tuple(row for lane in lanes for row in lane.output_footprints)
     cycle = max((inferred_cycle(lane.selected_placement.sequence_fit) for lane in lanes

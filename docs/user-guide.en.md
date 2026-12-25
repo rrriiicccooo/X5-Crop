@@ -846,8 +846,10 @@ the strip can also differ. This applies to both horizontal and vertical scans.
 
 When some photos need extra room because their positions depend on film spacing, the program can
 still trim other photos whose two ends it can measure directly. If only one side of a gap is clear,
-it can follow the gap to check color and brightness changes on the other side. Once it confirms the
-edge, it trims excess space there without adding a wider border on the opposite side.
+it can follow the gap to check color and brightness changes on the other side. X5 Crop uses the photo
+size measured across the strip to check whether both ends point to the same oversized margin.
+It trims only the excess on that side and leaves the opposite edge in place. If an estimated edge
+lacks consistent support along the gap, the original margin stays in place.
 
 X5 Crop allows room for deskew and pixel rounding while protecting the entire image and all four corners.
 When an edge is uncertain, the program can recheck both outer edges of the film at that photo.

@@ -2935,6 +2935,26 @@ def _replay_terminal_pairs(expected, rows, geometry, development):
     return balance_terminal_windows(expected, rows, relations, bands, scale, get_pair)
 
 
+def _replay_contacts(geometry, development):
+    from x5crop.detection.photo_geometry.measurement_model import BroadMaterialTraceObservation
+
+    def read(index, left, right, reach):
+        if development is None:
+            window = geometry["source_composition"]["windows"][index]
+            proof = window.get("measured_transport") or {}
+            samples = (proof.get("contact") or {}).get("samples", ())
+        else:
+            # Rebuild from the entire original input, even if a production
+            # report omits an unfavorable trace or a complete contact.
+            sets = development["lanes"][0]["phase_input"]["sequence_measurement_sets"]
+            lo = min(left.canonical_position_px, right.canonical_position_px)-reach
+            hi = max(left.canonical_position_px, right.canonical_position_px)+reach
+            samples = (s for batch in sets for s in batch["broad_material_transitions"]
+                       if lo <= s["canonical_coordinate_px"] <= hi)
+        return (_read_common_proof(s, BroadMaterialTraceObservation) for s in samples)
+    return read
+
+
 def _replay_source_composition(geometry, phase_selections, development=None):
     from x5crop.detection.photo_geometry.direct_composition import compose_source, inferred_cycle
 
@@ -2980,7 +3000,20 @@ def _replay_source_composition(geometry, phase_selections, development=None):
             w.get("terminal_pair") is not None for w in (geometry.get("source_composition") or {}).get("windows", ())):
         expected = _replay_terminal_pairs(expected, rows, geometry, development)
     elif common_plan is not None:
-        expected = common_plan.delivery_composition
+        expected = common_plan.delivery_composition(_replay_contacts(geometry, development))
+    elif (expected is not None and phase_plan is None and len(geometry["lanes"]) == 1
+          and geometry["lanes"][0].get("raster_exterior") is None):
+        from x5crop.detection.photo_geometry.measured_transport import measured_transport_windows
+
+        lane = geometry["lanes"][0]
+        qualification = lane["primary_output_qualification"]
+        if qualification is not None and qualification["state"] == EvidenceState.SUPPORTED.value:
+            parent = qualification["evidence"]["placement"]
+            if (parent["placement_id"] != lane["selected_placement_id"]
+                    or lane["phase_status"] != PhaseFitStatus.RESOLVED.value):
+                raise ValueError("measured placement must reproduce the resolved source phase")
+            expected = measured_transport_windows(_read_common_proof(parent, FormatPlacement), expected,
+                                                   primary_rows=tuple(rows))
     if "source_composition" not in geometry or geometry["source_composition"] != typed_read_model(expected):
         raise ValueError("source composition does not reproduce the selected physical obligations")
     return expected
