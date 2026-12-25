@@ -65,8 +65,8 @@ from .gold_native_connections import native_local_connection_diagnostic
 from .gold_composition import photo_composition, summarize_composition
 
 
-ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v54"
-ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v56"
+ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v55"
+ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v57"
 RETAINED_PLACEMENT_SCOPE = "retained_canonical_conditional_independent_phase_source_size_review_native_member_review_complete_common_output_and_window_center_review"
 STAGE_INDEX_CONTRACT = "x5crop_gold_optimization_stage_index_v1"
 STAGE_ONE_MAX_LATTICE_RESIDUAL_FRACTION = 0.02

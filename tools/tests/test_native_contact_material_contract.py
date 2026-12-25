@@ -36,6 +36,7 @@ from x5crop.detection.photo_geometry.native_photo_material_membership import (
 )
 from x5crop.detection.photo_geometry.native_terminal_stock_faces import (
     _exterior_trace_ranges,
+    _full_width_stock_limit,
     _read_terminal_stock_contact,
     choose_terminal_stock_donor,
     clipped_terminal_exterior_confirmed,
@@ -44,6 +45,7 @@ from x5crop.detection.photo_geometry.native_terminal_stock_faces import (
     terminal_exterior_traces_confirmed,
     terminal_stock_suffix_reaches_outer_face,
 )
+from x5crop.detection.photo_geometry.native_terminal_exterior_prefix import terminal_exterior_extent
 from x5crop.detection.photo_geometry.native_terminal_stock_protection import (
     TerminalFaceConflict, TerminalStockProtection, terminal_stock_role_conflicts,
 )
@@ -249,6 +251,58 @@ class TerminalStockExteriorTest(unittest.TestCase):
         traces = (2, 5, 8, 11, 14)
         self.assertEqual(_exterior_trace_ranges(traces, (5, 8, 11), 16), ((0, 3), (14, 16)))
         self.assertIsNone(_exterior_trace_ranges(traces, (2, 5, 11, 14), 16))
+
+    def test_outer_stock_limit_keeps_original_rays_and_one_transition_at_either_end(self):
+        for direction in (-1, 1):
+            for role in (BoundaryRole.START, BoundaryRole.END):
+                increasing = (role == BoundaryRole.END) == (direction == 1)
+                plan = SimpleNamespace(increasing=increasing, short_kernel=4, direction=direction,
+                                       role=role, recovery=None)
+                hull = FiniteInterval(5., 95.)
+                palette = (65535, 65400, 65500)
+                read = SimpleNamespace(measured_front=(palette, 50.5))
+                attempt = SimpleNamespace(plan=plan, full_exterior=read, original_clipped_exterior_rgb_hex='')
+                limit = _full_width_stock_limit(attempt, FiniteInterval.exact(50.5), hull)
+                self.assertEqual(limit, 54.5 if increasing else 46.5)
+                limit = _full_width_stock_limit(attempt, FiniteInterval(39., 60.), hull)
+                item = TerminalStockProtection("source", "lane", "query", BoundaryAxis.Y, direction, role,
+                    ObservationId("stock"), ObservationId("inner"), ObservationId("outer"), hull,
+                    terminal_exterior_px=50.5, full_width_stock_limit_px=limit)
+                self.assertEqual(item.required_source_normal_px, hull)
+                self.assertEqual(item.output_normal_px, FiniteInterval(5., 64.) if increasing
+                                 else FiniteInterval(35., 95.))
+                self.assertEqual(replace(item, full_width_stock_limit_px=None).output_normal_px, hull)
+                for invalid in (50.5, 3., 102., float('nan'), 49. if increasing else 51.):
+                    with self.assertRaisesRegex(ValueError, "full-width exterior"):
+                        replace(item, full_width_stock_limit_px=invalid)
+                self.assertIsNone(_full_width_stock_limit(attempt, hull, hull))
+                plan.recovery = object()
+                self.assertIsNone(_full_width_stock_limit(attempt, FiniteInterval(39., 60.), hull))
+                plan.recovery = None
+                read.measured_front = ((65535, 61000, 65535), 50.5)
+                self.assertIsNone(_full_width_stock_limit(attempt, FiniteInterval(39., 60.), hull))
+                read.measured_front = (palette, 50.5)
+                attempt.original_clipped_exterior_rgb_hex = "00"
+                self.assertIsNone(_full_width_stock_limit(attempt, FiniteInterval(39., 60.), hull))
+
+    def test_full_width_exterior_stops_at_a_single_changed_pixel_between_rays(self):
+        interval = FiniteInterval(38., 52.)
+        face = SimpleNamespace(observation_id=ObservationId('outer'), rays=tuple(
+            SimpleNamespace(trace_px=t, position_px=FiniteInterval(39., 40.)) for t in (1, 5, 9)))
+        plan = SimpleNamespace(increasing=True, source_shape=(96, 11), outer_face=face)
+        region = physical_line_region(((1., interval), (9., interval)), 0.05, 5.)
+        edge = SimpleNamespace(observation_id=face.observation_id, physical_line_region=region,
+            effective_full_position_interval_px=interval, full_direction_interval_degrees=FiniteInterval.exact(0.),
+            reference_trace_px=5.)
+        original = np.full((96, 11, 3), 65535, dtype=np.uint16)
+        original[:40] = 1000
+        def locate():
+            return terminal_exterior_extent(plan, edge, original, (0, 96), 64)
+        self.assertEqual(locate()[1], 39.5)
+        original[47, 3, 2] -= 1
+        self.assertEqual(locate()[1], 47.5)
+        original[68, 4, 1] -= 1
+        self.assertIsNone(locate())
 
     def test_exterior_measurement_must_match_each_original_ray_exactly(self):
         plan = SimpleNamespace(increasing=True, exterior_trace_ranges=((0, 3),))

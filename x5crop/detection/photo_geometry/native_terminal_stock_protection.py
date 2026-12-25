@@ -42,6 +42,7 @@ class TerminalStockProtection:
     stock_interface_edge_id: ObservationId | None = None
     terminal_exterior_px: float | None = None
     incompatible_inner: TerminalFaceConflict | None = None
+    full_width_stock_limit_px: float | None = None
 
     def __post_init__(self):
         if self.incompatible_inner is not None and not isinstance(self.incompatible_inner,TerminalFaceConflict):
@@ -59,6 +60,28 @@ class TerminalStockProtection:
                 or self.terminal_exterior_px is not None and (not math.isfinite(self.terminal_exterior_px)
                     or not self.required_source_normal_px.contains(self.terminal_exterior_px))):
             raise ValueError("terminal stock protection lost its original side and optical faces")
+        limit = self.full_width_stock_limit_px
+        if limit is not None:
+            front = self.terminal_exterior_px
+            bounds = self.required_source_normal_px
+            if (front is None or self.incompatible_inner is not None or self.stock_interface_edge_id is not None
+                    or not math.isfinite(limit)
+                    or not (front < limit < bounds.maximum if self.increasing else bounds.minimum < limit < front)):
+                raise ValueError("full-width exterior must preserve the transition on the original stock side")
+
+    @property
+    def increasing(self):
+        return (self.role == BoundaryRole.END) == (self.direction == 1)
+
+    @property
+    def output_normal_px(self):
+        """Bound only outer-face extrapolation. Keep the original hull for role and registration checks."""
+        bounds = self.required_source_normal_px
+        limit = self.full_width_stock_limit_px
+        if limit is None:
+            return bounds
+        return (FiniteInterval(bounds.minimum, limit) if self.increasing
+                else FiniteInterval(limit, bounds.maximum))
 
     def at_frame(self, ordinal, frame_count):
         return ordinal == (1 if self.role == BoundaryRole.START else frame_count)

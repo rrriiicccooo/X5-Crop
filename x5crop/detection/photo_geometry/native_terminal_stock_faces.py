@@ -162,6 +162,26 @@ def choose_terminal_stock_donor(donors, shape, edges, raw, query, work):
                  query.trace_positions_px, 0, work)), None)
 
 
+def _full_width_stock_limit(attempt, rays, hull):
+    """The whole-width first departure can bound the projection beyond all original outer rays."""
+    plan = attempt.plan
+    read = attempt.full_exterior
+    if (read is None or read.measured_front is None or attempt.original_clipped_exterior_rgb_hex
+            or plan.recovery is not None or plan.short_kernel <= 0
+            or plan.increasing != ((plan.role == BoundaryRole.END) == (plan.direction == 1))):
+        return None
+    palette, front = read.measured_front
+    if min(palette) < 65535 - NATIVE_CODE or not hull.contains(front):
+        return None
+    # Reserve the transition beyond the outermost possible contact,
+    # including an original ray that extends past the measured front.
+    if plan.increasing:
+        limit = max(rays.maximum, front) + plan.short_kernel
+        return limit if limit < hull.maximum else None
+    limit = min(rays.minimum, front) - plan.short_kernel
+    return limit if limit > hull.minimum else None
+
+
 def terminal_stock_output_protections(stage, sequence_edges):
     if stage is None:
         return ()
@@ -177,9 +197,9 @@ def terminal_stock_output_protections(stage, sequence_edges):
         projected = native_sequence_projection(outer.effective_full_position_interval_px,
             outer.full_direction_interval_degrees, outer.reference_trace_px, outer.physical_line_region,
             FiniteInterval(-.5, plan.source_shape[1] - .5))
-        hull = FiniteInterval(
-            min(projected.minimum, *(ray.position_px.minimum for ray in plan.outer_face.rays)),
-            max(projected.maximum, *(ray.position_px.maximum for ray in plan.outer_face.rays)))
+        rays = FiniteInterval(min(ray.position_px.minimum for ray in plan.outer_face.rays),
+                              max(ray.position_px.maximum for ray in plan.outer_face.rays))
+        hull = FiniteInterval(min(projected.minimum, rays.minimum), max(projected.maximum, rays.maximum))
         if attempt.original_clipped_exterior_rgb_hex:
             edge = plan.source_shape[0] - .5 if plan.increasing else -.5
             hull = FiniteInterval(min(hull.minimum, edge), max(hull.maximum, edge))
@@ -196,7 +216,7 @@ def terminal_stock_output_protections(stage, sequence_edges):
         guards.append(TerminalStockProtection(plan.source_id, plan.lane_id, plan.query_id, plan.width_axis,
             plan.direction, plan.role, plan.outer_material_id, plan.inner_face.observation_id,
             plan.outer_face.observation_id, hull, terminal_exterior_px=None if confirmed is None else confirmed[1],
-            incompatible_inner=conflict))
+            incompatible_inner=conflict, full_width_stock_limit_px=_full_width_stock_limit(attempt, rays, hull)))
     return tuple(guards)
 
 

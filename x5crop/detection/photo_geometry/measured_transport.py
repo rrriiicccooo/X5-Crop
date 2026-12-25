@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from ...domain import FiniteInterval, ObservationId
 from .inferred_contact import InferredContact, confirm_inferred_end
 from .model import BoundaryAxis, BoundaryRole, PositionSource
+from .native_terminal_stock_protection import TerminalStockProtection, terminal_stock_protections
 from .output_model import fixed_output_coverage, visible_mandatory_footprint
 from .template_model import SequenceBindingUse
 from .template_photo_support import full_line_projection, native_sequence_projection
@@ -27,6 +28,7 @@ class MeasuredTransportPair:
     start_fit_px: FiniteInterval
     end_fit_px: FiniteInterval
     contact: InferredContact | None = None
+    exterior: TerminalStockProtection | None = None
 
     def protected_span(self, window):
         k = int(window.width_axis == BoundaryAxis.Y)
@@ -58,6 +60,16 @@ class MeasuredTransportPair:
         lower = min(2*first.minimum+physical, 2*last.minimum-physical)
         upper = max(2*first.maximum+physical, 2*last.maximum-physical)
         minimum = physical
+        if self.exterior is not None:
+            # A full-width scanner measurement freed space on just one
+            # side. Do not transfer it to the opposite, measured end if the
+            # original stock envelope already occupied the raster target.
+            outer = self.exterior.required_source_normal_px
+            if self.exterior.increasing:
+                if low + high > upper and outer.maximum - low >= target:
+                    left = low
+            elif low + high < lower and high - outer.minimum >= target:
+                right = high
         if self.contact is not None:
             # Never cut on the directly observed side of a one-ended
             # inference. The original raster target is also a lower bound.
@@ -77,6 +89,13 @@ class MeasuredTransportPair:
         k = int(window.width_axis == BoundaryAxis.Y)
         length = _span(window.required_source_footprint, k)
         absent = tuple(x is None for x in (self.start_id, self.end_id))[::window.sequence_direction]
+        if self.exterior is not None:
+            end = self.exterior.role == BoundaryRole.END
+            if (not cycle or self.exterior.full_width_stock_limit_px is None or any(absent)
+                    or self.exterior.inner_edge_id != (self.end_id if end else self.start_id)
+                    or self.exterior.direction != window.sequence_direction
+                    or self.exterior.lane_id != window.lane_id or self.exterior.width_axis != window.width_axis):
+                return False
         if self.contact is None:
             if any(absent):
                 return False
@@ -182,8 +201,15 @@ def _measured_window(owner, row, members, placements, index, original, cycle, ta
         return original
     current = _span(original.required_source_footprint, k)
     ids = tuple(None if x is None else x.observation_id for x in bindings)
+    exterior = None
+    if cycle and contact is None:
+        faces = tuple(item for item in terminal_stock_protections(placements[0])
+                      if item.full_width_stock_limit_px is not None
+                      and item.at_frame(index+1, len(placements[0].frames)))
+        if len(faces) == 1 and all(faces[0] in terminal_stock_protections(p) for p in placements):
+            exterior = faces[0]
     proof = MeasuredTransportPair(*ids, *edges, tuple(m.geometry_id for m in members),
-                                  cycle, current, *centers, contact)
+                                  cycle, current, *centers, contact, exterior)
     span = proof.balanced_span(original, target)
     if span is None or span.width >= current.width:
         return original

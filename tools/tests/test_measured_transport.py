@@ -14,6 +14,7 @@ from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.measured_transport import MeasuredTransportPair, measured_transport_windows
 from x5crop.detection.photo_geometry.measurement_model import BroadMaterialTraceObservation, MaterialBackgroundSide
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, PositionSource
+from x5crop.detection.photo_geometry.native_terminal_stock_protection import TerminalStockProtection
 from x5crop.detection.photo_geometry.template_model import (
     SequenceBindingUse, SequenceRoleBinding, SequenceRoleLineEvidence,
 )
@@ -79,6 +80,24 @@ class MeasuredTransportTest(unittest.TestCase):
         other_side = replace(certain, start_fit_px=Span(23., 23.), end_fit_px=Span(123., 124.))
         self.assertEqual(other_side.balanced_span(window, 105.), Span(20., 126.))
         self.assertIsNone(replace(pair, start_px=Span(17., 22.)).balanced_span(window, 105.))
+
+    def test_recovered_stock_margin_does_not_move_to_the_opposite_measured_side(self):
+        window, = self.plan.windows
+        a, b = ObservationId("a"), ObservationId("b")
+        stock = TerminalStockProtection("source", window.lane_id, "query", BoundaryAxis.X, 1,
+            BoundaryRole.END, ObservationId("stock"), b, ObservationId("outer"), Span(121., 128.),
+            terminal_exterior_px=121.5, full_width_stock_limit_px=124.)
+        pair = MeasuredTransportPair(a, b, Span(19., 21.), Span(119., 124.), ("slot:1",), 109.,
+            Span(16., 125.), Span.exact(20.), Span.exact(120.))
+        self.assertEqual(pair.balanced_span(window, 106.), Span(18., 124.))
+        measured = replace(pair, exterior=stock)
+        self.assertEqual(measured.balanced_span(window, 106.), Span(19., 124.))
+        partial = replace(stock, required_source_normal_px=Span(121., 124.5))
+        self.assertEqual(replace(pair, exterior=partial).balanced_span(window, 106.), Span(18., 124.))
+        reverse = replace(stock, role=BoundaryRole.START, inner_edge_id=a, required_source_normal_px=Span(12., 19.),
+                          terminal_exterior_px=18.5, full_width_stock_limit_px=16.)
+        low = replace(pair, start_px=Span(16., 21.), end_px=Span(119., 121.), original_span_px=Span(15., 124.))
+        self.assertEqual(replace(low, exterior=reverse).balanced_span(window, 106.), Span(16., 121.))
 
     def test_cycle_and_all_member_checks_remain_replayable_in_either_direction(self):
         for direction in (1, -1):

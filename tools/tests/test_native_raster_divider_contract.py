@@ -657,6 +657,8 @@ class NativeRasterDividerContractTest(unittest.TestCase):
         variant = SimpleNamespace(role_bindings=(None, literal))
         result, _ = apply_connected_exterior_terminals((protection,), exterior, (variant,), work_limit=256)
         self.assertEqual(result[0].terminal_exterior_px, 100.5)
+        self.assertIsNone(result[0].full_width_stock_limit_px)
+        self.assertEqual(result[0].output_normal_px, protection.required_source_normal_px)
         shifted = SimpleNamespace(observation_id=scanner,
                                   line_evidence=SimpleNamespace(physical_position_offset_px=FiniteInterval.exact(2)))
         result, _ = apply_connected_exterior_terminals((protection,), exterior,
