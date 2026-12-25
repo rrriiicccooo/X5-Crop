@@ -5,7 +5,7 @@ from types import SimpleNamespace as NS
 import unittest
 
 from tools.tests.test_direct_composition import photo
-from x5crop.domain import FiniteInterval as Span, ObservationId
+from x5crop.domain import EvidenceState, FiniteInterval as Span, ObservationId
 from x5crop.detection.photo_geometry.direct_composition import (
     WindowGuard, compose_source, _contain_contour_centers,
 )
@@ -16,7 +16,7 @@ from x5crop.detection.photo_geometry.measurement_model import BroadMaterialTrace
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, PositionSource
 from x5crop.detection.photo_geometry.native_terminal_stock_protection import TerminalStockProtection
 from x5crop.detection.photo_geometry.template_model import (
-    SequenceBindingUse, SequenceRoleBinding, SequenceRoleLineEvidence,
+    SequenceBindingUse, SequenceRoleBinding, SequenceRoleLineEvidence, SourceFrameWidthAuthorityBasis,
 )
 
 
@@ -31,7 +31,7 @@ def frame_for(row, bindings):
         return NS(role=role, position_source=PositionSource.OBSERVED_TRANSITION,
                   position_observation_ids=(b.observation_id,), canonical_position_px=b.canonical_position_px,
                   full_position_interval_px=b.full_position_interval_px, line_evidence=b.line_evidence)
-    fit = NS(role_bindings=bindings, template=NS(frame_width_px=Span(97., 103.)))
+    fit = NS(role_bindings=bindings, template=NS(frame_width_px=Span(97., 103.)), frame_width_inference=None)
     frame = NS(lane_ordinal=1, start=edge(BoundaryRole.START, bindings[0]), end=edge(BoundaryRole.END, bindings[1]))
     placement = NS(placement_id=row.envelope.placement_id, frames=(frame,), sequence_fit=fit)
     output = NS(members=(row,), compartment_window=None, geometry_id=row.geometry_id, width_axis=row.width_axis,
@@ -121,6 +121,39 @@ class MeasuredTransportTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "registered endpoints"):
                 changed.expected_dimensions(109., row.fixed_size.raster_target(400))
 
+    def test_local_pair_keeps_its_role_and_requires_two_disjoint_width_witnesses(self):
+        local = tuple(replace(b, use=SequenceBindingUse.LOCAL_REFINEMENT) for b in self.pair)
+        common = frame_for(self.row, local)
+        fit = common.sequence_fit
+        fit.role_bindings = local + tuple(anchor(x) for x in (135., 235., 250., 350.))
+        width = fit.frame_width_inference = NS(
+            state=EvidenceState.SUPPORTED, authority_basis=SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES,
+            supporting_frame_ordinals=(1, 2, 3), observation_ids=tuple(b.observation_id for b in fit.role_bindings))
+        result = measured_transport_windows(common, self.plan)
+        window, = result.windows
+        self.assertEqual(window.measured_transport.corroborating_ordinals, (2, 3))
+        self.assertLess(result.width_px, self.plan.width_px)
+        self.assertTrue(result.supported)
+        self.assertEqual(window.mandatory_source_footprint, self.row.mandatory_source_footprint)
+        self.assertEqual(fit.role_bindings[:2], local)
+        duplicate = replace(window.measured_transport, corroborating_ordinals=(2, 2))
+        self.assertFalse(duplicate.covers(window, 109.))
+        self.assertFalse(replace(duplicate, corroborating_ordinals=(1, 2)).covers(window, 109.))
+        plain = compose_source((self.row,))
+        self.assertEqual(measured_transport_windows(common, plain), plain)
+
+        for peers in ((1, 2), (2, 3)):
+            width.supporting_frame_ordinals = peers
+            self.assertEqual(measured_transport_windows(common, self.plan), self.plan)
+        width.supporting_frame_ordinals = (1, 2, 3)
+        width.observation_ids = width.observation_ids[1:]
+        self.assertEqual(measured_transport_windows(common, self.plan), self.plan)
+        width.observation_ids = (local[0].observation_id,) + width.observation_ids
+        originals = fit.role_bindings
+        for group in (local[0].evidence_group_id, originals[3].evidence_group_id):
+            fit.role_bindings = originals[:-1] + (replace(originals[-1], evidence_group_id=group),)
+            self.assertEqual(measured_transport_windows(common, self.plan), self.plan)
+
     def test_weak_correlated_or_unregistered_evidence_keeps_the_reserve(self):
         a, b = self.pair
         for other in (replace(b, use=SequenceBindingUse.LOCAL_REFINEMENT),
@@ -156,11 +189,9 @@ class MeasuredTransportTest(unittest.TestCase):
                          mandatory_source_footprint=polygon)
                 for dark in (False, True):
                     original = Span(20., 140.) if dark else Span(0., 120.)
-                    part = NS(prior_normal_interval_px=original)
-                    other = NS(prior_normal_interval_px=None)
-                    coverage = NS(direction=direction, photos=(part, other) if dark else (other, part))
+                    prior = (original, None) if dark else (None, original)
                     centers = [70., 70.]
-                    _contain_contour_centers(centers, (row, row), (106., 106.), coverage)
+                    _contain_contour_centers(centers, (row, row), (106., 106.), prior[::direction])
                     expected = [73., 70.] if dark else [70., 67.]
                     self.assertEqual(centers, expected[::direction])
 

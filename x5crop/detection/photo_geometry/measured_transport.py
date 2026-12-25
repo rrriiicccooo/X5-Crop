@@ -7,12 +7,12 @@ separate source corroboration and retains its full aperture envelope.
 
 from dataclasses import dataclass, replace
 
-from ...domain import FiniteInterval, ObservationId
+from ...domain import EvidenceState, FiniteInterval, ObservationId
 from .inferred_contact import InferredContact, confirm_inferred_end
 from .model import BoundaryAxis, BoundaryRole, PositionSource
 from .native_terminal_stock_protection import TerminalStockProtection, terminal_stock_protections
 from .output_model import fixed_output_coverage, visible_mandatory_footprint
-from .template_model import SequenceBindingUse
+from .template_model import SequenceBindingUse, SourceFrameWidthAuthorityBasis
 from .template_photo_support import full_line_projection, native_sequence_projection
 
 
@@ -29,6 +29,7 @@ class MeasuredTransportPair:
     end_fit_px: FiniteInterval
     contact: InferredContact | None = None
     exterior: TerminalStockProtection | None = None
+    corroborating_ordinals: tuple[int, ...] = ()
 
     def protected_span(self, window):
         k = int(window.width_axis == BoundaryAxis.Y)
@@ -84,6 +85,10 @@ class MeasuredTransportPair:
         return FiniteInterval(left, right)
 
     def covers(self, window, cycle):
+        if self.corroborating_ordinals and (not cycle or self.contact is not None or self.exterior is not None
+                or len(self.corroborating_ordinals) != 2 or window.lane_ordinal in self.corroborating_ordinals
+                or not 0 < self.corroborating_ordinals[0] < self.corroborating_ordinals[1]):
+            return False
         a, b = (self.start_px, self.end_px)[::window.sequence_direction]
         k = int(window.width_axis == BoundaryAxis.Y)
         length = _span(window.required_source_footprint, k)
@@ -118,15 +123,49 @@ def _span(polygon, k):
     return FiniteInterval(min(p[k] for p in polygon), max(p[k] for p in polygon))
 
 
-def _independent_bindings(bindings):
-    if not bindings or any(b is None or b.use != SequenceBindingUse.PHASE_ANCHOR
+def _independent_groups(bindings):
+    if not bindings or any(b is None
             or b.line_evidence is None or b.line_evidence.physical_line_region is None
             or b.line_evidence.physical_position_offset_px != FiniteInterval.exact(0.)
             or b.line_evidence.sequence_connection_constraint is not None for b in bindings):
-        return False
+        return set()
     groups = tuple({b.observation_id, b.evidence_group_id, b.binding_support_id,
                     *b.correlated_binding_group_ids} for b in bindings)
-    return len(groups) == 1 or groups[0].isdisjoint(groups[1])
+    return set().union(*groups) if len(groups) == 1 or groups[0].isdisjoint(groups[1]) else set()
+
+
+def _corroborating_ordinals(fit, index, placements):
+    """A local pair may locate its own frame only if already qualified for physical W."""
+    width = fit.frame_width_inference
+    if (width is None or width.state != EvidenceState.SUPPORTED
+            or width.authority_basis != SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES
+            or index+1 not in width.supporting_frame_ordinals
+            or any(p.sequence_fit.frame_width_inference != width or p.sequence_fit.role_bindings != fit.role_bindings
+                   for p in placements)):
+        return ()
+    ids = set(width.observation_ids)
+
+    def groups(ordinal):
+        j = 2*(ordinal-1)
+        pair = fit.role_bindings[j:j+2]
+        if len(pair) != 2 or any(b is None or b.observation_id not in ids for b in pair):
+            return set()
+        return _independent_groups(pair)
+
+    # Keep a disjoint pair of other complete frames. In particular two
+    # sides of one separator cannot corroborate each other.
+    used = groups(index+1)
+    if not used:
+        return ()
+    peers = []
+    for ordinal in width.supporting_frame_ordinals:
+        observed = groups(ordinal)
+        if observed and used.isdisjoint(observed):
+            used.update(observed)
+            peers.append(ordinal)
+            if len(peers) == 2:
+                return tuple(peers)
+    return ()
 
 
 def _extent(binding, cross):
@@ -167,7 +206,7 @@ def _measured_window(owner, row, members, placements, index, original, cycle, ta
             or original.guard.length is not None or original.guard.cross is not None
             or original.veto_position_basis is not None or row.compartment_window is not None
             or original.terminal_pair is not None or original.raster_source_footprint is not None
-            or len(bindings) != 2 or not _independent_bindings(direct)
+            or len(bindings) != 2 or not _independent_groups(direct)
             or (len(direct) < 2 and (not cycle or contacts is None))):
         return original
     if (not members or len(placements) != len(members) or any(
@@ -175,6 +214,13 @@ def _measured_window(owner, row, members, placements, index, original, cycle, ta
             or m.native_compartment_protection is not None or m.balanced_review_width
             or not _same_frame(p, m, index, bindings) for p, m in zip(placements, members, strict=True))):
         return original
+    peers = ()
+    if any(b.use != SequenceBindingUse.PHASE_ANCHOR for b in direct):
+        if not cycle or len(direct) != 2:
+            return original
+        peers = _corroborating_ordinals(fit, index, placements)
+        if not peers:
+            return original
     k = int(original.width_axis == BoundaryAxis.Y)
     cross = _span(original.required_source_footprint, 1-k)
     edges = [_extent(b, cross) for b in direct]
@@ -201,7 +247,7 @@ def _measured_window(owner, row, members, placements, index, original, cycle, ta
     current = _span(original.required_source_footprint, k)
     ids = tuple(None if x is None else x.observation_id for x in bindings)
     exterior = None
-    if cycle and contact is None:
+    if cycle and contact is None and not peers:
         faces = tuple(item for item in terminal_stock_protections(placements[0])
                       if item.full_width_stock_limit_px is not None
                       and item.at_frame(index+1, len(placements[0].frames)))
@@ -209,7 +255,7 @@ def _measured_window(owner, row, members, placements, index, original, cycle, ta
                                    and faces[0].applies_to_projection(p.cross_fit) for p in placements):
             exterior = faces[0]
     proof = MeasuredTransportPair(*ids, *edges, tuple(m.geometry_id for m in members),
-                                  cycle, current, *centers, contact, exterior)
+                                  cycle, current, *centers, contact, exterior, peers)
     span = proof.balanced_span(original, target)
     if span is None or span.width >= current.width:
         return original

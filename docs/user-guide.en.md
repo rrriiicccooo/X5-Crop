@@ -250,9 +250,8 @@ When an arrangement relies on a single edge, the program can check the original 
 confirmed photo regions. It accounts for the uncertainty of every reading, including those combined into
 one edge. This check rules out an arrangement only if it would cut off visible detail in all three regions
 of the same photo.
-It keeps neighboring photos out of the
-margin where possible. Narrow gaps may leave part of a neighboring photo in the margin, but the crop
-must preserve the entire current photo. Each remaining arrangement must pass its own checks, and all arrangements
+A margin may include part of a neighboring photo. X5 Crop preserves the full photo and aims to keep
+the margins small and even. Each remaining arrangement must pass its own checks, and all arrangements
 must share a safe set of crops.
 When gaps vary, the program can recalculate later photo positions from previously verified edges,
 then check every edge at the original precision.
@@ -452,7 +451,7 @@ It stops tracing where the detail breaks off.
 If the top or bottom edge has several possible positions, X5 Crop can measure complete photos
 inside the strip and check the visible area column by column. It can export automatically
 when every remaining layout passes the safety checks and one set of fixed crop windows protects
-every photo. Both neighbors keep the separator in their margins. Otherwise, the entire strip
+every photo. Both crops retain any part of the gap that could belong to either photo. Otherwise, the entire strip
 goes to manual review.
 During manual review, the report can recommend the alternate layout if the original misses content
 in three regions along the same side of one photo. The alternate must cover all measured content
@@ -876,6 +875,10 @@ X5 Crop aims to keep the margins small and balance each pair of opposite sides. 
 it follows the angle of the divider to check both photos. When those edges are clear, it can trim
 the wider margin while holding the other side in place.
 When a continuous band of film base separates two photos, X5 Crop checks the image on each side.
+If it can verify both ends of each photo, it can trim just the wider margin of each crop.
+Even when some photos on the strip have estimated positions, a photo with two measured edges
+may need less extra space for variations in film advance. X5 Crop checks its size against two
+other complete photos before trimming that space.
 If the band ends partway
 across the strip, the program rechecks tilted edges over the visible film to reduce excess margins.
 Both crops keep any area that could belong to either photo. When X5 Crop estimates an edge from the

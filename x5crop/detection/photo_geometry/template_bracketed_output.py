@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from .model import BoundaryAxis
+from .native_interior_scan import PairedScanLimits
 from .native_separated_coverage import FullScanProtection
 from .output_model import OutputBoundaryUse
 from .template_cross_model import CrossFailureKind, CrossFitStatus, CrossHeightInferenceBasis
@@ -371,12 +372,17 @@ class TransverseScanProtection(FullScanProtection):
     lane_id: str
     width_axis: BoundaryAxis
     source_shape: tuple[int, int]
-    intervals: tuple[tuple[FiniteInterval, FiniteInterval], ...]
+    frame_extents: tuple[tuple[FiniteInterval, FiniteInterval], ...]
     measured: NativeCompartmentWidthEvidence
     width_ordinals: tuple[int, int]
     height_ids: tuple[ObservationId, ObservationId]
     height: FiniteInterval
     guard: int
+    paired_limits: PairedScanLimits | None = None
+
+    @property
+    def intervals(self):
+        return self.frame_extents if self.paired_limits is None else self.paired_limits.apply(self.frame_extents)
 
     history = staticmethod(BracketedProtection.history)
 
@@ -389,14 +395,17 @@ class TransverseScanProtection(FullScanProtection):
     def __post_init__(self):
         a, b = self.width_ordinals
         if ((self.source_id, self.lane_id) != (self.measured.source_id, self.measured.lane_id)
-                or not 1 < a < b < len(self.intervals) or b != a+1 or len(self.measured.pairs) != 2
+                or not 1 < a < b < len(self.frame_extents) or b != a+1 or len(self.measured.pairs) != 2
+                or self.paired_limits is not None and self.paired_limits.first_ordinal != a
                 or self.guard <= 0 or len(set(self.height_ids)) != 2 or self.height.minimum <= 0
                 or not set(self.height_ids).isdisjoint(self.measured.separator_material_ids)
                 or any(not -.5 <= x.minimum < x.maximum <= self.source_shape[0]-.5
-                       or not -.5 <= y.minimum < y.maximum <= self.source_shape[1]-.5 for x, y in self.intervals)
+                       or not -.5 <= y.minimum < y.maximum <= self.source_shape[1]-.5 for x, y in self.frame_extents)
                 or any(not x.minimum < y.minimum < x.maximum < y.maximum
-                       for (x, _), (y, _) in zip(self.intervals, self.intervals[1:]))):
+                       for (x, _), (y, _) in zip(self.frame_extents, self.frame_extents[1:]))):
             raise ValueError("transverse scan lost an independent photo or a shared wall")
+        if self.paired_limits is not None:
+            self.paired_limits.apply(self.frame_extents)
 
     @classmethod
     def from_divider(cls, divider):
@@ -406,12 +415,12 @@ class TransverseScanProtection(FullScanProtection):
         rim, scan = pair.measured_transverse_rim, pair.scan
         a = pair.first_ordinal
         return cls(divider.source_id, divider.lane_id, divider.width_axis, divider.source_shape, scan.frame_extents,
-                   pair.evidence, (a, a+1), rim.observation_ids, rim.measured_height_px, scan.guard)
+                   pair.evidence, (a, a+1), rim.observation_ids, rim.measured_height_px, scan.guard, scan.paired_limits)
 
     def matches_fit(self, fit, *, complete):
         grid = fit.calibrated_nominal_grid_fit_state
-        ends = (0, 2*len(self.intervals)-1)
-        return (fit.template.direction == 1 and fit.template.count == len(self.intervals)
+        ends = (0, 2*len(self.frame_extents)-1)
+        return (fit.template.direction == 1 and fit.template.count == len(self.frame_extents)
                 and all(isinstance(r, SeparatorRelation) and not r.is_measured for r in fit.adjacency_relations)
                 and (not complete or grid is not None and grid.retained_direct_constraint_rank == 2
                      and grid.phase_anchor_role_indices == ends

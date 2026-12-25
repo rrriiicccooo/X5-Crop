@@ -202,15 +202,12 @@ def _window(row, basis, dimensions, long_center, guard):
         required, saturation, coverage, budgets, basis if common and row.enclosing_veto_indices else None)
 
 
-def _contain_contour_centers(centers, rows, widths, coverage):
+def _contain_contour_centers(centers, rows, widths, prior_lengths):
     """Use recovered space on the measured side without padding the opposite side."""
     k = int(rows[0].width_axis == BoundaryAxis.Y)
-    for source_index, photo in enumerate(coverage.photos):
-        prior = photo.prior_normal_interval_px
+    for i, (row, prior) in enumerate(zip(rows, prior_lengths, strict=True)):
         if prior is None:
             continue
-        i = source_index if coverage.direction == 1 else len(rows)-1-source_index
-        row = rows[i]
         if row.enclosing_veto_indices:
             continue
         points = visible_mandatory_footprint(row.mandatory_source_footprint, row.source_extent)
@@ -226,7 +223,7 @@ def _contain_contour_centers(centers, rows, widths, coverage):
             centers[i] = min(old_high-half, max(old_low+half, (low+high)/2))
 
 
-def compose_source(rows, cycle=0., *, guards=None, contour_coverage=None):
+def compose_source(rows, cycle=0., *, guards=None, prior_lengths=()):
     """Share calibration across lanes. Protect every live interpretation of each slot."""
     if not rows:
         return None
@@ -251,8 +248,8 @@ def compose_source(rows, cycle=0., *, guards=None, contour_coverage=None):
         start = len(centers)
         widths = tuple(w for w, _ in dimensions[start:start+len(group)])
         centers.extend(_lane_centers(group, widths))
-    if contour_coverage is not None:
-        _contain_contour_centers(centers, rows, tuple(w for w, _ in dimensions), contour_coverage)
+    if prior_lengths:
+        _contain_contour_centers(centers, rows, tuple(w for w, _ in dimensions), prior_lengths)
     return SourceComposition.from_windows(cycle, tuple(
         _window(r, b, dims, c, g)
         for r, b, dims, c, g in zip(rows, bases, dimensions, centers, guards, strict=True)))
@@ -261,13 +258,21 @@ def compose_source(rows, cycle=0., *, guards=None, contour_coverage=None):
 def compose_phase(proof, evidence):
     """Carry the exact same terminal and superseded stripe obligations into placement."""
     from .native_stripe_width import stripe_guard_intervals
+    from .template_bracketed_output import TransverseScanProtection
     from .template_phase_output import DividerOrdinalMeasurement
 
     rows = proof.common_outputs
     guards = [WindowGuard() for _ in rows]
+    prior_lengths = ()
     for member in proof.members:
+        if member.physical_refutation is not None:
+            continue
+        scan = member.bracketed_protection
+        if not prior_lengths and isinstance(scan, TransverseScanProtection) and scan.paired_limits is not None:
+            prior_lengths = tuple(x if x != y else None for (x, _), (y, _) in
+                                  zip(scan.frame_extents, scan.intervals, strict=True))
         end = member.short_end_protection
-        if member.physical_refutation is not None or end is None:
+        if end is None:
             continue
         domain = end.domain
         for i, span in enumerate(end.spans):
@@ -282,7 +287,10 @@ def compose_phase(proof, evidence):
             for i, span in enumerate(spans[::evidence.direction]):
                 guards[i] = guards[i].include(span)
     guarded = proof.guarded_enclosing
-    return compose_source(rows, guards=guards, contour_coverage=None if guarded is None else guarded.coverage)
+    if guarded is not None:
+        coverage = guarded.coverage
+        prior_lengths = tuple(p.prior_normal_interval_px for p in coverage.photos[::coverage.direction])
+    return compose_source(rows, guards=guards, prior_lengths=prior_lengths)
 
 
 def compose_selected(lanes):

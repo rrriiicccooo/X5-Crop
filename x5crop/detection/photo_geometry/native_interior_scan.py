@@ -8,7 +8,31 @@ import numpy as np
 from ...domain import FiniteInterval
 from .model import NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_compartment_work import NativeCompartmentStage as Stage
+from .native_registered_contacts import contact_extent
 from .native_separated_coverage import _visible
+
+
+@dataclass(frozen=True, slots=True)
+class PairedScanLimits:
+    """Longitudinal limits of the two exposures with four independently signed faces."""
+
+    first_ordinal: int
+    lengths: tuple[FiniteInterval, FiniteInterval]
+
+    def apply(self, frames):
+        i = self.first_ordinal-1
+        if not 0 < i < len(frames)-2 or len(self.lengths) != 2:
+            raise ValueError("paired limits require two consecutive interior exposures")
+        result = list(frames)
+        for j, span in enumerate(self.lengths, i):
+            original, cross = frames[j]
+            if not original.minimum <= span.minimum < span.maximum <= original.maximum:
+                raise ValueError("paired contact left the original scan")
+            result[j] = (span, cross)
+        if any(a.minimum >= b.minimum or a.maximum >= b.maximum
+               for (a, _), (b, _) in zip(result, result[1:])):
+            raise ValueError("paired contact changed the order of exposures")
+        return tuple(result)
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,12 +43,15 @@ class InteriorScanRead:
     transverse: FiniteInterval | None = None
     guard: int = 0
     frame_extents: tuple[tuple[FiniteInterval, FiniteInterval], ...] = ()
+    paired_limits: PairedScanLimits | None = None
 
     def __post_init__(self):
         if self.frame_extents and (self.grid_limits or self.transverse is not None or self.guard <= 0
                 or not self.terminal_rgb_hex or any(not a.minimum < b.minimum < a.maximum < b.maximum
                     for (a, _), (b, _) in zip(self.frame_extents, self.frame_extents[1:]))):
             raise ValueError("transverse scan must preserve both sides of every separating wall")
+        if self.paired_limits is not None:
+            self.paired_limits.apply(self.frame_extents)
         if (bool(self.grid_limits) != (self.transverse is not None)
                 or self.grid_limits and (not self.terminal_rgb_hex or self.guard <= 0
                     or any(a.maximum >= b.minimum for a, b in zip(self.grid_limits, self.grid_limits[1:])))):
@@ -99,7 +126,62 @@ def _frame_extents(bounds, walls, table, width, gap, minimum):
     return tuple(frames)
 
 
-def measure_interior_scan(source, shape, query, template, walls, scene, work, saved, *, transverse=False):
+def _trim_excess(original, protected, start, end):
+    # At the common sensor midline the midpoint of both position ranges
+    # minimises the worst opposing-margin difference. Use it only to cap
+    # removal on the wider side, never to move a protected edge.
+    excess = original.minimum+original.maximum-start.center-end.center
+    if excess > 0:
+        return FiniteInterval(original.minimum, max(protected.maximum, original.maximum-excess))
+    return FiniteInterval(min(protected.minimum, original.minimum-excess), original.maximum)
+
+
+def _paired_limits(frames, parts, traces, ordinal, contacts, width, gap, minimum, work):
+    """Separate stock used to prove a connection from pixels owned by either exposure."""
+    if len(contacts) != 4 or not 1 < ordinal < len(frames)-1 or len(traces) < 2:
+        return None
+    units = len(frames)+len(traces)+sum(len(c.region.vertices) for c in contacts)
+    visits, memory = 8192+512*units, 16384+1024*units
+    if (visits > work.remaining_visits or memory > work.remaining_bytes
+            or not work.reserve(Stage.STOCK_OPTICAL_ORDINAL_OUTPUT, visits, memory, retain=4096)):
+        return None
+    steps = tuple(b-a for a, b in zip(traces, traces[1:]))
+    if (traces[0] < 0 or traces[-1] >= width or min(steps) <= 0
+            or any(len(c.trace_intervals) != len(traces) for c in contacts)):
+        return None
+    # Keep every signed alternative and the full line domain at both sensor ends.
+    faces = tuple(contact_extent(c, width) for c in contacts)
+    if any(a.maximum+2*gap >= b.minimum for a, b in zip(faces, faces[1:])):
+        return None
+    slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    lengths = []
+    for offset in (0, 1):
+        i = ordinal-1+offset
+        part = parts[i]
+        original, cross = frames[i]
+        if (part.ordinal != i+1 or len(part.original_trace_bounds) != len(traces)
+                or any(t != u for (t, _), u in zip(part.original_trace_bounds, traces, strict=True))):
+            return None
+        # Keep the entire connected compartment, including shared cells on BOTH
+        # sides. Allow full tilt across every unsampled tail and between traces.
+        distance = max(traces[0]-cross.minimum, cross.maximum-traces[-1], max(steps)/2)
+        drift = math.ceil(distance*slope)
+        bounds = (part.source_normal_extent_px, *(b for _, b in part.original_trace_bounds))
+        lo = min(faces[2*offset].minimum-drift, *(b.minimum for b in bounds))
+        hi = max(faces[2*offset+1].maximum+drift, *(b.maximum for b in bounds))
+        if lo < original.minimum or hi > original.maximum or hi-lo < minimum:
+            return None
+        protected = FiniteInterval(max(original.minimum, lo-gap), min(original.maximum, hi+gap))
+        start, end = (c.region.project((width-1)/2) for c in contacts[2*offset:2*offset+2])
+        lengths.append(_trim_excess(original, protected, start, end))
+    if (lengths[0].minimum >= lengths[1].minimum or lengths[0].maximum >= lengths[1].maximum
+            or all(span == frames[ordinal-1+i][0] for i, span in enumerate(lengths))):
+        return None
+    return PairedScanLimits(ordinal, tuple(lengths))
+
+
+def measure_interior_scan(source, shape, query, template, walls, scene, work, saved, *,
+                          transverse=False, first_ordinal=0, contacts=()):
     parts = scene.compartments
     length, width = shape
     if (scene.unassigned and not transverse or len(parts) != len(walls)+1
@@ -172,7 +254,11 @@ def measure_interior_scan(source, shape, query, template, walls, scene, work, sa
     bounds[-1] = FiniteInterval(bounds[-1].minimum, box.bottom-.5+gap)
     if transverse:
         extents = _frame_extents(bounds, walls, table, width, gap, template.frame_width_px.minimum)
-        return InteriorScanRead(depths, data, guard=gap, frame_extents=extents) if extents else read
+        if not extents:
+            return read
+        limits = _paired_limits(extents, parts, traces, first_ordinal, contacts, width, gap,
+                                template.frame_width_px.minimum, work)
+        return InteriorScanRead(depths, data, guard=gap, frame_extents=extents, paired_limits=limits)
     if (any(b.maximum-b.minimum < template.frame_width_px.minimum for b in bounds)
             or any(a.maximum >= b.minimum for a, b in zip(bounds, bounds[1:]))):
         return read

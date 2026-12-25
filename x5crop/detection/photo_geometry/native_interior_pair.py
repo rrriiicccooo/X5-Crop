@@ -366,7 +366,8 @@ def measure_interior_pair(source, shape, query, template, stock, walls, sustaine
         gap = SPEC.transition_gap_px(query.trace_axis_scale_px_per_mm.maximum)
         if _consistent_chords(rim, adjoining, gap):
             scan = measure_interior_scan(source, shape, query, template, walls, scene, work,
-                                         None if replay is None else replay.scan, transverse=True)
+                                         None if replay is None else replay.scan, transverse=True,
+                                         first_ordinal=i+1, contacts=reading.contacts)
     elif (scene is not None and rim is not None and rim.measured_height_px is not None
             and len(opposite) == 2 and all(r.face is not None for r in opposite)):
         scan = measure_interior_scan(source, shape, query, template, walls, scene, work,
