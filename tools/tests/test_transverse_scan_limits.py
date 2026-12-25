@@ -32,6 +32,12 @@ class PairedLimitsTest(unittest.TestCase):
     def test_full_compartments_and_slanted_alternatives_keep_their_own_sides(self):
         self.contacts[1].trace_intervals = (Span(219., 221.), Span(220., 231.), Span(221., 222.))
         self.contacts[2].region = PhysicalLineRegion(50., ((250., .04), (247., .06)))
+        # Midline sum 248.5 + 360 stops trimming before the projected limit.
+        self.assertEqual(self.limits().lengths[1], Span(233.5, 375))
+        # Move the far edge. The projected near edge at 244, with two
+        # pixels each for unsampled tilt and transition, now binds first.
+        self.contacts[3].region = PhysicalLineRegion(50., ((368., .04),))
+        self.contacts[3].trace_intervals = (Span(367., 369.),)*3
         limits = self.limits()
         frames = limits.apply(self.frames)
         self.assertEqual([x for x, _ in frames], [Span(0, 130), Span(100, 235), Span(240, 375), Span(350, 490)])
