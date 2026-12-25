@@ -161,3 +161,14 @@ class GuardedFaceProjectionTest(unittest.TestCase):
         self.assertFalse(reserve_face_projection(work, ("A",), {"A": self.edge}, (self.face,), 3))
         self.assertFalse(work.exhausted)
         self.assertFalse(work.steps)
+
+    def test_preflight_counts_each_edge_face_pair_without_crossing_unrelated_peaks(self):
+        edges = {"A": self.edge, "B": self.edge}
+        faces = (self.face, self.face, self.face)
+        # Six pairs of point domains, each including the two axis supports.
+        count = 1 + 3 + 6 + 2 + 3
+        bound = 4096 + 512*(count + 4*(6+2*3) + 6*(1+1+2)**2)
+        work = NativeCompartmentBudget("src", "lane", available_value_visits=bound,
+                                       persistent_input_bytes=0, maximum_temporary_bytes=10**6)
+        self.assertTrue(reserve_face_projection(work, tuple(edges), edges, faces, 3))
+        self.assertEqual(work.remaining_visits, 0)

@@ -41,12 +41,18 @@ def supported_face_reach(edge, points, faces, span, cap):
 
 
 def reserve_face_projection(work, identities, edges, faces, trace_count):
-    """One optional pass. Every alias and complete face is charged before matching."""
-    vertices = sum(len(edges[k].physical_line_region.vertices) + len(edges[k].transition_ids)
-                   for k in identities)
-    vertices += sum(len(face.shared_native_region.vertices) for face in faces)
-    n = 1 + vertices + trace_count
-    visits = 4096 + 512*n*n
+    """Charge every edge/face intersection. No two aliases are clipped together."""
+    native = tuple(len(edges[k].physical_line_region.vertices) for k in identities)
+    signed = tuple(len(face.shared_native_region.vertices) for face in faces)
+    points = sum(len(edges[k].transition_ids) for k in identities)
+    n = 1 + sum(native) + sum(signed) + points + trace_count
+    # A polygon clip sees one pair of vertex lists. Bound both axis slabs
+    # as well as all normals, even for disjoint or partially sampled faces.
+    # Expand the sum of squared pair sizes so planning stays linear.
+    pairs = (len(signed)*sum(a*a for a in native) + len(native)*sum((b+2)**2 for b in signed)
+             + 2*sum(native)*sum(b+2 for b in signed))
+    samples = (1+len(signed))*(points + len(native)*trace_count)
+    visits = 4096 + 512*(n + samples + pairs)
     temporary = 8192 + 2048*n
     return (visits <= work.remaining_visits and temporary <= work.remaining_bytes
             and work.reserve(NativeCompartmentStage.GUARDED_FACE_PROJECTION, visits, temporary, retain=1024))
