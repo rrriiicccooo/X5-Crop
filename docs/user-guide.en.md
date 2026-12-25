@@ -858,8 +858,9 @@ when all safety checks pass.
 If a bright band extends from the film to the edge of the scan, X5 Crop can check its width for each
 photo. When it can locate the film edge, it trims only the background side and keeps the transition
 area. If the edge is uncertain, the original coverage stays in place.
-At either end of a strip, X5 Crop checks the scanner background across the full width of the film.
+At either end of a strip, X5 Crop can check the scanner background across the full width of the film.
 The first color change in any column limits the trim, protecting the transition and tilted corners.
+If the edge direction is uncertain, X5 Crop keeps the original coverage.
 When unexposed film separates the photo from a bright scanner background, X5 Crop can check the
 color transitions on both sides of the strip to avoid overestimating photo size. It retains the
 original edges when checking that the crop preserves the entire image.

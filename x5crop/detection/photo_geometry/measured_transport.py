@@ -61,15 +61,14 @@ class MeasuredTransportPair:
         upper = max(2*first.maximum+physical, 2*last.maximum-physical)
         minimum = physical
         if self.exterior is not None:
-            # A full-width scanner measurement freed space on just one
-            # side. Do not transfer it to the opposite, measured end if the
-            # original stock envelope already occupied the raster target.
-            outer = self.exterior.required_source_normal_px
-            if self.exterior.increasing:
-                if low + high > upper and outer.maximum - low >= target:
+            # Only when the verified exterior is still the wider side,
+            # do not spend optional raster padding on the opposite end.
+            # Both measured projections and the full physical width remain.
+            if protected.width >= physical:
+                if self.exterior.increasing and low + high > upper:
                     left = low
-            elif low + high < lower and high - outer.minimum >= target:
-                right = high
+                elif not self.exterior.increasing and low + high < lower:
+                    right = high
         if self.contact is not None:
             # Never cut on the directly observed side of a one-ended
             # inference. The original raster target is also a lower bound.
@@ -206,7 +205,8 @@ def _measured_window(owner, row, members, placements, index, original, cycle, ta
         faces = tuple(item for item in terminal_stock_protections(placements[0])
                       if item.full_width_stock_limit_px is not None
                       and item.at_frame(index+1, len(placements[0].frames)))
-        if len(faces) == 1 and all(faces[0] in terminal_stock_protections(p) for p in placements):
+        if len(faces) == 1 and all(faces[0] in terminal_stock_protections(p)
+                                   and faces[0].applies_to_projection(p.cross_fit) for p in placements):
             exterior = faces[0]
     proof = MeasuredTransportPair(*ids, *edges, tuple(m.geometry_id for m in members),
                                   cycle, current, *centers, contact, exterior)

@@ -93,7 +93,10 @@ class MeasuredTransportTest(unittest.TestCase):
         measured = replace(pair, exterior=stock)
         self.assertEqual(measured.balanced_span(window, 106.), Span(19., 124.))
         partial = replace(stock, required_source_normal_px=Span(121., 124.5))
-        self.assertEqual(replace(pair, exterior=partial).balanced_span(window, 106.), Span(18., 124.))
+        self.assertEqual(replace(pair, exterior=partial).balanced_span(window, 106.), Span(19., 124.))
+        undecided = replace(pair, end_fit_px=Span(120., 124.))
+        self.assertEqual(replace(undecided, exterior=partial).balanced_span(window, 106.),
+                         undecided.balanced_span(window, 106.))
         reverse = replace(stock, role=BoundaryRole.START, inner_edge_id=a, required_source_normal_px=Span(12., 19.),
                           terminal_exterior_px=18.5, full_width_stock_limit_px=16.)
         low = replace(pair, start_px=Span(16., 21.), end_px=Span(119., 121.), original_span_px=Span(15., 124.))

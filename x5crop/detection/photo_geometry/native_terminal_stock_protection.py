@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 import math
 
-from ...domain import FiniteInterval, ObservationId
+from ...domain import EvidenceState, FiniteInterval, ObservationId
 from .line_observations import PhysicalLineRegion
 from .model import BoundaryAxis, BoundaryRole
 from .robust_line_fit import intersect_physical_line_regions
@@ -82,6 +82,17 @@ class TerminalStockProtection:
             return bounds
         return (FiniteInterval(bounds.minimum, limit) if self.increasing
                 else FiniteInterval(limit, bounds.maximum))
+
+    def applies_to_projection(self, cross):
+        if self.full_width_stock_limit_px is None:
+            return False
+        from .template_cross_model import CrossLineProjectionBasis
+
+        # Raster substitution can cover an unresolved Cross, but it cannot
+        # promote a statistical direction to a physical endpoint projection.
+        return (cross.line_projection_basis == CrossLineProjectionBasis.COMPLETE_PHYSICAL_DIRECTION
+                and cross.longitudinal_projection_authority is not None
+                and cross.longitudinal_projection_authority.state == EvidenceState.SUPPORTED)
 
     def at_frame(self, ordinal, frame_count):
         return ordinal == (1 if self.role == BoundaryRole.START else frame_count)

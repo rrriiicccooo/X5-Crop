@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import Box, FiniteInterval, ObservationId
+from x5crop.domain import Box, EvidenceState, FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
 from x5crop.detection.photo_geometry.native_aperture_terminals import NativeTerminalSceneWitness
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
@@ -50,6 +50,7 @@ from x5crop.detection.photo_geometry.native_terminal_stock_protection import (
     TerminalFaceConflict, TerminalStockProtection, terminal_stock_role_conflicts,
 )
 from x5crop.detection.photo_geometry.robust_line_fit import physical_line_region
+from x5crop.detection.photo_geometry.template_cross_model import CrossLineProjectionBasis
 
 
 class NativeContactMaterialTest(unittest.TestCase):
@@ -284,6 +285,20 @@ class TerminalStockExteriorTest(unittest.TestCase):
                 read.measured_front = (palette, 50.5)
                 attempt.original_clipped_exterior_rgb_hex = "00"
                 self.assertIsNone(_full_width_stock_limit(attempt, FiniteInterval(39., 60.), hull))
+
+    def test_verified_scanner_end_does_not_authorize_a_statistical_cross_projection(self):
+        stock = TerminalStockProtection("source", "lane", "query", BoundaryAxis.X, 1, BoundaryRole.END,
+            ObservationId("stock"), ObservationId("inner"), ObservationId("outer"), FiniteInterval(55., 80.),
+            terminal_exterior_px=60.5, full_width_stock_limit_px=70.)
+        cross = SimpleNamespace(line_projection_basis=CrossLineProjectionBasis.COMPLETE_PHYSICAL_DIRECTION,
+                                longitudinal_projection_authority=None)
+        self.assertFalse(stock.applies_to_projection(cross))
+        cross.longitudinal_projection_authority = SimpleNamespace(state=EvidenceState.UNAVAILABLE)
+        self.assertFalse(stock.applies_to_projection(cross))
+        cross.longitudinal_projection_authority.state = EvidenceState.SUPPORTED
+        self.assertTrue(stock.applies_to_projection(cross))
+        cross.line_projection_basis = CrossLineProjectionBasis.RETAINED_REVIEW_STATISTICAL_FIT
+        self.assertFalse(stock.applies_to_projection(cross))
 
     def test_full_width_exterior_stops_at_a_single_changed_pixel_between_rays(self):
         interval = FiniteInterval(38., 52.)

@@ -713,8 +713,11 @@ def _frame_boundary_residuals(
             bounded = _measured_opposite_extent(boundary, extent, slope, reachable_positions[boundary.role],
                                                  cross_span, measured_opposite)
             sequence_extents[boundary.role] = bounded, slope
-    terminal_extents = {item.role: item.output_normal_px for item in terminal_stock_protections(placement)
-                        if item.at_frame(frame.lane_ordinal, placement.output_slot_count)}
+    terminal_extents = {
+        item.role: item.output_normal_px if item.applies_to_projection(cross) else item.required_source_normal_px
+        for item in terminal_stock_protections(placement)
+        if item.at_frame(frame.lane_ordinal, placement.output_slot_count)
+    }
     scope = getattr(placement, 'photo_frame_measurement_scope', None)
     scoped_native_spans = {} if scope is None or not orientation_slope else {
         native.observation.observation_id: FiniteInterval(traces[0] - .5, traces[-1] + .5)
