@@ -716,10 +716,10 @@ def reconstruct_photo_geometry(
 
             rows = tuple(physical_rows)
             raster_exterior = measure_raster_exterior(plan, rows, lane, field.source_rgb,
-                primary_qualification, photo_frame_cross, complete, complete_live)
+                primary_qualification, photo_frame_cross, complete, complete_live, phase=common_phase_output)
             if raster_exterior is not None:
                 joint_plan = compose_raster_material(plan, rows, raster_exterior,
-                    lane.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum)
+                    lane.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum, phase=common_phase_output)
         if len(prepared) == 1 and joint_plan is None and common_phase_output is not None:
             joint_plan = common_phase_output.delivery_composition
         if (len(prepared) == 1 and joint_plan is None and isinstance(target, FormatPlacement)

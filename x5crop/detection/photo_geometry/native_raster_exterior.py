@@ -1,4 +1,4 @@
-"""Identify the connected scanner exterior of a whole-axis raster proof.
+"""Identify connected scanner background without changing photo identity.
 
 Only an exact source-colour run from the perimeter can be outside the
 film. A clipped highlight, a textureless patch or a fitted line alone
@@ -8,12 +8,13 @@ cannot show where film starts. No photo identity or H comes from this.
 from dataclasses import dataclass, replace
 import math
 
+import cv2
 import numpy as np
 
 from ...domain import Box
 from ...geometry.convex import clip_convex_polygon_to_bounds
 from .model import BoundaryAxis, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
-from .output_model import CommonOutputFootprint, measured_output_coverage
+from .output_model import CommonOutputFootprint, OutputBoundaryUse, fixed_output_coverage, measured_output_coverage
 
 
 _PROFILE = np.dtype([("depth", "<u4"), ("level", "<u2", (5,))])
@@ -31,6 +32,8 @@ class RasterExteriorPlan:
     gap: int
     local: int
     tilt: int
+    padding_high: bool | None = None
+    opposite_probes: tuple[tuple[int, int, int], ...] = ()
 
     def __post_init__(self):
         if (not self.lane_id or not isinstance(self.width_axis, BoundaryAxis)
@@ -41,12 +44,21 @@ class RasterExteriorPlan:
                 or self.local < self.gap or self.tilt != math.ceil(
                     self.height*math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees)))):
             raise ValueError("invalid whole-axis exterior measurement plan")
+        if ((self.padding_high is None and self.opposite_probes) or self.padding_high is not None and (
+                type(self.padding_high) is not bool or len(self.opposite_probes) != self.slots
+                or any(not (0 <= a < b <= self.length and 0 <= y < self.height)
+                       or any(type(v) is not int for v in (a, b, y)) for a, b, y in self.opposite_probes))):
+            raise ValueError("scanner margin lost an opposite window probe")
 
     @property
     def visits(self):
         # Exact RGB prefix, full end swaths, two signed flanks, opposite
         # edge, monotone interval joins and the bounded member ledger.
-        return (8192 + 12*self.length*self.depth + 32*self.gap*self.height
+        # The two-rail path reads 3 channels into one exact-match mask,
+        # packs each column once, finds its first zero and checks that cell.
+        prefix = (12*self.length*self.depth if self.padding_high is None else
+                  8*self.length*self.depth + 16*sum(b-a for a, b, _ in self.opposite_probes))
+        return (8192 + prefix + 32*self.gap*self.height
                 + 384*self.length + 8192*self.slots + 512*self.member_count)
 
     @property
@@ -74,6 +86,7 @@ class RasterExteriorRead:
                 or any(type(v) is not int or v < 0 for v in (self.live_bytes, self.maximum_bytes, self.available_visits))
                 or self.plan.visits > self.available_visits or self.peak_bytes > self.maximum_bytes
                 or (self.exterior_rgb is None) != (self.high is None)
+                or self.high is not None and self.plan.padding_high not in (None, self.high)
                 or len(self.profiles_hex) != (0 if self.high is None else self.plan.length * 2 * _PROFILE.itemsize)
                 or self.high is not None and (type(self.high) is not bool
                     or not isinstance(self.exterior_rgb, tuple) or len(self.exterior_rgb) != 3
@@ -91,11 +104,67 @@ def _range(polygon, k):
     return min(values), max(values)
 
 
-def raster_exterior_plan(composition, rows, scale):
-    """Only the raster substitute for missing Cross coverage may be refined."""
+def _scanner_columns(w, k, length, clearance):
+    a, b = _range(w.required_source_footprint, k)
+    return max(0, math.ceil(a-.5)-clearance), min(length, math.floor(b+.5)+1+clearance)
+
+
+def _padding_plan(phase, composition, rows, scale):
+    """Choose a single search side. The search preference never licenses a cut."""
+    if (phase is None or not phase.native_witness_ranges or phase.composition is not composition
+            or phase.output_footprints != tuple(rows) or composition.inferred_cycle_px
+            or len(phase.native_witness_ranges) != len(rows)
+            or any(r is None for r in phase.native_witness_ranges)):
+        return None
+    head = composition.windows[0]
+    extent = head.source_extent
+    k = int(head.width_axis == BoundaryAxis.Y)
+    length, height = (extent.width, extent.height)[::1-2*k]
+    gap, local = SPEC.transition_gap_px(scale), SPEC.local_window_px(scale)
+    tilt = math.ceil(height*math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees)))
+    depth = math.ceil((height-head.fixed_size.frame_height_px)/2)
+    if depth <= gap or depth + local + gap >= height or length < 5*local + 2*gap:
+        return None
+    authority = Box(0, 0, extent.width, extent.height)
+    probes = []
+    high = None
+    optional = False
+    for i, (w, row) in enumerate(zip(composition.windows, rows, strict=True), 1):
+        if (w.geometry_id != row.geometry_id or w.lane_ordinal != i or w.lane_id != head.lane_id
+                or w.source_extent != extent or w.width_axis != head.width_axis or w.fixed_size != head.fixed_size
+                or w.sampling_authority_box != authority or w.mandatory_source_footprint != row.mandatory_source_footprint
+                or w.required_source_footprint != w.requested_source_footprint or w.saturation_facts
+                or w.guard.cross is not None or w.veto_position_basis is not None or w.terminal_pair is not None
+                or w.raster_source_footprint is not None or w.field_source_footprint is not None
+                or w.measured_transport is not None or not row.members or row.enclosing_veto_indices
+                or any(m.envelope.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+                       or m.raster_axis_long_start_px is not None or m.sampling_authority_box != authority
+                       for m in row.members)):
+            return None
+        lo, hi = _range(w.required_source_footprint, 1-k)
+        shift = lo+hi-(height-1)
+        if abs(shift) <= 2*gap or high is not None and high != (shift > 0):
+            return None
+        high = shift > 0
+        left, right = _range(w.mandatory_source_footprint, 1-k)
+        span = phase.native_witness_ranges[i-1]
+        room = hi-max(right, span.maximum) if high else min(left, span.minimum)-lo
+        start = height-.5-hi if high else lo+.5
+        optional |= min(room, depth-start-gap, hi-lo-w.fixed_size.frame_height_px) >= 1
+        probes.append((*_scanner_columns(w, k, length, tilt+gap), math.floor(lo) if high else math.ceil(hi)))
+    if not optional or any(not 0 <= t < height for a, b, t in probes):
+        return None
+    return RasterExteriorPlan(head.lane_id, head.width_axis, length, height, len(rows),
+        sum(len(r.members) for r in rows), depth, gap, local, tilt, high, tuple(probes))
+
+
+def raster_exterior_plan(composition, rows, scale, *, phase=None):
+    """Whole-axis coverage and optional padding use disjoint read contracts."""
     if (composition is None or not composition.supported or len(rows) < 2
             or len(rows) != len(composition.windows)):
         return None
+    if phase is not None and phase.native_witness_ranges:
+        return _padding_plan(phase, composition, rows, scale)
     head = composition.windows[0]
     extent = head.source_extent
     k = int(head.width_axis == BoundaryAxis.Y)
@@ -139,22 +208,46 @@ def read_raster_exterior(rgb, reserve):
             or not np.all(source[:, -gap:] == color)):
         return reserve
     low, high = bool(np.all(source[0] == color)), bool(np.all(source[-1] == color))
-    if low == high:
-        return reserve
-    pixels = source[::-1] if high else source
-    # Avoid a full RGB boolean temporary and never skip a single noisy channel.
-    patch = pixels[:plan.depth]
-    mismatch = patch[:, :, 0] != color[0]
-    for j in (1, 2):
-        mismatch |= patch[:, :, j] != color[j]
-    depth = mismatch.argmax(axis=0)
-    depth[~mismatch.any(axis=0)] = plan.depth
+    if plan.padding_high is None:
+        if low == high:
+            return reserve
+        pixels = source[::-1] if high else source
+        patch = pixels[:plan.depth]
+        mismatch = patch[:, :, 0] != color[0]
+        for j in (1, 2):
+            mismatch |= patch[:, :, j] != color[j]
+        depth = mismatch.argmax(axis=0)
+        depth[~mismatch.any(axis=0)] = plan.depth
+    else:
+        if not low or not high or not rgb.flags.c_contiguous:
+            return reserve
+        high = plan.padding_high
+        pixels = source[::-1] if high else source
+        # Keep OpenCV in the native row order. Only the byte mask is
+        # transposed/reversed, never an RGB image.
+        patch = source[-plan.depth:] if high else source[:plan.depth]
+        vertical = plan.width_axis == BoundaryAxis.Y
+        key = tuple(map(int, color))
+        mask = cv2.inRange(patch.transpose(1, 0, 2) if vertical else patch, key, key)
+        by_column = mask if vertical else mask.T
+        packed = np.ascontiguousarray(by_column[:, ::-1] if high else by_column)
+        depth = packed.argmin(axis=1)
+        depth[packed[np.arange(plan.length), depth] != 0] = plan.depth
     columns = np.arange(plan.length)
     table = np.empty(plan.length, dtype=_PROFILE)
     table["depth"] = depth
     for j, offset in enumerate((gap, 2*gap, plan.local, plan.local+gap)):
         table["level"][:, j] = pixels[depth+offset, columns].max(axis=1)
-    table["level"][:, 4] = pixels[-1].max(axis=1)
+    opposite = table["level"][:, 4]
+    if plan.padding_high is None:
+        opposite[:] = pixels[-1].max(axis=1)
+    else:
+        opposite.fill(max(color))
+        owned = np.zeros(plan.length, dtype=bool)
+        for a, b, t in plan.opposite_probes:
+            peak = source[t, a:b].max(axis=1)
+            opposite[a:b] = np.where(owned[a:b], np.maximum(opposite[a:b], peak), peak)
+            owned[a:b] = True
     return replace(reserve, exterior_rgb=tuple(map(int, color)), high=high, profiles_hex=table.tobytes().hex())
 
 
@@ -191,6 +284,8 @@ def _trim_depths(composition, read):
         a, b = _range(w.required_source_footprint, k)
         start = max(0, math.floor(a+.5)-plan.tilt-plan.gap)
         end = min(plan.length, math.ceil(b+.5)+plan.tilt+plan.gap)
+        if plan.opposite_probes:
+            start, end, _ = plan.opposite_probes[i]
         limit = int(depth[start:end].min()) - plan.gap
         if limit <= 0:
             continue
@@ -200,7 +295,7 @@ def _trim_depths(composition, read):
                 or np.max(np.abs(np.diff(depth[lo:hi]))) > local):
             continue
         # A continuous perimeter must turn into film on every local
-        # interval, with material also reaching the opposite scan side.
+        # interval, with material also reaching the opposite edge.
         # A highlight through either flank withholds this slot.
         if not supported[lo:hi-local+1].all():
             continue
@@ -209,17 +304,50 @@ def _trim_depths(composition, read):
         yield i, limit
 
 
-def compose_raster_material(original, rows, read, scale):
+def _remove_padding(w, row, plan, limit, witnesses):
+    """Leave every original obligation and the opposite window edge intact."""
+    k = int(plan.width_axis == BoundaryAxis.Y)
+    low, high = _range(w.required_source_footprint, 1-k)
+    a, b = _range(w.mandatory_source_footprint, 1-k)
+    a, b = min(a, witnesses.minimum), max(b, witnesses.maximum)
+    if plan.padding_high:
+        slack = min(high-b, high-(plan.height-.5-limit))
+    else:
+        slack = min(a-low, limit-.5-low)
+    physical = w.fixed_size.frame_height_px
+    if w.joint_spans_px[0] < w.fixed_size.raster_target(plan.length)[0]:
+        physical = max(physical, w.fixed_size.output_width_px*w.fixed_size.output_height_px/w.joint_spans_px[0])
+    trim = math.floor(min(slack, high-low-physical))
+    if trim <= 0:
+        return w
+    edge = high if plan.padding_high else low
+    replacement = high-trim if plan.padding_high else low+trim
+    requested = tuple(tuple(replacement if j != k and x == edge else x for j, x in enumerate(p))
+                      for p in w.required_source_footprint)
+    start, end = _range(requested, 1-k)
+    if start > a or end < b or end-start < physical:
+        return w
+    trial = replace(w, raster_source_footprint=w.mandatory_source_footprint,
+                    requested_source_footprint=requested, required_source_footprint=requested,
+                    joint_spans_px=(w.joint_spans_px[0], end-start), coverage=fixed_output_coverage(row, requested=requested),
+                    member_budgets=tuple(fixed_output_coverage(m, requested=requested) for m in row.members))
+    return trial if trial.supported else w
+
+
+def compose_raster_material(original, rows, read, scale, *, phase=None):
     """Recheck each original member on the full visible material interval."""
     if read is None:
         return original
-    plan = raster_exterior_plan(original, rows, scale)
+    plan = raster_exterior_plan(original, rows, scale, phase=phase)
     if plan is None or plan != read.plan:
-        raise ValueError("raster exterior does not describe all original whole-axis members")
+        raise ValueError("scanner exterior does not describe all original members and probes")
     k = int(plan.width_axis == BoundaryAxis.Y)
     windows = list(original.windows)
     for i, cut in _trim_depths(original, read):
         w, row = windows[i], rows[i]
+        if plan.padding_high is not None:
+            windows[i] = _remove_padding(w, row, plan, cut, phase.native_witness_ranges[i])
+            continue
         if plan.height-cut < w.fixed_size.frame_height_px:
             continue
         low, high = (-.5, plan.height-.5-cut) if read.high else (cut-.5, plan.height-.5)
@@ -247,8 +375,9 @@ def compose_raster_material(original, rows, read, scale):
     return original.from_windows(original.inferred_cycle_px, tuple(windows))
 
 
-def measure_raster_exterior(original, rows, lane, rgb, qualification, frame, complete, complete_live):
-    plan = raster_exterior_plan(original, rows, lane.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum)
+def measure_raster_exterior(original, rows, lane, rgb, qualification, frame, complete, complete_live, *, phase=None):
+    plan = raster_exterior_plan(original, rows, lane.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum,
+                                phase=phase)
     if plan is None:
         return None
     reserve = raster_exterior_reserve(plan, lane, qualification, frame,

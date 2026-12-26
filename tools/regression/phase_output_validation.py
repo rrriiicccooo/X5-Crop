@@ -1063,7 +1063,7 @@ def validate_common_phase_content(selection, lane, production, measurement, *, l
 
         read = read_proof(production["raster_exterior"], RasterExteriorRead)
         scale = production["source_scan_geometry"]["scale_authority"]["height_axis_px_per_mm"]["maximum"]
-        plan = compose_raster_material(plan, selection.output_footprints, read, scale)
+        plan = compose_raster_material(plan, selection.output_footprints, read, scale, phase=selection)
     footprints = tuple(output.required_source_footprint for output in plan.windows)
     assessment = content_veto_assessment(selection, footprints, build_content_topology_index(content, layout=layout),
                                          joint_plan=plan)

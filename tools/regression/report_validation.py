@@ -2992,7 +2992,7 @@ def _replay_source_composition(geometry, phase_selections, development=None):
             raise ValueError("raster exterior lost its peak or lane")
         if expected is not None:
             scale = lane["source_scan_geometry"]["scale_authority"]["height_axis_px_per_mm"]["maximum"]
-            expected = compose_raster_material(expected, rows, read, scale)
+            expected = compose_raster_material(expected, rows, read, scale, phase=phase if phase_plan else None)
     if expected is not None and phase_plan is None and any(
             w.get("terminal_pair") is not None for w in (geometry.get("source_composition") or {}).get("windows", ())):
         expected = _replay_terminal_pairs(expected, rows, geometry, development)

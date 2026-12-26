@@ -3158,7 +3158,12 @@ class CommonPhaseOutput:
 
         field = (section_witnesses(compartments) if proof.guarded_enclosing is None
                  and isinstance(compartments, DividerOrdinalMeasurement) else None)
-        counts = _contained_ordinal_witness_counts(proof, compartments, self.composition.windows, field=field)
+        ranges = ([] if isinstance(compartments, NativeApertureCompartmentEvidence)
+                  and (compartments.width_evidence is not None or compartments.raster_measurement is not None)
+                  and all(m.raster_axis_long_start_px is None for r in proof.common_outputs for m in r.members)
+                  else None)
+        counts = _contained_ordinal_witness_counts(proof, compartments, self.composition.windows,
+                                                   field=field, native_ranges=ranges)
         if counts is None:
             raise _MissingOrdinalWitness("common phase selection must contain every original aperture witness in its own ordinal")
         placements = (proof.guarded_enclosing.placements if proof.guarded_enclosing is not None else
@@ -3174,6 +3179,7 @@ class CommonPhaseOutput:
             common_direct_use_budget_assessment(output) for output in proof.common_outputs))
         object.__setattr__(self, 'ordinal_witness_counts', counts)
         object.__setattr__(self, '_section_limits', field.freeze() if field is not None else None)
+        object.__setattr__(self, 'native_witness_ranges', tuple(ranges or ()))
 
     @property
     def output_footprints(self):
@@ -3233,7 +3239,7 @@ class CommonPhaseOutput:
         return photo_group_outer_from_common_members(self.placement_id, self.placements, self.source_scan_geometry)
 
 
-def _contained_ordinal_witness_counts(proof, evidence, windows, *, field=None):
+def _contained_ordinal_witness_counts(proof, evidence, windows, *, field=None, native_ranges=None):
     from .native_wall_contacts import contact_replay_work, output_intervals
 
     if any(isinstance(c, InteriorProfileConflict)
@@ -3576,6 +3582,7 @@ def _contained_ordinal_witness_counts(proof, evidence, windows, *, field=None):
             if not (left <= normal.minimum < normal.maximum <= right and top <= length.minimum < length.maximum <= bottom):
                 return None
         count = len(part.witness_indices)
+        witness_min, witness_max = right, left
         if witnesses is not None:
             for index in part.witness_indices:
                 box, _ = witnesses[index]
@@ -3590,6 +3597,11 @@ def _contained_ordinal_witness_counts(proof, evidence, windows, *, field=None):
                     return None
                 if field is not None:
                     field.include(part.ordinal, box)
+                if native_ranges is not None:
+                    witness_min = min(witness_min, box.left-.5)
+                    witness_max = max(witness_max, box.right-.5)
+        if native_ranges is not None:
+            native_ranges.append(FiniteInterval(witness_min, witness_max) if witness_min < witness_max else None)
         if cuts and count <= 0:
             return None
         counts.append(count)
