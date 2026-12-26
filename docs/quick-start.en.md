@@ -45,7 +45,8 @@ run reports an output error.
 X5 Crop writes TIFFs directly from the scan, aiming for about 3% on each side while preserving the full
 photo. Margins and pixel dimensions can vary between photos on the same strip. Where the edges are
 clear, the program can trim excess space on one side, including confirmed scanner background.
-If the film edges vary or scanner background shows on both sides, it checks the margins of each photo separately.
+If the film edges vary or scanner background shows on both sides, it checks both edges of each photo
+and keeps the transition at the first color change.
 To reduce uneven borders, it checks the photo size against other frames and follows slanted gaps
 at several points. A photo with two clear edges can have less extra space for variations in film
 advance even if other photos have estimated positions. For a photo with an estimated position,

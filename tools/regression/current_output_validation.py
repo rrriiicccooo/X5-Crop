@@ -318,7 +318,15 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
         peak = 0 if live is None else live + production["complete_phase_output"]["peak_temporary_bytes"]
         if qualification is None or production["photo_frame_output_work"] is not None:
             raise ValueError("raster exterior cannot bypass earlier native source work")
-        expected = raster_exterior_reserve(exterior.plan, prepared, qualification, frame, peak)
+        common = None
+        if production["common_h_output"] is not None:
+            from x5crop.detection.photo_geometry.template_common_output import CommonHOutput
+
+            common = read_proof(production["common_h_output"], CommonHOutput)
+            if (production["global_common_size_recovery"] is not None or production["phase_status"] != "resolved"
+                    or (production["common_h_authority"] or {}).get("state") != "supported"):
+                raise ValueError("scanner margin requires the original resolved aperture authority")
+        expected = raster_exterior_reserve(exterior.plan, prepared, qualification, frame, peak, common=common)
         if expected is None or (exterior.available_visits, exterior.live_bytes, exterior.maximum_bytes) != (
                 expected.available_visits, expected.live_bytes, expected.maximum_bytes):
             raise ValueError("raster exterior changed its original source pool")

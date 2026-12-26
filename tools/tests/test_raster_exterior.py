@@ -9,7 +9,8 @@ import numpy as np
 from tools.tests.test_direct_composition import rectangle
 from x5crop.domain import Box, FiniteInterval, WorkspaceExtent
 from x5crop.detection.photo_geometry.direct_composition import DirectPhotoWindow, SourceComposition, WindowGuard
-from x5crop.detection.photo_geometry.model import BoundaryAxis
+from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
+from x5crop.detection.photo_geometry.template_cross_model import CrossEvidence
 from x5crop.detection.photo_geometry.native_raster_exterior import (
     RasterExteriorRead, compose_raster_material, raster_exterior_plan, read_raster_exterior,
 )
@@ -80,6 +81,25 @@ def two_rails(vertical=False, high=False, direction=1):
 
 
 class ScannerMarginTest(unittest.TestCase):
+    def test_separate_the_first_colour_change_from_the_continuous_film_edge(self):
+        for change in ("fringe", "disconnected", "partial", "unbounded", "jump"):
+            phase, image, reserve = two_rails()
+            image[7, 52, 1] -= 1
+            if change == "disconnected":
+                image[19, 100] = image[0, 0]
+            elif change == "partial":
+                image[180, 99] = image[0, 0]
+            elif change == "unbounded":
+                image[9:14, 100] = 500
+            elif change == "jump":
+                image[10:14, 100] = 500
+                image[14:19, 101] = image[0, 0]
+            read = read_raster_exterior(image, reserve)
+            final = compose_raster_material(phase.composition, phase.output_footprints, read, 20., phase=phase)
+            expected = 177. if change == "fringe" else 180.
+            self.assertEqual(final.windows[0].joint_spans_px[1], expected, change)
+            self.assertEqual(final.windows[1].joint_spans_px[1], 171.)
+
     def test_preserve_member_and_native_witness_on_either_side_and_axis(self):
         for vertical in (False, True):
             for high in (False, True):
@@ -129,6 +149,90 @@ class ScannerMarginTest(unittest.TestCase):
             compose_raster_material(phase.composition, phase.output_footprints, read, 20.)
         with self.assertRaises(ValueError):
             replace(read, high=not read.high)
+
+
+def global_pairs(vertical=False, high=False):
+    phase, image, _ = two_rails(vertical, high, -1)
+    for row in phase.output_footprints:
+        member, = row.members
+        member.envelope.canonical_source_footprint = member.envelope.feasible_source_footprint = (
+            row.mandatory_source_footprint)
+        row.members += (SimpleNamespace(**vars(member)),)
+
+    def placement(extra):
+        def contact(role, y):
+            return SimpleNamespace(role=role, evidence=CrossEvidence.DIRECT, role_authorized=True,
+                trace_coordinates_px=(60, 310), trace_position_intervals_px=(FiniteInterval.exact(y),)*2)
+        fit = SimpleNamespace(direct_pair=True, inferred_bindings=(), direct_bindings=(
+            contact(BoundaryRole.TOP, 17. if high else 12.5-extra),
+            contact(BoundaryRole.BOTTOM, 186.5+extra if high else 179.)))
+        return SimpleNamespace(cross_fit=fit)
+
+    common = SimpleNamespace(output_footprints=phase.output_footprints, budget_supported=True,
+        composition=phase.composition, photo_frame_cross=None, frame_member_indices=(), enclosing_member_indices=(),
+        native_photo_output_size_proof=None, exterior_cross_stage=None, placements=(placement(0), placement(5)))
+    return common, image
+
+
+class CommonScannerMarginTest(unittest.TestCase):
+    def test_all_contacts_and_existing_longitudinal_corrections_survive(self):
+        for vertical in (False, True):
+            for high in (False, True):
+                common, image = global_pairs(vertical, high)
+                rows = common.output_footprints
+                first, other = common.composition.windows
+                transport = SimpleNamespace(covers=lambda w, c: c == 0.)
+                other = replace(other, measured_transport=transport)
+                parent = SourceComposition.from_windows(0., (first, other))
+                plan = raster_exterior_plan(parent, rows, 20., common=common)
+                self.assertEqual(plan.common_trace_count, 8)
+                read = read_raster_exterior(image, RasterExteriorRead(plan, plan.visits, 0, plan.temporary_bytes))
+                final = compose_raster_material(parent, rows, read, 20., common=common)
+                self.assertIs(final.windows[1], other)
+                self.assertEqual(final.windows[0].joint_spans_px, (100., 176.))
+                self.assertEqual(len(final.windows[0].member_budgets), 2)
+                self.assertEqual(final.windows[0].raster_source_footprint, first.mandatory_source_footprint)
+                with self.assertRaises(ValueError):
+                    compose_raster_material(parent, rows, read, 20.)
+                with self.assertRaises(ValueError):
+                    replace(read, rail_runs_hex="")
+                common.placements[-1].cross_fit.direct_bindings[0].role_authorized = False
+                with self.assertRaises(ValueError):
+                    compose_raster_material(parent, rows, read, 20., common=common)
+
+    def test_opposite_background_needs_an_independent_full_contact_in_every_column(self):
+        common, image = global_pairs()
+        rows, parent = common.output_footprints, common.composition
+        plan = raster_exterior_plan(parent, rows, 20., common=common)
+        reserve = RasterExteriorRead(plan, plan.visits, 0, plan.temporary_bytes)
+        image[182:] = image[0, 0]
+        image[180, 310] = image[0, 0]
+        result = compose_raster_material(parent, rows, read_raster_exterior(image, reserve), 20., common=common)
+        self.assertEqual(result.windows[0], parent.windows[0])
+        self.assertEqual(result.windows[1].joint_spans_px[1], 176.)
+        self.assertIsNone(raster_exterior_plan(replace(parent, inferred_cycle_px=10.), rows, 20., common=common))
+        for key in ("exterior_cross_stage", "native_photo_output_size_proof", "photo_frame_cross",
+                    "enclosing_member_indices", "frame_member_indices"):
+            altered = SimpleNamespace(**{**vars(common), key: (1,)})
+            self.assertIsNone(raster_exterior_plan(parent, rows, 20., common=altered), key)
+
+    def test_stop_at_the_closest_measured_midline(self):
+        common, image = global_pairs()
+        rows = common.output_footprints
+        windows = []
+        for w in common.composition.windows:
+            moved = tuple((x, y+5) for x, y in w.requested_source_footprint)
+            windows.append(replace(w, requested_source_footprint=moved, required_source_footprint=moved))
+        parent = common.composition = SourceComposition.from_windows(0., tuple(windows))
+        common.placements = common.placements[:1]
+        for row in rows:
+            row.members = row.members[:1]
+        image[11:14, 300:311] = 500
+        plan = raster_exterior_plan(parent, rows, 20., common=common)
+        reserve = RasterExteriorRead(plan, plan.visits, 0, plan.temporary_bytes)
+        result = compose_raster_material(parent, rows, read_raster_exterior(image, reserve), 20., common=common)
+        self.assertEqual(result.windows[0], parent.windows[0])
+        self.assertEqual(result.windows[1].joint_spans_px[1], 176.)
 
 
 class RasterExteriorTest(unittest.TestCase):

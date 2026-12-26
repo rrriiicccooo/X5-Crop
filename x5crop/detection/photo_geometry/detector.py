@@ -709,17 +709,24 @@ def reconstruct_photo_geometry(
             from .inferred_contact import registered_contacts
 
             joint_plan = common_h_output.delivery_composition(registered_contacts(lane))
-        if (len(prepared) == 1 and joint_plan is None and target is not None and primary_qualification is not None
-                and common_h_output is None
+        global_pair = (common_h_output is not None and common_phase_output is None
+            and common_h_authority is not None and common_h_authority.state == EvidenceState.SUPPORTED
+            and lane.phase_competition.status == PhaseFitStatus.RESOLVED
+            and photo_frame_cross is None and complete is None and terminal_plan is None)
+        if (len(prepared) == 1 and target is not None and primary_qualification is not None
+                and (joint_plan is None and common_h_output is None or global_pair)
                 and photo_frame_output_attempt is None and global_size_recovery is None and plan is not None):
             from .native_raster_exterior import compose_raster_material, measure_raster_exterior
 
             rows = tuple(physical_rows)
-            raster_exterior = measure_raster_exterior(plan, rows, lane, field.source_rgb,
-                primary_qualification, photo_frame_cross, complete, complete_live, phase=common_phase_output)
+            parent = joint_plan if global_pair else plan
+            raster_exterior = measure_raster_exterior(parent, rows, lane, field.source_rgb,
+                primary_qualification, photo_frame_cross, complete, complete_live,
+                phase=common_phase_output, common=common_h_output)
             if raster_exterior is not None:
-                joint_plan = compose_raster_material(plan, rows, raster_exterior,
-                    lane.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum, phase=common_phase_output)
+                joint_plan = compose_raster_material(parent, rows, raster_exterior,
+                    lane.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum,
+                    phase=common_phase_output, common=common_h_output)
         if len(prepared) == 1 and joint_plan is None and common_phase_output is not None:
             joint_plan = common_phase_output.delivery_composition
         if (len(prepared) == 1 and joint_plan is None and isinstance(target, FormatPlacement)

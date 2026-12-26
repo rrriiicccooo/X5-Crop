@@ -2952,7 +2952,7 @@ def _replay_contacts(geometry, development):
     return contacts_from_measurements(_read_common_proof(raw, SequencePolarityProof).source.measurements)
 
 
-def _replay_source_composition(geometry, phase_selections, development=None):
+def _replay_source_composition(geometry, phase_selections, development, layout):
     from x5crop.detection.photo_geometry.direct_composition import compose_source, inferred_cycle
 
     rows = []
@@ -2986,17 +2986,29 @@ def _replay_source_composition(geometry, phase_selections, development=None):
         lane = geometry["lanes"][0]
         read = _read_common_proof(lane["raster_exterior"], RasterExteriorRead)
         if (read.peak_bytes > lane["peak_temporary_bytes"] or read.plan.lane_id != lane["lane_id"]
-                or lane.get("common_h_output") is not None or lane.get("photo_frame_output_work") is not None
+                or lane.get("photo_frame_output_work") is not None
                 or any(w.get("terminal_pair") is not None
                        for w in (geometry.get("source_composition") or {}).get("windows", ()))):
             raise ValueError("raster exterior lost its peak or lane")
-        if expected is not None:
+        if lane.get("common_h_output") is not None:
+            if common_plan is None and lane.get("selected_placement_id") is not None:
+                raise ValueError("scanner margin cannot change the selected common output")
+            parent = common_plan or _read_common_proof(lane["common_h_output"], CommonHOutput)
+            original = parent.delivery_composition(_replay_contacts(geometry, development))
+            scale = lane["source_scan_geometry"]["scale_authority"]["height_axis_px_per_mm"]["maximum"]
+            delivery = compose_raster_material(original, parent.output_footprints, read, scale, common=parent)
+            if development is not None:
+                from .phase_output_validation import validate_common_content
+                validate_common_content(parent, delivery, development["lanes"][0], lane, development["measurement"],
+                    layout=layout, read_proof=_read_common_proof)
+            expected = delivery if common_plan is not None else None
+        elif expected is not None:
             scale = lane["source_scan_geometry"]["scale_authority"]["height_axis_px_per_mm"]["maximum"]
             expected = compose_raster_material(expected, rows, read, scale, phase=phase if phase_plan else None)
     if expected is not None and phase_plan is None and any(
             w.get("terminal_pair") is not None for w in (geometry.get("source_composition") or {}).get("windows", ())):
         expected = _replay_terminal_pairs(expected, rows, geometry, development)
-    elif common_plan is not None:
+    elif common_plan is not None and geometry["lanes"][0].get("raster_exterior") is None:
         expected = common_plan.delivery_composition(_replay_contacts(geometry, development))
     elif (expected is not None and phase_plan is None and len(geometry["lanes"]) == 1
           and geometry["lanes"][0].get("raster_exterior") is None):
@@ -3032,7 +3044,9 @@ def _validate_finalization(
     review_copy = record["output"]["review_copy"]
     requested = finalization["frame_export_requested"]
     expected_tiff_validation = "header_validated" if output_files else "not_created"
-    composition = _replay_source_composition(geometry, phase_selections, record.get("development"))
+    development = record.get("development")
+    layout = None if development is None else record["measurement"]["layout"]
+    composition = _replay_source_composition(geometry, phase_selections, development, layout)
     if record["output"]["tiff_fidelity"].get("validation") != expected_tiff_validation:
         raise ValueError("TIFF validation fact is inconsistent")
     if resolved is None:

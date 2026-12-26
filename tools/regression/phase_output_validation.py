@@ -1050,13 +1050,6 @@ def read_common_phase_selection(lane, *, read_proof):
 
 def validate_common_phase_content(selection, lane, production, measurement, *, layout, read_proof):
     """Reapply the normal content veto to the exact shared windows."""
-    from x5crop.detection.photo_geometry.content_topology import build_content_topology_index
-    from x5crop.detection.photo_geometry.content_veto import content_veto_assessment
-
-    rows = [row for row in measurement["content_occupancy"] if row["lane_id"] == selection.lane_id]
-    if len(rows) != 1:
-        raise ValueError("common phase selection lost its original content observations")
-    content = read_proof(rows[0], ContentOccupancyObservationSet)
     plan = selection.delivery_composition if production.get("raster_exterior") is None else selection.composition
     if production.get("raster_exterior") is not None:
         from x5crop.detection.photo_geometry.native_raster_exterior import RasterExteriorRead, compose_raster_material
@@ -1064,12 +1057,23 @@ def validate_common_phase_content(selection, lane, production, measurement, *, l
         read = read_proof(production["raster_exterior"], RasterExteriorRead)
         scale = production["source_scan_geometry"]["scale_authority"]["height_axis_px_per_mm"]["maximum"]
         plan = compose_raster_material(plan, selection.output_footprints, read, scale, phase=selection)
+    validate_common_content(selection, plan, lane, production, measurement, layout=layout, read_proof=read_proof)
+
+
+def validate_common_content(selection, plan, lane, production, measurement, *, layout, read_proof):
+    from x5crop.detection.photo_geometry.content_topology import build_content_topology_index
+    from x5crop.detection.photo_geometry.content_veto import content_veto_assessment
+
+    rows = [row for row in measurement["content_occupancy"] if row["lane_id"] == selection.lane_id]
+    if len(rows) != 1:
+        raise ValueError("common selection lost its original content observations")
+    content = read_proof(rows[0], ContentOccupancyObservationSet)
     footprints = tuple(output.required_source_footprint for output in plan.windows)
     assessment = content_veto_assessment(selection, footprints, build_content_topology_index(content, layout=layout),
                                          joint_plan=plan)
     if (typed_read_model(assessment.facts) != lane["content_veto_facts"]
             or assessment.vetoed and production["selected_placement_id"] == selection.placement_id):
-        raise ValueError("common phase selected windows changed their original content protection")
+        raise ValueError("common output windows changed their original content protection")
 
 
 def assert_replayed_facts(expected, actual, *, protected_native_ids=None,

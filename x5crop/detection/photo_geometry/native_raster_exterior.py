@@ -11,9 +11,9 @@ import math
 import cv2
 import numpy as np
 
-from ...domain import Box
+from ...domain import Box, FiniteInterval
 from ...geometry.convex import clip_convex_polygon_to_bounds
-from .model import BoundaryAxis, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
+from .model import BoundaryAxis, BoundaryRole, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .output_model import CommonOutputFootprint, OutputBoundaryUse, fixed_output_coverage, measured_output_coverage
 
 
@@ -34,6 +34,7 @@ class RasterExteriorPlan:
     tilt: int
     padding_high: bool | None = None
     opposite_probes: tuple[tuple[int, int, int], ...] = ()
+    common_trace_count: int = 0
 
     def __post_init__(self):
         if (not self.lane_id or not isinstance(self.width_axis, BoundaryAxis)
@@ -44,11 +45,17 @@ class RasterExteriorPlan:
                 or self.local < self.gap or self.tilt != math.ceil(
                     self.height*math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees)))):
             raise ValueError("invalid whole-axis exterior measurement plan")
-        if ((self.padding_high is None and self.opposite_probes) or self.padding_high is not None and (
+        if (type(self.common_trace_count) is not int or self.common_trace_count < 0
+                or (self.padding_high is None and (self.opposite_probes or self.common_trace_count))
+                or self.padding_high is not None and (
                 type(self.padding_high) is not bool or len(self.opposite_probes) != self.slots
                 or any(not (0 <= a < b <= self.length and 0 <= y < self.height)
                        or any(type(v) is not int for v in (a, b, y)) for a, b, y in self.opposite_probes))):
             raise ValueError("scanner margin lost an opposite window probe")
+
+    @property
+    def rail_depth(self):
+        return 0 if self.padding_high is None else min(self.depth, 2*self.local+self.gap)
 
     @property
     def visits(self):
@@ -58,7 +65,8 @@ class RasterExteriorPlan:
         # packs each column once, finds its first zero and checks that cell.
         prefix = (12*self.length*self.depth if self.padding_high is None else
                   8*self.length*self.depth + 16*sum(b-a for a, b, _ in self.opposite_probes))
-        return (8192 + prefix + 32*self.gap*self.height
+        return (8192 + prefix + 32*self.gap*self.height + 16*self.length*self.rail_depth
+                + 64*self.slots*self.common_trace_count
                 + 384*self.length + 8192*self.slots + 512*self.member_count)
 
     @property
@@ -76,6 +84,7 @@ class RasterExteriorRead:
     exterior_rgb: tuple[int, int, int] | None = None
     high: bool | None = None
     profiles_hex: str = ""
+    rail_runs_hex: str = ""
 
     @property
     def peak_bytes(self):
@@ -83,11 +92,14 @@ class RasterExteriorRead:
 
     def __post_init__(self):
         if (not isinstance(self.plan, RasterExteriorPlan) or not isinstance(self.profiles_hex, str)
+                or not isinstance(self.rail_runs_hex, str)
                 or any(type(v) is not int or v < 0 for v in (self.live_bytes, self.maximum_bytes, self.available_visits))
                 or self.plan.visits > self.available_visits or self.peak_bytes > self.maximum_bytes
                 or (self.exterior_rgb is None) != (self.high is None)
                 or self.high is not None and self.plan.padding_high not in (None, self.high)
                 or len(self.profiles_hex) != (0 if self.high is None else self.plan.length * 2 * _PROFILE.itemsize)
+                or len(self.rail_runs_hex) != (16*self.plan.length if self.high is not None and self.plan.rail_depth else 0)
+                or bytes.fromhex(self.rail_runs_hex).hex() != self.rail_runs_hex
                 or self.high is not None and (type(self.high) is not bool
                     or not isinstance(self.exterior_rgb, tuple) or len(self.exterior_rgb) != 3
                     or not all(type(c) is int and 65535-NATIVE_CODE <= c <= 65535 for c in self.exterior_rgb)
@@ -109,10 +121,62 @@ def _scanner_columns(w, k, length, clearance):
     return max(0, math.ceil(a-.5)-clearance), min(length, math.floor(b+.5)+1+clearance)
 
 
-def _padding_plan(phase, composition, rows, scale):
+def _global_trace_count(common, composition, rows):
+    """A resolved sequence with complete, independently measured aperture pairs."""
+    from .template_cross_model import CrossEvidence
+
+    if (not common.budget_supported or common.output_footprints != tuple(rows)
+            or common.photo_frame_cross is not None or common.frame_member_indices or common.enclosing_member_indices
+            or common.native_photo_output_size_proof is not None or common.exterior_cross_stage is not None
+            or not common.composition.supported or common.composition.inferred_cycle_px
+            or any(w != base and w.measured_transport is None
+                   for w, base in zip(composition.windows, common.composition.windows, strict=True))):
+        return 0
+    count = 0
+    for member in common.placements:
+        fit = member.cross_fit
+        if (not fit.direct_pair or fit.inferred_bindings or len(fit.direct_bindings) != 2
+                or {b.role for b in fit.direct_bindings} != {BoundaryRole.TOP, BoundaryRole.BOTTOM}):
+            return 0
+        for binding in fit.direct_bindings:
+            if (not binding.role_authorized or binding.evidence != CrossEvidence.DIRECT
+                    or not binding.trace_coordinates_px
+                    or len(binding.trace_coordinates_px) != len(binding.trace_position_intervals_px)):
+                return 0
+            count += len(binding.trace_coordinates_px)
+    return count
+
+
+def _global_witnesses(common, row, plan, index):
+    """Keep all local measured contacts, even outside the fitted envelope."""
+    start, end, _ = plan.opposite_probes[index]
+    k = int(plan.width_axis == BoundaryAxis.X)
+    low, high = math.inf, -math.inf
+    seen = set()
+    for placement, member in zip(common.placements, row.members, strict=True):
+        for polygon in (member.envelope.canonical_source_footprint, member.envelope.feasible_source_footprint):
+            a, b = _range(polygon, k)
+            low, high = min(low, a), max(high, b)
+        for binding in placement.cross_fit.direct_bindings:
+            for x, span in zip(binding.trace_coordinates_px, binding.trace_position_intervals_px, strict=True):
+                if start <= x < end:
+                    seen.add(binding.role)
+                    low = min(low, span.minimum-plan.gap)
+                    high = max(high, span.maximum+plan.gap)
+    return FiniteInterval(low, high) if len(seen) == 2 else None
+
+
+def _padding_plan(phase, composition, rows, scale, common):
     """Choose a single search side. The search preference never licenses a cut."""
-    if (phase is None or not phase.native_witness_ranges or phase.composition is not composition
-            or phase.output_footprints != tuple(rows) or composition.inferred_cycle_px
+    if composition.inferred_cycle_px:
+        return None
+    count = 0
+    if common is not None:
+        count = _global_trace_count(common, composition, rows)
+        if not count or phase is not None:
+            return None
+    elif (phase is None or not phase.native_witness_ranges or phase.composition is not composition
+            or phase.output_footprints != tuple(rows)
             or len(phase.native_witness_ranges) != len(rows)
             or any(r is None for r in phase.native_witness_ranges)):
         return None
@@ -136,7 +200,7 @@ def _padding_plan(phase, composition, rows, scale):
                 or w.required_source_footprint != w.requested_source_footprint or w.saturation_facts
                 or w.guard.cross is not None or w.veto_position_basis is not None or w.terminal_pair is not None
                 or w.raster_source_footprint is not None or w.field_source_footprint is not None
-                or w.measured_transport is not None or not row.members or row.enclosing_veto_indices
+                or (w.measured_transport is not None and common is None) or not row.members or row.enclosing_veto_indices
                 or any(m.envelope.boundary_use != OutputBoundaryUse.APERTURE_PAIR
                        or m.raster_axis_long_start_px is not None or m.sampling_authority_box != authority
                        for m in row.members)):
@@ -147,24 +211,26 @@ def _padding_plan(phase, composition, rows, scale):
             return None
         high = shift > 0
         left, right = _range(w.mandatory_source_footprint, 1-k)
-        span = phase.native_witness_ranges[i-1]
-        room = hi-max(right, span.maximum) if high else min(left, span.minimum)-lo
+        if phase is not None:
+            span = phase.native_witness_ranges[i-1]
+            left, right = min(left, span.minimum), max(right, span.maximum)
+        room = hi-right if high else left-lo
         start = height-.5-hi if high else lo+.5
-        optional |= min(room, depth-start-gap, hi-lo-w.fixed_size.frame_height_px) >= 1
+        optional |= w.measured_transport is None and min(room, depth-start-gap, hi-lo-w.fixed_size.frame_height_px) >= 1
         probes.append((*_scanner_columns(w, k, length, tilt+gap), math.floor(lo) if high else math.ceil(hi)))
     if not optional or any(not 0 <= t < height for a, b, t in probes):
         return None
     return RasterExteriorPlan(head.lane_id, head.width_axis, length, height, len(rows),
-        sum(len(r.members) for r in rows), depth, gap, local, tilt, high, tuple(probes))
+        sum(len(r.members) for r in rows), depth, gap, local, tilt, high, tuple(probes), count)
 
 
-def raster_exterior_plan(composition, rows, scale, *, phase=None):
+def raster_exterior_plan(composition, rows, scale, *, phase=None, common=None):
     """Whole-axis coverage and optional padding use disjoint read contracts."""
     if (composition is None or not composition.supported or len(rows) < 2
             or len(rows) != len(composition.windows)):
         return None
-    if phase is not None and phase.native_witness_ranges:
-        return _padding_plan(phase, composition, rows, scale)
+    if common is not None or phase is not None and phase.native_witness_ranges:
+        return _padding_plan(phase, composition, rows, scale, common)
     head = composition.windows[0]
     extent = head.source_extent
     k = int(head.width_axis == BoundaryAxis.Y)
@@ -192,6 +258,22 @@ def raster_exterior_plan(composition, rows, scale, *, phase=None):
     members = sum(len(_members(row)) for row in rows)
     return RasterExteriorPlan(head.lane_id, head.width_axis, length, height, len(rows), members,
                               depth, gap, local, tilt)
+
+
+def _rail_runs(source, plan, color):
+    """Contiguous dark material measured outward from both ends of the physical H band."""
+    vertical = plan.width_axis == BoundaryAxis.Y
+    ceiling = (min(map(int, color))-2*NATIVE_CODE-1,)*3
+    runs = np.empty((2, plan.length), dtype="<u4")
+    a, b = plan.depth-plan.rail_depth, plan.depth
+    for i, patch in enumerate((source[a:b], source[plan.height-b:plan.height-a])):
+        mask = cv2.inRange(patch.transpose(1, 0, 2) if vertical else patch, (0, 0, 0), ceiling)
+        by_column = mask if vertical else mask.T
+        ordered = np.ascontiguousarray(by_column if i else by_column[:, ::-1])
+        lengths = ordered.argmin(axis=1)
+        lengths[ordered[np.arange(plan.length), lengths] != 0] = plan.rail_depth
+        runs[i] = lengths
+    return runs.tobytes().hex()
 
 
 def read_raster_exterior(rgb, reserve):
@@ -233,6 +315,7 @@ def read_raster_exterior(rgb, reserve):
         packed = np.ascontiguousarray(by_column[:, ::-1] if high else by_column)
         depth = packed.argmin(axis=1)
         depth[packed[np.arange(plan.length), depth] != 0] = plan.depth
+        del packed, by_column, mask
     columns = np.arange(plan.length)
     table = np.empty(plan.length, dtype=_PROFILE)
     table["depth"] = depth
@@ -248,7 +331,9 @@ def read_raster_exterior(rgb, reserve):
             peak = source[t, a:b].max(axis=1)
             opposite[a:b] = np.where(owned[a:b], np.maximum(opposite[a:b], peak), peak)
             owned[a:b] = True
-    return replace(reserve, exterior_rgb=tuple(map(int, color)), high=high, profiles_hex=table.tobytes().hex())
+    rails = _rail_runs(source, plan, color) if plan.rail_depth else ""
+    return replace(reserve, exterior_rgb=tuple(map(int, color)), high=high,
+                   profiles_hex=table.tobytes().hex(), rail_runs_hex=rails)
 
 
 def _trim_depths(composition, read):
@@ -277,6 +362,11 @@ def _trim_depths(composition, read):
     # two successive dark contacts at one scale. The farther scale can
     # support the direction but never move the first departure inward.
     signed = (dark[:, 0] & dark[:, 1]) | (dark[:, 2] & dark[:, 3])
+    rails = None
+    if plan.rail_depth:
+        rails = np.frombuffer(bytes.fromhex(read.rail_runs_hex), dtype="<u4").reshape(2, plan.length).astype(np.int64)
+        if np.any(rails > plan.rail_depth) or np.any(depth + rails[int(read.high)] > plan.depth):
+            raise ValueError("material contact crossed the exact scanner prefix")
     accumulated = np.concatenate(([0], np.cumsum(signed)))
     supported = (accumulated[local:] - accumulated[:-local])*2 > local
     k = int(plan.width_axis == BoundaryAxis.Y)
@@ -291,15 +381,32 @@ def _trim_depths(composition, read):
             continue
         lo = max(first+local, start)
         hi = min(past-local, end)
-        if (hi-lo < 3*local or depth[lo:hi].max() == plan.depth
-                or np.max(np.abs(np.diff(depth[lo:hi]))) > local):
+        if hi-lo < 3*local or depth[lo:hi].max() == plan.depth or w.measured_transport is not None:
             continue
-        # A continuous perimeter must turn into film on every local
-        # interval, with material also reaching the opposite edge.
-        # A highlight through either flank withholds this slot.
         if not supported[lo:hi-local+1].all():
             continue
-        if not all(2*int(part.sum()) > len(part) for part in np.array_split(dark[lo:hi, 4], 3)):
+        # A discontinuous fringe is never the film line. Both inner
+        # contacts must then be complete, unsaturated and continuous
+        # through every column. Neither can increase the prefix limit.
+        if plan.common_trace_count or np.max(np.abs(np.diff(depth[lo:hi]))) > local:
+            if rails is None:
+                continue
+            pair = rails[:, lo:hi]
+            if (pair.min() < plan.gap or pair.max() == plan.rail_depth
+                    or np.max(np.abs(np.diff(pair, axis=1))) > local):
+                continue
+            # The two inner contact bands must still lie inside the crop.
+            # Stop before its centre crosses ANY measured midline.
+            lower, upper = _range(w.required_source_footprint, 1-k)
+            if lower > plan.depth-plan.gap-.5 or upper < plan.height-plan.depth+plan.gap-.5:
+                continue
+            midlines = pair[1]-pair[0]
+            shift = lower+upper-(plan.height-1)
+            balanced = (plan.height-.5-upper+shift-int(midlines.max()) if read.high
+                        else lower+.5+int(midlines.min())-shift)
+            limit = min(limit, balanced)
+        if not plan.common_trace_count and not all(
+                2*int(part.sum()) > len(part) for part in np.array_split(dark[lo:hi, 4], 3)):
             continue
         yield i, limit
 
@@ -334,11 +441,11 @@ def _remove_padding(w, row, plan, limit, witnesses):
     return trial if trial.supported else w
 
 
-def compose_raster_material(original, rows, read, scale, *, phase=None):
+def compose_raster_material(original, rows, read, scale, *, phase=None, common=None):
     """Recheck each original member on the full visible material interval."""
     if read is None:
         return original
-    plan = raster_exterior_plan(original, rows, scale, phase=phase)
+    plan = raster_exterior_plan(original, rows, scale, phase=phase, common=common)
     if plan is None or plan != read.plan:
         raise ValueError("scanner exterior does not describe all original members and probes")
     k = int(plan.width_axis == BoundaryAxis.Y)
@@ -346,7 +453,10 @@ def compose_raster_material(original, rows, read, scale, *, phase=None):
     for i, cut in _trim_depths(original, read):
         w, row = windows[i], rows[i]
         if plan.padding_high is not None:
-            windows[i] = _remove_padding(w, row, plan, cut, phase.native_witness_ranges[i])
+            witnesses = (phase.native_witness_ranges[i] if common is None
+                         else _global_witnesses(common, row, plan, i))
+            if witnesses is not None:
+                windows[i] = _remove_padding(w, row, plan, cut, witnesses)
             continue
         if plan.height-cut < w.fixed_size.frame_height_px:
             continue
@@ -375,17 +485,18 @@ def compose_raster_material(original, rows, read, scale, *, phase=None):
     return original.from_windows(original.inferred_cycle_px, tuple(windows))
 
 
-def measure_raster_exterior(original, rows, lane, rgb, qualification, frame, complete, complete_live, *, phase=None):
+def measure_raster_exterior(original, rows, lane, rgb, qualification, frame, complete, complete_live, *,
+                            phase=None, common=None):
     plan = raster_exterior_plan(original, rows, lane.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum,
-                                phase=phase)
+                                phase=phase, common=common)
     if plan is None:
         return None
     reserve = raster_exterior_reserve(plan, lane, qualification, frame,
-        0 if complete is None else complete_live + complete.peak_temporary_bytes)
+        0 if complete is None else complete_live + complete.peak_temporary_bytes, common=common)
     return None if reserve is None else read_raster_exterior(rgb, reserve)
 
 
-def raster_exterior_reserve(plan, lane, qualification, frame, complete_peak):
+def raster_exterior_reserve(plan, lane, qualification, frame, complete_peak, *, common=None):
     from .template_runtime_model import (
         current_output_parent_live_temporary_bytes, current_output_retained_byte_bound,
         photo_frame_post_gate_retained_byte_bound,
@@ -403,6 +514,14 @@ def raster_exterior_reserve(plan, lane, qualification, frame, complete_peak):
             visits -= stage.work.value_visit_bound
     live = (current_output_parent_live_temporary_bytes(lane) + current_output_retained_byte_bound(lane, qualification)
             + photo_frame_post_gate_retained_byte_bound(frame, None))
+    if common is not None:
+        from .template_global_common_size import global_common_retained_byte_bound
+
+        if frame is not None or complete_peak or not plan.common_trace_count:
+            return None
+        live += global_common_retained_byte_bound(common)
+    elif plan.common_trace_count:
+        return None
     live = max(live, complete_peak)
     if plan.visits > visits or live + plan.temporary_bytes > limits.max_peak_temporary_bytes:
         return None
