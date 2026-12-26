@@ -19,7 +19,7 @@ from x5crop.detection.photo_geometry.measured_transport import (
 from x5crop.detection.photo_geometry.measurement_model import BroadMaterialTraceObservation, MaterialBackgroundSide
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, PositionSource
 from x5crop.detection.photo_geometry.native_terminal_stock_protection import TerminalStockProtection
-from x5crop.detection.photo_geometry.output_model import SequenceProjectionConstraintBasis
+from x5crop.detection.photo_geometry.output_model import SequenceProjectionConstraintBasis, fixed_output_rectangle
 from x5crop.detection.photo_geometry.template_model import (
     SequenceBindingUse, SequenceRoleBinding, SequenceRoleLineEvidence, SourceFrameWidthAuthorityBasis,
 )
@@ -76,6 +76,14 @@ class MeasuredTransportTest(unittest.TestCase):
         self.assertIs(measured_transport_windows(conflict, base), base)
 
     def test_guarded_contacts_respect_all_canonical_positions_in_each_direction(self):
+        def positioned(slot, start):
+            polygon = rectangle(start, 50., 100., 50.)
+            requested = fixed_output_rectangle(slot.fixed_size, slot.width_axis, polygon, slot.source_extent,
+                                               preferred_center=(start+50., 75.))
+            envelope = replace(slot.envelope, canonical_source_footprint=polygon, feasible_source_footprint=polygon)
+            return replace(slot, envelope=envelope, mandatory_source_footprint=polygon,
+                           requested_source_footprint=requested, required_source_footprint=requested)
+
         contacts = ((ObservationId("first"),), (ObservationId("last"),))
         for direction in (1, -1):
             slot = replace(photo(2, 20., 100., 50.), sequence_direction=direction)
@@ -83,10 +91,11 @@ class MeasuredTransportTest(unittest.TestCase):
             left = min(x for x, _ in original.required_source_footprint)
             x = left+1.
             part = NS(original_trace_bounds=tuple((t, Span(x, x+100.)) for t in (0, 25, 50)))
-            member = replace(slot, envelope=replace(slot.envelope, canonical_source_footprint=rectangle(x, 50., 100., 50.)))
+            member = positioned(slot, x)
+            original = replace(original, mandatory_source_footprint=member.mandatory_source_footprint)
             row = NS(geometry_id=slot.geometry_id, width_axis=slot.width_axis, sequence_direction=direction,
                 members=(member,), fixed_size=slot.fixed_size, enclosing_veto_indices=(), boundary_use=slot.boundary_use,
-                source_extent=slot.source_extent, mandatory_source_footprint=slot.mandatory_source_footprint)
+                source_extent=slot.source_extent, mandatory_source_footprint=member.mandatory_source_footprint)
             new = _guarded_window(row, original, part, contacts, .25)
             self.assertTrue(new.supported)
             self.assertEqual(new.measured_transport.guarded_contacts, contacts[::direction])
@@ -95,8 +104,7 @@ class MeasuredTransportTest(unittest.TestCase):
             self.assertEqual(min(p[0] for p in new.required_source_footprint), left)
             self.assertIs(_guarded_window(row, original, part, ((), contacts[1]), .25), original)
             self.assertIs(_guarded_window(row, original, part, (contacts[0], contacts[0]), .25), original)
-            other = replace(member, envelope=replace(member.envelope,
-                canonical_source_footprint=rectangle(left+3., 50., 100., 50.)))
+            other = positioned(slot, left+3.)
             row.members = (member, other)
             self.assertIs(_guarded_window(row, original, part, contacts, .25), original)
 
