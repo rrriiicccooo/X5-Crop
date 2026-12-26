@@ -32,6 +32,7 @@ class GuardedContourRead:
     matching_edge_ids: tuple[ObservationId, ...]
     protected_limit_px: float | None
     clipped_trace_cut: tuple[int, int] | None = None
+    opposite_response_ids: tuple[ObservationId, ...] = ()
 
 
 def _registered_contacts(cuts, aliases, edges, raw, gap, slope, *, clipped=None, dark=False, lattice=()):
@@ -154,7 +155,7 @@ def _continuous_contact(mask, first, cuts, gap, half, dark):
 
 
 def measure_guarded_contour(pixels, divider, ordinal, dark, left, right, span, original, hull,
-                            edges, raw, references, gap, local, shape, work, *, replay):
+                            edges, raw, references, gap, local, shape, work, *, replay, separated=None):
     """The existing opposite face must already cover every registered trace."""
     length, width = shape
     first, past = divider.plan.read_interval
@@ -163,6 +164,9 @@ def measure_guarded_contour(pixels, divider, ordinal, dark, left, right, span, o
             or not 0 < references[0].radius_px < references[1].radius_px or not 0 < gap < local//2):
         return None
     radius = references[1].radius_px
+    remote = ()
+    if separated is not None:
+        hull, remote, stop = separated
     if (hull.maximum + gap >= original.maximum if dark else hull.minimum - gap <= original.minimum):
         return None
     trace_count = len(left.original_trace_bounds)
@@ -197,7 +201,7 @@ def measure_guarded_contour(pixels, divider, ordinal, dark, left, right, span, o
             return None
         if not first+margin <= cut <= past-margin:
             on_photo_side = cut < first+margin if dark else cut > past-margin
-            if clipped_index is not None or not first <= cut <= past or not on_photo_side:
+            if remote or clipped_index is not None or not first <= cut <= past or not on_photo_side:
                 return None
             clipped_index = len(cuts)
         cuts.append((t, cut))
@@ -218,7 +222,7 @@ def measure_guarded_contour(pixels, divider, ordinal, dark, left, right, span, o
     slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
     matched = _registered_contacts(cuts, aliases, edges, raw, gap, slope, clipped=clipped, dark=dark,
                                     lattice=tuple(t for t, _ in left.original_trace_bounds))
-    if not matched:
+    if not matched or not set(matched).isdisjoint(remote):
         return None
     patch_shape = (trace_count, 2*(local+gap), 2*radius+1, 3)
     if pixels is None:
@@ -236,5 +240,7 @@ def measure_guarded_contour(pixels, divider, ordinal, dark, left, right, span, o
             limit = max(hull.maximum, max(c for _, c in cuts)-.5+gap+reach)+gap
         else:
             limit = min(hull.minimum, min(c for _, c in cuts)-.5-gap-reach)-gap
+        if remote:
+            limit = max(limit, stop) if dark else min(limit, stop)
     return GuardedContourRead(ordinal, dark, cuts, aliases, patches.astype("<u2", copy=False).tobytes().hex(),
-                              matched, limit, clipped)
+                              matched, limit, clipped, remote if limit is not None else ())

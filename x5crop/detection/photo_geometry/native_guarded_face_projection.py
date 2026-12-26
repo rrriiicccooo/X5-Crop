@@ -4,9 +4,11 @@ import math
 
 from ...domain import FiniteInterval
 from .model import (
+    MINIMUM_INDEPENDENT_SUPPORT_REGIONS,
     PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT, independent_spatial_support_count,
 )
 from .native_compartment_work import NativeCompartmentStage
+from .observation_types import BoundaryEdgeMeasurementBasis
 from .robust_line_fit import intersect_physical_line_regions
 from .template_photo_support import native_sequence_projection
 
@@ -43,11 +45,12 @@ def supported_face_reach(edge, points, faces, span, cap):
     return FiniteInterval(min(p.minimum for p in positions)-reach, max(p.maximum for p in positions)+reach)
 
 
-def _native_face_hull(aliases, dark, edges, raw, span, *, faces=(), flank_reach=None):
+def _native_face_hull(aliases, dark, edges, raw, span, *, faces=(), flank_reach=None, by_edge=None):
     if not aliases:
         return None
     native = [] if flank_reach is None else [flank_reach]
     for identity in aliases:
+        offset = len(native)
         edge = edges.get(identity)
         if (edge is None or edge.observation_id != identity or edge.polarity != (-1 if dark else 1)
                 or edge.physical_line_region is None or edge.full_direction_interval_degrees is None):
@@ -77,7 +80,100 @@ def _native_face_hull(aliases, dark, edges, raw, span, *, faces=(), flank_reach=
         native.extend(native_sequence_projection(position, directions, edge.reference_trace_px, region, span)
                       for position, region in regions)
         native.extend(point.physical_position_interval_px for point in originals)
+        if by_edge is not None:
+            group = native[offset:]
+            by_edge[identity] = FiniteInterval(min(x.minimum for x in group), max(x.maximum for x in group))
     return FiniteInterval(min(x.minimum for x in native), max(x.maximum for x in native))
+
+
+def separated_contour_hull(aliases, dark, edges, raw, span, own, peer, current, gap, local, work,
+                           *, by_edge, contact, facts, same_side, witness, peer_protection):
+    """Keep search responses across a proved divider out of this side's extrapolation.
+
+    The opposite contact is already complete. An alias must be disjoint
+    even with its full angular search, and each of its original peaks
+    must be inside the neighboring photo on that very ray. This plan
+    still requires the full signed contour on the target side.
+    """
+    if (not contact or not facts or len(aliases) < 2 or len(own) < SPATIAL_SUPPORT_REGION_COUNT
+            or len(peer) != len(own) or len(by_edge) != len(aliases)):
+        return None
+    size = (1 + len(own) + len(aliases) + len(same_side) + len(contact.original_edge_ids)
+            + sum(1 + len(f.samples) for f in facts)
+            + sum(len(edges[k].transition_ids) for k in aliases))
+    visits = 4096 + 512*size
+    scratch = 8192 + 2048*size
+    if (visits > work.remaining_visits or scratch > work.remaining_bytes
+            or not work.reserve(NativeCompartmentStage.GUARDED_FACE_PROJECTION, visits, scratch)):
+        return None
+    traces = tuple(t for t, _ in own)
+    if (set(aliases) != by_edge.keys() or not set(aliases).isdisjoint(contact.original_edge_ids)
+            or any(b <= a for a, b in zip(traces, traces[1:]))
+            or tuple(t for t, _ in peer) != traces or contact.increasing_side_dark == dark
+            or not span.contains(traces[0]) or not span.contains(traces[-1])):
+        return None
+    # Reflect the strip so that the current photo always has the higher coordinates.
+    def low(interval):
+        return -interval.maximum if dark else interval.minimum
+
+    def high(interval):
+        return -interval.minimum if dark else interval.maximum
+
+    center_sum = low(current) + high(current)
+    balance = min(low(a) for _, a in own) + min(high(a) for _, a in own) - 2*gap - center_sum
+    # The peer keeps its independently finalized coverage. Even after
+    # trimming, the two protections must overlap by a transition guard.
+    stop = min(high(peer_protection)-gap, low(current)+balance)
+    if stop <= low(current):
+        return None
+    pairs = set(contact.complete_face_pairs)
+    complete = set()
+    limits = {t: high(r) for t, r in peer}
+    for face in facts:
+        pair = face.original_edge_id, face.material_edge_id
+        if pair not in pairs:
+            continue
+        if face.increasing_side_dark == dark or tuple(s.trace for s in face.samples) != traces:
+            return None
+        complete.add(pair)
+        for s in face.samples:
+            limits[s.trace] = min(limits[s.trace], low(s.observed_center_px))
+    if not pairs or pairs != complete:
+        return None
+    angle = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    distance = max(traces[0]-span.minimum, span.maximum-traces[-1],
+                   max((b-a)/2 for a, b in zip(traces, traces[1:])))
+    nearest = min(low(a) for _, a in own) - distance*angle - gap
+    linked = {key for f in same_side for key in (f.original_edge_id, f.material_edge_id)}
+    peer_bounds = dict(peer)
+    remote = []
+    kept = []
+    for key in aliases:
+        edge = edges[key]
+        projected = by_edge[key]
+        if (high(projected)+local < nearest and key not in linked
+                and edge.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+                and edge.raw_evidence_group_id is None and not edge.native_broad_supports
+                and edge.native_terminal_interface_id is None and edge.added_regional_tone_role is None
+                and edge.sequence_connection_constraint is None):
+            points = tuple(raw[k] for k in edge.transition_ids)
+            sites = tuple(p.trace_coordinate_px for p in points)
+            if (sites == edge.trace_coordinates_px and len(set(sites)) == len(sites)
+                    and len({p.query_id for p in points}) == 1
+                    and independent_spatial_support_count(traces, sites) >= MINIMUM_INDEPENDENT_SUPPORT_REGIONS
+                    and all(p.polarity == edge.polarity and p.trace_coordinate_px in limits
+                            and low(p.physical_position_interval_px) >= low(peer_bounds[p.trace_coordinate_px])
+                            and high(p.physical_position_interval_px)+gap <= min(
+                                limits[p.trace_coordinate_px], high(witness)) for p in points)):
+                remote.append(key)
+                continue
+        kept.append(projected)
+    if not remote or not kept:
+        return None
+    hull = FiniteInterval(min(x.minimum for x in kept), max(x.maximum for x in kept))
+    if low(hull)-gap <= low(current):
+        return None
+    return hull, tuple(remote), -stop if dark else stop
 
 
 def reserve_face_projection(work, identities, edges, faces, trace_count):

@@ -893,8 +893,10 @@ visible film and leaves room for every plausible position.
 When a continuous band of film base separates two photos, X5 Crop checks the image on each side.
 If it can verify both ends of each photo, it can trim just the wider margin of each crop.
 When several edges appear near a gap, X5 Crop follows the gap and checks colors on both sides
-of the entire transition, keeping every possible photo edge. For a photo between two gaps,
-it uses these measurements to trim a border only when both ends and all plausible layouts
+of the entire transition, keeping every possible photo edge. A change in brightness inside
+a neighboring photo can look like another edge. X5 Crop can trim the extra space this creates
+only when the scan establishes where that line belongs and independently confirms the edge
+of the current photo. For a photo between two gaps, it trims a border only when both ends and all plausible layouts
 agree on which side is wider.
 Even when some photos on the strip have estimated positions, a photo with two measured edges
 may need less extra space for variations in film advance. X5 Crop checks its size against two

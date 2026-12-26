@@ -11,9 +11,12 @@ from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.measurement_model import BroadMaterialTraceObservation, MaterialBackgroundSide
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_guarded_contour import measure_guarded_contour
-from x5crop.detection.photo_geometry.native_guarded_face_projection import _native_face_hull, reserve_face_projection
+from x5crop.detection.photo_geometry.native_guarded_face_projection import (
+    _native_face_hull, reserve_face_projection, separated_contour_hull,
+)
 from x5crop.detection.photo_geometry.native_guarded_flanks import measure_flanks
 from x5crop.detection.photo_geometry.native_photo_material_membership import _pack
+from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
 
 
 class GuardedContourTest(unittest.TestCase):
@@ -45,6 +48,88 @@ class GuardedContourTest(unittest.TestCase):
         return measure_guarded_contour(None if replay is not None else self.image, divider, 1, dark,
             left, right, self.span, Span(-.5, 119.5), Span(coordinate-12., coordinate+12.),
             {self.edge: edge}, raw, self.refs, 2, 8, self.image.shape[:2], self.work, replay=replay)
+
+    def separated_read(self, dark=False, *, issue=None, replay=None, room=None):
+        """One real wall and a registered same-polarity response inside the other photo."""
+        near, far = (39.5, 93.5) if dark else (79.5, 25.5)
+        start, end = Span(0., 39.5), Span(79.5, 119.)
+        left, right = (NS(original_trace_bounds=tuple((t, v) for t in self.traces)) for v in (start, end))
+        own, peer = (left, right) if dark else (right, left)
+        contact = NS(original_edge_ids=("peer", "broad"), complete_face_pairs=(("peer", "broad"),),
+                     increasing_side_dark=not dark)
+        face = NS(original_edge_id="peer", material_edge_id="broad", increasing_side_dark=not dark,
+                  samples=tuple(NS(trace=t, observed_center_px=Span.exact(119.-near)) for t in self.traces))
+        edges, raw = {}, {}
+        for name, x in (("near", near), ("far", far)):
+            ids = tuple(ObservationId(f"{name}:{t}") for t in self.traces)
+            for t, key in zip(self.traces, ids, strict=True):
+                raw[key] = NS(transition_id=key, trace_coordinate_px=t, polarity=-1 if dark else 1,
+                              physical_position_interval_px=Span.exact(x), query_id="query")
+            edges[name] = NS(observation_id=name, transition_ids=ids, trace_coordinates_px=self.traces,
+                physical_line_region=PhysicalLineRegion(28., ((x, 0.),)), reference_trace_px=28.,
+                polarity=-1 if dark else 1, full_direction_interval_degrees=Span(-1., 1.),
+                full_position_interval_px=Span.exact(x), effective_full_position_interval_px=Span.exact(x),
+                measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_TRACE, sequence_connection_constraint=None,
+                native_terminal_interface_id=None, added_regional_tone_role=None, native_broad_supports=(),
+                position_protection_interval_px=None, raw_evidence_group_id=None)
+        current = Span(0., 94.) if dark else Span(25., 119.)
+        witness = Span(85.5, 115.) if dark else Span(5., 33.5)
+        protected = end if dark else start
+        linked = ()
+        if issue == "peer":
+            face.samples = face.samples[:-1]
+        elif issue == "shared":
+            linked = (NS(original_edge_id="far", material_edge_id="overlap"),)
+        elif issue == "inside_guard":
+            face.samples[1].observed_center_px = Span.exact(far)
+        elif issue == "extrapolation":
+            edges["far"].position_protection_interval_px = Span(24., 95.)
+        elif issue == "aggregate":
+            edges["far"].raw_evidence_group_id = "another"
+        elif issue == "query":
+            raw["far:28"].query_id = "second"
+        elif issue == "peak":
+            raw["far:28"].physical_position_interval_px = Span.exact(119.-near)
+        elif issue == "no_overlap":
+            witness = Span(96., 115.) if dark else Span(5., 21.)
+            protected = witness
+        elif issue == "no_contact":
+            self.mask[79, 27:30] = False
+        aliases = tuple(edges)
+        divider = NS(material_mask_hex=_pack(self.mask),
+            plan=NS(left_ids=aliases, right_ids=aliases, read_interval=(0, 120)))
+        self.work = NativeCompartmentBudget("src", "lane", available_value_visits=self.limit if room is None else room,
+                                            persistent_input_bytes=0, maximum_temporary_bytes=self.limit)
+        by_edge = {}
+        hull = _native_face_hull(aliases, dark, edges, raw, self.span, by_edge=by_edge)
+        plan = separated_contour_hull(aliases, dark, edges, raw, self.span, own.original_trace_bounds,
+            peer.original_trace_bounds, current, 2, 8, self.work, by_edge=by_edge, contact=contact,
+            facts=(face,), same_side=linked, witness=witness, peer_protection=protected)
+        return measure_guarded_contour(None if replay else self.image, divider, 1, dark, left, right,
+            self.span, current, hull, edges, raw, self.refs, 2, 8, self.image.shape[:2], self.work,
+            replay=replay, separated=plan)
+
+    def test_verified_opposite_response_preserves_peer_overlap_and_replays_both_directions(self):
+        for dark in (False, True):
+            read = self.separated_read(dark)
+            self.assertEqual(read.original_edge_ids, ("near", "far"))
+            self.assertEqual(read.matching_edge_ids, ("near",))
+            self.assertEqual(read.opposite_response_ids, ("far",))
+            self.assertEqual(read.protected_limit_px, 81.5 if dark else 37.5)
+            self.assertEqual(self.separated_read(dark, replay=read), read)
+            projection, color = self.work.steps
+            for cap in (projection.value_visit_bound-1, projection.value_visit_bound+color.value_visit_bound-1):
+                self.assertIsNone(self.separated_read(dark, room=cap))
+                self.assertFalse(self.work.exhausted)
+            failed = self.separated_read(dark, replay=replace(read, original_rgb_hex="0"*len(read.original_rgb_hex)))
+            self.assertIsNone(failed.protected_limit_px)
+            self.assertFalse(failed.opposite_response_ids)
+
+    def test_missing_or_conflicting_opposite_evidence_cannot_reduce_protection(self):
+        for dark in (False, True):
+            for issue in ("peer", "shared", "inside_guard", "extrapolation", "aggregate", "query", "peak", "no_overlap"):
+                self.assertIsNone(self.separated_read(dark, issue=issue), (dark, issue))
+        self.assertIsNone(self.separated_read(issue="no_contact"))
 
     def flanks(self, dark, *, shift=0., missing=False, replay=None, room=None, delta=0., other=None):
         x = 39.5 if dark else 79.5

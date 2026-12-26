@@ -456,7 +456,8 @@ def guarded_delivery(plan, rows, coverage, parts):
     if not plan.supported or plan.inferred_cycle_px:
         return plan
     contour = {(r.divider_ordinal, r.increasing_side_dark): r.matching_edge_ids
-               for r in coverage.contour_reads if r.protected_limit_px is not None and r.clipped_trace_cut is None}
+               for r in coverage.contour_reads if r.protected_limit_px is not None
+               and r.clipped_trace_cut is None and not r.opposite_response_ids}
     windows = list(plan.windows)
     direction = coverage.direction
     for i, (photo, part) in enumerate(zip(coverage.photos, parts, strict=True)):

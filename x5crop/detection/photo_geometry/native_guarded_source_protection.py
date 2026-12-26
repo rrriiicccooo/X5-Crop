@@ -9,7 +9,7 @@ from ...domain import FiniteInterval, ObservationId
 from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_compartment_work import NativeCompartmentStage
 from .native_guarded_contour import GuardedContourRead, measure_guarded_contour
-from .native_guarded_face_projection import _native_face_hull, reserve_face_projection
+from .native_guarded_face_projection import _native_face_hull, reserve_face_projection, separated_contour_hull
 from .native_guarded_flanks import GuardedFlankRead, measure_flanks
 from .native_partition_exterior import (
     PartitionExteriorPlan, PartitionExteriorRead, PartitionExteriorSide,
@@ -327,35 +327,51 @@ def measure_guarded_source_protection(pixels, guarded, query, edges, raw, work, 
     # across from it. Contour reads never serve as new opposite faces.
     prior = tuple(photo.protected_normal_interval_px for photo in photos)
     reads = []
-    for ordinal, divider in enumerate(dividers, 1):
-        left_photo, right_photo = photos[ordinal-1:ordinal+1]
-        dark = left_photo.right_face is None
-        if dark == (right_photo.left_face is None):
-            continue
+    deferred = []
+    local = SPEC.local_window_px(scale)
+
+    def check_contour(ordinal, dark, hull, separated=None):
+        divider = dividers[ordinal-1]
         index = ordinal-1 if dark else ordinal
         photo = photos[index]
         span = photo.protected_trace_interval_px
-        aliases = divider.plan.left_ids if dark else divider.plan.right_ids
-        hull = _native_face_hull(aliases, dark, edges, raw, span)
-        if hull is None:
-            continue
         previous = (None if replay is None or len(reads) >= len(replay.contour_reads)
                     else replay.contour_reads[len(reads)])
         normal = photo.protected_normal_interval_px
         read = measure_guarded_contour(pixels, divider, ordinal, dark, parts[ordinal-1], parts[ordinal],
-            span, normal, hull, edges, raw, guarded.face_read.references, guard, SPEC.local_window_px(scale),
-            guarded.source_shape, work, replay=previous)
+            span, normal, hull, edges, raw, guarded.face_read.references, guard, local,
+            guarded.source_shape, work, replay=previous, separated=separated)
         if read is None:
-            continue
+            return
         reads.append(read)
         if read.protected_limit_px is None:
-            continue
+            return
         lo, hi = normal.minimum, normal.maximum
         if dark:
             hi = min(hi, max(witness_bounds[index].maximum, read.protected_limit_px))
         else:
             lo = max(lo, min(witness_bounds[index].minimum, read.protected_limit_px))
-        photos[index] = replace(photo, protected_normal_interval_px=FiniteInterval(lo, hi))
+        bounded = FiniteInterval(lo, hi)
+        if bounded != normal:
+            photos[index] = replace(photo, protected_normal_interval_px=bounded, prior_normal_interval_px=prior[index])
+
+    for ordinal, divider in enumerate(dividers, 1):
+        left_photo, right_photo = photos[ordinal-1:ordinal+1]
+        dark = left_photo.right_face is None
+        if dark == (right_photo.left_face is None):
+            continue
+        photo = left_photo if dark else right_photo
+        aliases = divider.plan.left_ids if dark else divider.plan.right_ids
+        far = photo.left_face if dark else photo.right_face
+        by_edge = {} if far is not None and len(aliases) > 1 else None
+        hull = _native_face_hull(aliases, dark, edges, raw, photo.protected_trace_interval_px, by_edge=by_edge)
+        if hull is None:
+            continue
+        normal = photo.protected_normal_interval_px
+        if by_edge and (hull.maximum + guard >= normal.maximum if dark else hull.minimum - guard <= normal.minimum):
+            deferred.append((ordinal, dark, aliases, hull, by_edge))
+        else:
+            check_contour(ordinal, dark, hull)
     for i, photo in enumerate(photos):
         refined = _tighten_registered_faces(photo, connected, edges, raw, traces, witness_bounds[i], guard, work)
         if refined != prior[i]:
@@ -398,6 +414,19 @@ def measure_guarded_source_protection(pixels, guarded, query, edges, raw, work, 
                 continue
             bounded = (FiniteInterval(current.minimum, limit) if dark else FiniteInterval(limit, current.maximum))
             photos[index] = replace(photo, protected_normal_interval_px=bounded, prior_normal_interval_px=prior[index])
+    # Pay for the extra check only after all original faces and flanks.
+    # It cannot establish either endpoint for another deduction.
+    for ordinal, dark, aliases, hull, by_edge in deferred:
+        index, peer_index = (ordinal-1, ordinal) if dark else (ordinal, ordinal-1)
+        target, peer = photos[index], photos[peer_index]
+        separated = separated_contour_hull(aliases, dark, edges, raw, target.protected_trace_interval_px,
+            parts[index].original_trace_bounds, parts[peer_index].original_trace_bounds,
+            target.protected_normal_interval_px, guard, local, work, by_edge=by_edge,
+            contact=peer.left_face if dark else peer.right_face, facts=connected.get((ordinal, not dark), ()),
+            same_side=connected.get((ordinal, dark), ()), witness=witness_bounds[peer_index],
+            peer_protection=peer.protected_normal_interval_px)
+        if separated is not None:
+            check_contour(ordinal, dark, hull, separated)
     result = GuardedSourceProtection(guarded.source_id, guarded.lane_id, query.query_id, guarded.width_axis,
                                     guarded.source_shape, guarded.direction, guard, exact_rgb, cuts, tuple(photos),
                                     tuple(reads), tuple(flanks))
