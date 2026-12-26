@@ -43,6 +43,7 @@ class TerminalStockProtection:
     terminal_exterior_px: float | None = None
     incompatible_inner: TerminalFaceConflict | None = None
     full_width_stock_limit_px: float | None = None
+    interface_stock_limit_px: float | None = None
 
     def __post_init__(self):
         if self.incompatible_inner is not None and not isinstance(self.incompatible_inner,TerminalFaceConflict):
@@ -68,6 +69,11 @@ class TerminalStockProtection:
                     or not math.isfinite(limit)
                     or not (front < limit < bounds.maximum if self.increasing else bounds.minimum < limit < front)):
                 raise ValueError("full-width exterior must preserve the transition on the original stock side")
+        face = self.interface_stock_limit_px
+        if face is not None and (self.stock_interface_edge_id is None or limit is not None
+                or self.incompatible_inner is not None or self.terminal_exterior_px is not None
+                or not self.required_source_normal_px.minimum < face < self.required_source_normal_px.maximum):
+            raise ValueError("stock wall must separate the measured photo and the terminal material")
 
     @property
     def increasing(self):
@@ -75,16 +81,18 @@ class TerminalStockProtection:
 
     @property
     def output_normal_px(self):
-        """Bound only outer-face extrapolation. Keep the original hull for role and registration checks."""
+        """Keep the original hull for role and registration checks."""
         bounds = self.required_source_normal_px
         limit = self.full_width_stock_limit_px
+        if limit is None:
+            limit = self.interface_stock_limit_px
         if limit is None:
             return bounds
         return (FiniteInterval(bounds.minimum, limit) if self.increasing
                 else FiniteInterval(limit, bounds.maximum))
 
     def applies_to_projection(self, cross):
-        if self.full_width_stock_limit_px is None:
+        if self.full_width_stock_limit_px is None and self.interface_stock_limit_px is None:
             return False
         from .template_cross_model import CrossLineProjectionBasis
 
@@ -93,6 +101,10 @@ class TerminalStockProtection:
         return (cross.line_projection_basis == CrossLineProjectionBasis.COMPLETE_PHYSICAL_DIRECTION
                 and cross.longitudinal_projection_authority is not None
                 and cross.longitudinal_projection_authority.state == EvidenceState.SUPPORTED)
+
+    def applies_to_placement(self, placement):
+        return self.applies_to_projection(placement.cross_fit) and (
+            self.interface_stock_limit_px is None or self.matches_selected_inner(placement.sequence_fit))
 
     def at_frame(self, ordinal, frame_count):
         return ordinal == (1 if self.role == BoundaryRole.START else frame_count)

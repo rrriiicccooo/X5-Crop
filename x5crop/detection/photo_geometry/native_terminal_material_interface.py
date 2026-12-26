@@ -1,6 +1,6 @@
 """Measure the photo-facing edge of film stock joined to a different terminal material."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
@@ -34,6 +34,47 @@ class TerminalMaterialInterface:
     original_window_rgb_hex: str
     connected_wall_px: FiniteInterval
     rays: tuple[TerminalMaterialInterfaceRay, ...]
+    stock_limit_px: float | None = None
+
+
+def _stock_limit(wall, rays, plan, work):
+    """Keep the whole separating wall and a broad kernel beyond it on the marker side."""
+    from .native_exterior_strip import _opening
+
+    local, broad, gap = plan.axis_kernels
+    length, width = plan.source_shape
+    span = wall.support
+    first, past = math.ceil(span.minimum), math.ceil(span.maximum)
+    a, b = first-wall.first, past-wall.first
+    if (not 0 <= a < b <= len(wall.material) or wall.material.shape[1] != width
+            or span.minimum != first-.5 or span.maximum != past-.5 or b-a < local
+            or len(rays) < 2):
+        return None
+    sites = (b-a)*width
+    visits, memory = 8192+384*sites+512*len(rays), 16384+96*sites+1024*len(rays)
+    if (visits > work.remaining_visits or memory > work.remaining_bytes
+            or not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_BRIDGE_RECHECK, visits, memory, retain=512)):
+        return None
+    # The two rail contacts alone need not have a broad common path.
+    if not _opening(wall.material[a:b], first, (), local, gap):
+        return None
+    traces = tuple(r.trace_px for r in rays)
+    steps = tuple(y-x for x, y in zip(traces, traces[1:]))
+    if min(steps) <= 0 or traces[0] < 0 or traces[-1] >= width:
+        return None
+    distance = max(traces[0]+.5, width-.5-traces[-1], max(steps)/2)
+    drift = math.ceil(distance*math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees)))
+    for ray in rays:
+        if not (ray.connected_stock_px.minimum <= span.minimum < span.maximum <= ray.connected_stock_px.maximum):
+            return None
+        left, right = (ray.photo_face_px, ray.marker_face_px)[::1 if plan.increasing_side else -1]
+        if left.maximum+drift+gap >= span.minimum or right.minimum-drift-gap <= span.maximum:
+            return None
+    if plan.increasing_side:
+        limit = span.maximum+broad+gap
+        return limit if limit < min(r.marker_face_px.minimum for r in rays)-drift and limit < length-.5 else None
+    limit = span.minimum-broad-gap
+    return limit if limit > max(r.marker_face_px.maximum for r in rays)+drift and limit > -.5 else None
 
 
 def terminal_material_photo_edge(interface, source_id, query, reference_trace):
@@ -133,6 +174,17 @@ def observe_terminal_material_interface(source, query, terminal, wall, stock_ref
 
 def terminal_material_interface_geometry(query, terminal, wall, stock_reference, marker_edge, transitions,
                                          maximum_gap, work, *, read_stripes):
+    interface = _measure_contacts(query, terminal, wall, stock_reference, marker_edge, transitions,
+                                  maximum_gap, work, read_stripes=read_stripes)
+    if interface is None:
+        return None
+    # Release the stripe profiles before charging the full-width connectivity check.
+    limit = _stock_limit(wall, interface.rays, terminal.plan, work)
+    return interface if limit is None else replace(interface, stock_limit_px=limit)
+
+
+def _measure_contacts(query, terminal, wall, stock_reference, marker_edge, transitions,
+                      maximum_gap, work, *, read_stripes):
     plan = terminal.plan
     normal_length, transverse = plan.source_shape
     increasing = plan.increasing_side

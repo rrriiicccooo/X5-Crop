@@ -603,7 +603,8 @@ def qualify_scoped_optical_compartments(lane, qualification, frame_cross, field,
     else:
         if not reserve_scoped_optical_domains(domains, rails, work):
             return qualification
-        measured = measure_scoped_optical_coverage(pixels, rails, divider.partition, domains, evidence.outputs, work)
+        measured = measure_scoped_optical_coverage(pixels, rails, divider.partition, domains, evidence.outputs, work,
+                                                    placement=placement)
     attempt = ScopedOpticalAttempt(tuple(scope.scope_id for scope in scopes), measured,
         work.work(0 if measured is None else work.retained_bytes))
     attempted = replace(qualification, evidence=replace(evidence, scoped_optical_attempt=attempt))

@@ -79,6 +79,13 @@ class OpticalApertureOrdinalRead:
         return positions
 
 
+def _interface_limit(interface, visible):
+    limit = interface.stock_limit_px
+    if limit is not None and visible.minimum < limit < visible.maximum:
+        return limit
+    return None
+
+
 def paired_terminal_stock_protections(evidence, direction):
     if evidence is None:
         return ()
@@ -97,7 +104,8 @@ def paired_terminal_stock_protections(evidence, direction):
         values.append(TerminalStockProtection(evidence.work.source_id, evidence.work.lane_id, evidence.query_id,
             evidence.width_axis, direction, role, plan.band_id,
             plan.interior_edge_id if matched is None else matched[1].observation_id,
-            plan.exterior_edge_id, needed, None if matched is None else matched[0].marker_edge_id))
+            plan.exterior_edge_id, needed, None if matched is None else matched[0].marker_edge_id,
+            interface_stock_limit_px=None if matched is None else _interface_limit(matched[0], needed)))
     return tuple(values)
 
 
@@ -155,16 +163,19 @@ def optical_ordinal_output_protection(evidence, edges, bands):
     starts = (evidence.visible_source_span.minimum, *(starting for _,starting in sides))
     ends = (*(ending for ending,_ in sides), evidence.visible_source_span.maximum)
     intervals = []
+    witnesses = []
     for photo, first, last in zip(partition, starts, ends, strict=True):
         boxes = tuple(evidence.original_scene_cells[index][0] for index in photo.witness_indices)
-        low = min(first, min(box.top-.5 for box in boxes))
-        high = max(last, max(box.bottom-.5 for box in boxes))
+        witnesses.append(FiniteInterval(min(box.top-.5 for box in boxes), max(box.bottom-.5 for box in boxes)))
+        low = min(first, witnesses[-1].minimum)
+        high = max(last, witnesses[-1].maximum)
         interval = FiniteInterval(low,high)
         if not (photo.source_normal_extent_px.contains(low) and photo.source_normal_extent_px.contains(high)):
             return None
         intervals.append(interval)
     return OpticalOrdinalOutputProtection(evidence.work.source_id, evidence.work.lane_id, evidence.query_id,
-        evidence.width_axis, (plan.source_trace_length, plan.source_normal_length), direction, tuple(intervals))
+        evidence.width_axis, (plan.source_trace_length, plan.source_normal_length), direction, tuple(intervals),
+        FiniteInterval(witnesses[0].minimum, witnesses[-1].maximum))
 
 
 def prepare_optical_ordinal_output_protection(evidence, edges, bands, work):
@@ -172,9 +183,9 @@ def prepare_optical_ordinal_output_protection(evidence, edges, bands, work):
     count = len(evidence.partition.compartments)
     edge_count = len(edges)
     band_count = len(bands)
-    retained = 4096 + 256*count
+    retained = 4352 + 256*count
     visits = 8192 + 32*scene_cells + 128*(band_count+edge_count)*count
-    scratch = 8192 + 16*scene_cells + 128*(band_count+edge_count)
+    scratch = 8192 + 16*scene_cells + 128*(band_count+edge_count) + 256*count
     if not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_ORDINAL_OUTPUT,visits,scratch+retained,retain=retained):
         return None
     return optical_ordinal_output_protection(evidence,edges,bands)

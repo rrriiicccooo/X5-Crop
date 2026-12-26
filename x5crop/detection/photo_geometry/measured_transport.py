@@ -95,7 +95,9 @@ class MeasuredTransportPair:
         absent = tuple(x is None for x in (self.start_id, self.end_id))[::window.sequence_direction]
         if self.exterior is not None:
             end = self.exterior.role == BoundaryRole.END
-            if (not cycle or self.exterior.full_width_stock_limit_px is None or any(absent)
+            verified = (self.exterior.interface_stock_limit_px is not None
+                        or cycle and self.exterior.full_width_stock_limit_px is not None)
+            if (not verified or any(absent)
                     or self.exterior.inner_edge_id != (self.end_id if end else self.start_id)
                     or self.exterior.direction != window.sequence_direction
                     or self.exterior.lane_id != window.lane_id or self.exterior.width_axis != window.width_axis):
@@ -247,12 +249,13 @@ def _measured_window(owner, row, members, placements, index, original, cycle, ta
     current = _span(original.required_source_footprint, k)
     ids = tuple(None if x is None else x.observation_id for x in bindings)
     exterior = None
-    if cycle and contact is None and not peers:
+    if contact is None and not peers:
         faces = tuple(item for item in terminal_stock_protections(placements[0])
-                      if item.full_width_stock_limit_px is not None
+                      if (cycle and item.full_width_stock_limit_px is not None
+                          or item.interface_stock_limit_px is not None and item.matches_selected_inner(fit))
                       and item.at_frame(index+1, len(placements[0].frames)))
         if len(faces) == 1 and all(faces[0] in terminal_stock_protections(p)
-                                   and faces[0].applies_to_projection(p.cross_fit) for p in placements):
+                                   and faces[0].applies_to_placement(p) for p in placements):
             exterior = faces[0]
     proof = MeasuredTransportPair(*ids, *edges, tuple(m.geometry_id for m in members),
                                   cycle, current, *centers, contact, exterior, peers)

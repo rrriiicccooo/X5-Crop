@@ -714,7 +714,7 @@ def _frame_boundary_residuals(
                                                  cross_span, measured_opposite)
             sequence_extents[boundary.role] = bounded, slope
     terminal_extents = {
-        item.role: item.output_normal_px if item.applies_to_projection(cross) else item.required_source_normal_px
+        item.role: item.output_normal_px if item.applies_to_placement(placement) else item.required_source_normal_px
         for item in terminal_stock_protections(placement)
         if item.at_frame(frame.lane_ordinal, placement.output_slot_count)
     }

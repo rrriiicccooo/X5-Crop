@@ -6,7 +6,7 @@ import math
 import numpy as np
 
 from ...domain import FiniteInterval
-from .model import BoundaryAxis
+from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, PositionSource
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage, NativeCompartmentWork
 from .native_exterior_contrast import outward_stock_contacts
@@ -42,8 +42,14 @@ class ScopedOpticalCoverage:
     prefix_masks: tuple[tuple[str, ...], tuple[str, ...]]
     literal_reads: tuple[LiteralRailRead, ...]
     neighboring: NeighboringExterior | None = None
+    acquisition_spans: tuple[FiniteInterval, ...] = ()
 
     def __post_init__(self):
+        if self.acquisition_spans and (self.neighboring is not None
+                or len(self.acquisition_spans) != len(self.intervals)
+                or any(not scan.minimum <= span.minimum < span.maximum <= scan.maximum
+                       for scan, (span, _) in zip(self.acquisition_spans, self.intervals, strict=True))):
+            raise ValueError("optical frame limits left their original measurement windows")
         if self.neighboring is not None and (self.literal_reads or len(self.prefix_masks) != 2
                 or not all(self.prefix_masks) or any(y != self.neighboring.visible_band for _, y in self.intervals)):
             raise ValueError("whole-strip coverage must retain the same visible band in every window")
@@ -120,7 +126,76 @@ def _normal_interval(plan, cuts, prefixes, window):
     return FiniteInterval(guards[0] - .5, plan.source_normal_length - .5 - guards[1])
 
 
-def measure_scoped_optical_coverage(pixels, rails, partition, domains, outputs, work, *, replay=None):
+def _unbound_span(domain, frame, output, scan, normal, gap):
+    """Limit the extra tilt reserve of a wholly modelled frame to reachable positions."""
+    from .output_model import SequenceProjectionConstraintBasis
+
+    parent = domain.lattice_input
+    envelope = output.envelope
+    first = 2*(domain.frame_ordinal-1)
+    if (parent.fit.role_bindings[first:first+2] != (None, None)
+            or frame.lane_ordinal != domain.frame_ordinal or envelope.lane_ordinal != domain.frame_ordinal
+            or output.native_compartment_protection is not None
+            or envelope.sequence_constraint_basis != SequenceProjectionConstraintBasis.GLOBAL_LATTICE_AUTHORITY
+            or envelope.global_lattice_constraint_ids != tuple(c.constraint_id for c in parent.lattice_authority.constraints)
+            or any(b.position_source != PositionSource.INFERRED_SEQUENCE or b.line_evidence is not None
+                   for b in (frame.start, frame.end))):
+        return scan
+    k = int(domain.width_axis == BoundaryAxis.Y)
+    # The original output has already projected all joint states. Account
+    # for the entire possible visible height and both reference conventions.
+    points = (*envelope.feasible_source_footprint, *envelope.canonical_source_footprint,
+              *output.mandatory_source_footprint)
+    low = min(normal.minimum, min(p[1-k] for p in points))
+    high = max(normal.maximum, max(p[1-k] for p in points))
+    reach = max(max(abs(t-low), abs(t-high)) for t in
+                (parent.reference_trace_px, frame.start.reference_trace_px, frame.end.reference_trace_px))
+    guard = gap + math.ceil(reach*math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees)))
+    left, right = min(p[k] for p in points), max(p[k] for p in points)
+    # Remove space only on the wider side. Never move the far edge to
+    # match an end already limited by the independently measured partition.
+    a, b = min(left, scan.minimum), max(right, scan.maximum)
+    excess = a+b-frame.start.canonical_position_px-frame.end.canonical_position_px
+    if excess > 0:
+        hi = max(right+guard, b-excess)
+        if scan.minimum < hi < scan.maximum:
+            return FiniteInterval(scan.minimum, hi)
+    else:
+        lo = min(left-guard, a-excess)
+        if scan.minimum < lo < scan.maximum:
+            return FiniteInterval(lo, scan.maximum)
+    return scan
+
+
+def _joint_spans(placement, outputs, domains, spans, normal, gap, work):
+    from .template_lattice_photo_domain import PhotoFrameSpatialDomainBasis
+
+    authority = placement.global_lattice_authority
+    if authority is None or not any(d.start is None and d.end is None for d in domains):
+        return spans
+    n = len(spans)
+    vertices = sum(len(o.mandatory_source_footprint)+len(o.envelope.feasible_source_footprint)
+                   +len(o.envelope.canonical_source_footprint) for o in outputs)
+    units = vertices + n*(1+len(authority.constraints))
+    visits, memory = 8192+512*units, 16384+512*units
+    if (visits > work.remaining_visits or memory > work.remaining_bytes or not work.reserve(
+            NativeCompartmentStage.STOCK_OPTICAL_ORDINAL_OUTPUT, visits, memory, retain=4096+256*n)):
+        return spans
+    direction = domains[0].direction
+    adjusted = []
+    for domain, frame, output, scan, cross in zip(domains[::direction], placement.frames[::direction],
+                                                 outputs[::direction], spans, normal, strict=True):
+        if (domain.lattice_input.basis != PhotoFrameSpatialDomainBasis.DIRECT_LATTICE
+                or domain.lattice_input.lattice_authority != authority
+                or not domain.matches_sequence(placement.sequence_fit)
+                or output.envelope.placement_id != placement.placement_id or output.width_axis != domain.width_axis
+                or output.sequence_direction != direction or domain.direction != direction):
+            return spans
+        adjusted.append(_unbound_span(domain, frame, output, scan, cross, gap))
+    return tuple(adjusted)
+
+
+def measure_scoped_optical_coverage(pixels, rails, partition, domains, outputs, work, *, placement, replay=None):
     """Prove an exterior only over each already established native long domain."""
     original_plan = rails.plan
     shape = (original_plan.source_trace_length, original_plan.source_normal_length)
@@ -206,4 +281,6 @@ def measure_scoped_optical_coverage(pixels, rails, partition, domains, outputs, 
             prefixes[side][coordinate] = max(int(prefixes[side][coordinate]), depth)
         reads.append(LiteralRailRead(bool(side), coordinate, encoded))
     normal = tuple(_normal_interval(plan, cuts, prefixes, window) for window in windows)
-    return ScopedOpticalCoverage(tuple(zip(spans, normal, strict=True)), tuple(map(tuple, masks)), tuple(reads))
+    adjusted = _joint_spans(placement, outputs, domains, spans, normal, gap, work)
+    return ScopedOpticalCoverage(tuple(zip(adjusted, normal, strict=True)), tuple(map(tuple, masks)), tuple(reads),
+                                 acquisition_spans=spans if adjusted != spans else ())

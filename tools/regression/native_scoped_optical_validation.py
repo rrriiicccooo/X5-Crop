@@ -69,7 +69,7 @@ def validate_scoped_optical_attempt(evidence, divider, lane, *, read_proof, orig
                                                 evidence.width, originals, work, replay=saved)
     else:
         measured = measure_scoped_optical_coverage(pixels, rails, divider.partition, domains, originals, work,
-                                                   replay=saved)
+                                                   placement=evidence.placement, replay=saved)
     actual = work.work(0 if measured is None else work.retained_bytes)
     if measured != attempt.coverage or actual != receipt:
         raise ValueError('scoped optical original-column proof or work receipt does not reproduce')

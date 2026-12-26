@@ -241,15 +241,35 @@ class OpticalOrdinalOutputProtection:
     source_shape: tuple[int, int]
     direction: int
     long_intervals: tuple[FiniteInterval, ...]
+    scene_span: FiniteInterval
 
     def __post_init__(self):
         if (not self.source_id or not self.lane_id or not self.query_id or self.direction not in (-1,1)
                 or not isinstance(self.width_axis,BoundaryAxis)
                 or len(self.source_shape)!=2 or any(type(value) is not int or value<=0 for value in self.source_shape)
                 or len(self.long_intervals)<2
+                or not self.long_intervals[0].contains(self.scene_span.minimum)
+                or not self.long_intervals[-1].contains(self.scene_span.maximum)
                 or any(not -.5<=item.minimum<item.maximum<=self.source_shape[0]-.5 for item in self.long_intervals)
                 or any(left.maximum>=right.minimum for left,right in zip(self.long_intervals,self.long_intervals[1:]))):
             raise ValueError("optical protection requires ordered, disjoint source photo intervals")
+
+    def for_placement(self, placement):
+        """Only a registered photo face may replace the exterior beyond the stock wall."""
+        from .native_terminal_stock_protection import terminal_stock_protections
+
+        intervals = list(self.long_intervals)
+        for item in terminal_stock_protections(placement):
+            limit = item.interface_stock_limit_px
+            if (limit is None or item.query_id != self.query_id or item.source_id != self.source_id
+                    or item.lane_id != self.lane_id or item.width_axis != self.width_axis
+                    or not item.applies_to_placement(placement)):
+                continue
+            if item.increasing and intervals[-1].contains(limit):
+                intervals[-1] = FiniteInterval(intervals[-1].minimum, max(self.scene_span.maximum, limit))
+            elif not item.increasing and intervals[0].contains(limit):
+                intervals[0] = FiniteInterval(min(self.scene_span.minimum, limit), intervals[0].maximum)
+        return replace(self, long_intervals=tuple(intervals)) if tuple(intervals) != self.long_intervals else self
 
 
 def cover_optical_ordinal_output(placement, outputs, protection):
@@ -269,6 +289,7 @@ def cover_optical_ordinal_output(placement, outputs, protection):
             or any(output.sampling_authority_box != Box(0, 0, extent.width, extent.height) for output in outputs)):
         return ()
     short = FiniteInterval(-.5, shape[1]-.5)
+    protection = protection.for_placement(placement)
     covered = _cover_measured_intervals(placement, outputs, tuple((long, short) for long in protection.long_intervals))
     if not covered or not _optical_windows_clear(covered, protection):
         return ()
