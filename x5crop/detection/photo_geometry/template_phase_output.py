@@ -3162,8 +3162,10 @@ class CommonPhaseOutput:
                   and (compartments.width_evidence is not None or compartments.raster_measurement is not None)
                   and all(m.raster_axis_long_start_px is None for r in proof.common_outputs for m in r.members)
                   else None)
-        counts = _contained_ordinal_witness_counts(proof, compartments, self.composition.windows,
-                                                   field=field, native_ranges=ranges)
+        partition_budget = []
+        counts = _contained_ordinal_witness_counts(
+            proof, compartments, self.composition.windows, field=field,
+            native_ranges=ranges, partition_budget=partition_budget)
         if counts is None:
             raise _MissingOrdinalWitness("common phase selection must contain every original aperture witness in its own ordinal")
         placements = (proof.guarded_enclosing.placements if proof.guarded_enclosing is not None else
@@ -3179,6 +3181,7 @@ class CommonPhaseOutput:
             common_direct_use_budget_assessment(output) for output in proof.common_outputs))
         object.__setattr__(self, 'ordinal_witness_counts', counts)
         object.__setattr__(self, '_section_limits', field.freeze() if field is not None else None)
+        object.__setattr__(self, '_partition_budget', partition_budget[0] if partition_budget else 0)
         object.__setattr__(self, 'native_witness_ranges', tuple(ranges or ()))
 
     @property
@@ -3197,6 +3200,14 @@ class CommonPhaseOutput:
         guarded = self.proof.guarded_enclosing
         plan = self.composition
         if guarded is None:
+            if self._section_limits is None and self._partition_budget > 0:
+                from .template_partition_delivery import partition_delivery
+
+                adjusted = partition_delivery(self, self._partition_budget)
+                if adjusted is not plan and _contained_ordinal_witness_counts(
+                        self.proof, self.compartments, adjusted.windows) == self.ordinal_witness_counts:
+                    return adjusted
+                return plan
             if self._section_limits is None:
                 return plan
             from .template_scan_delivery import field_delivery
@@ -3239,7 +3250,8 @@ class CommonPhaseOutput:
         return photo_group_outer_from_common_members(self.placement_id, self.placements, self.source_scan_geometry)
 
 
-def _contained_ordinal_witness_counts(proof, evidence, windows, *, field=None, native_ranges=None):
+def _contained_ordinal_witness_counts(proof, evidence, windows, *, field=None, native_ranges=None,
+                                      partition_budget=None):
     from .native_wall_contacts import contact_replay_work, output_intervals
 
     if any(isinstance(c, InteriorProfileConflict)
@@ -3281,6 +3293,7 @@ def _contained_ordinal_witness_counts(proof, evidence, windows, *, field=None, n
                 or evidence.connected_optical.interior_pair is None
                 or evidence.connected_optical.interior_pair.evidence is None):
             return None
+    check_partition_end = False
     intervals = ()
     checks = 0
     cuts = frozenset()
@@ -3518,6 +3531,7 @@ def _contained_ordinal_witness_counts(proof, evidence, windows, *, field=None, n
                        for m in proof.members if m.physical_refutation is None)):
             return None
     elif isinstance(evidence, DividerOrdinalMeasurement) and evidence.partition_width_ready:
+        check_partition_end = not evidence.stripe_width_ready
         size = proof.source_size_proof
         if (size.measured_compartment_width != evidence.width_evidence
                 or size.measured_compartment_height is not None or size.height_pair is None
@@ -3609,6 +3623,11 @@ def _contained_ordinal_witness_counts(proof, evidence, windows, *, field=None, n
         return None
     if field is not None:
         field.remaining = MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS - proof.work_units - ordinal_work - budget_work
+    if check_partition_end and partition_budget is not None:
+        # Reserve the second complete ordinal check before inspecting a
+        # terminal cut. A refused deduction never affects the old window.
+        partition_budget.append(MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS - proof.work_units
+                                - 2*(ordinal_work+budget_work))
     return tuple(counts)
 
 

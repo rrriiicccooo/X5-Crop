@@ -53,6 +53,8 @@ advance even if other photos have estimated positions. For a photo with an estim
 two complete neighbors and clear gaps on both sides can also help identify excess space.
 Where several edges appear near a gap, the program checks colors on both sides of the transition
 and keeps any area that could belong to the photo.
+If a photo reaches the end of the scan, X5 Crop keeps that edge in place and trims excess space
+on the opposite side only when it can verify that the photo stays intact.
 The crop retains the transition between
 film and scanner background at either end. When a continuous band of film base separates a photo
 from an end marking, the crop keeps the band and can trim excess space toward the marking.

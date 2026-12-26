@@ -10,6 +10,7 @@ from .inferred_contact import registered_contacts
 from .measured_transport import MeasuredTransportPair, measured_transport_windows
 from .model import BoundaryAxis
 from .native_terminal_balance import TerminalPair
+from .template_partition_delivery import PartitionEndMargin
 from .output_model import (
     CommonOutputFootprint, DirectUseBudgetAssessment, FootprintSaturationFact,
     common_window_basis, fixed_output_coverage, fixed_output_rectangle,
@@ -71,7 +72,7 @@ class DirectPhotoWindow:
     veto_position_basis: ConvexPolygon | None = None
     terminal_pair: TerminalPair | None = None
     raster_source_footprint: ConvexPolygon | None = None
-    measured_transport: MeasuredTransportPair | None = None
+    measured_transport: MeasuredTransportPair | PartitionEndMargin | None = None
     field_source_footprint: ConvexPolygon | None = None
 
     def expected_dimensions(self, cycle, target):

@@ -883,6 +883,9 @@ Conflicting constraints keep the entire source in manual review.
 X5 Crop aims to keep the margins small and balance each pair of opposite sides. Near a scan end,
 it follows the angle of the divider to check both photos. When those edges are clear, it can trim
 the wider margin while holding the other side in place.
+If a photo reaches the end of the scan, X5 Crop also checks for a continuous band of film base
+between it and the preceding photo. When it can verify both photos' extents, it keeps the scan
+end in place and trims excess space only on the side facing the preceding photo.
 When a continuous band of film base separates the photo from a marking at either end of the strip,
 X5 Crop keeps the band and its transition while trimming excess space toward the marking.
 For a photo with an estimated position, it checks how far a tilted edge could extend across the
