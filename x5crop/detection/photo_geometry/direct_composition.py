@@ -72,6 +72,7 @@ class DirectPhotoWindow:
     terminal_pair: TerminalPair | None = None
     raster_source_footprint: ConvexPolygon | None = None
     measured_transport: MeasuredTransportPair | None = None
+    field_source_footprint: ConvexPolygon | None = None
 
     def expected_dimensions(self, cycle, target):
         """Reconstruct local limits without trusting the requested size or centre."""

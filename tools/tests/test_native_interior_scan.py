@@ -26,13 +26,14 @@ class WholeScanTest(unittest.TestCase):
             Row(ordinal=i, witness_indices=(i,), source_normal_extent_px=Span(a-.5, b-.5))
             for i, (a, b) in enumerate(((0, 305), (320, 545), (560, 785), (800, 1100)), 1)))
 
-    def read(self, saved=None, budget=2, *, transverse=False):
+    def read(self, saved=None, budget=3, *, transverse=False):
         def reserve(*args, **kwargs):
             nonlocal budget
             budget -= 1
             return budget >= 0
         return measure_interior_scan(self.data if saved is None else None, self.data.shape[:2], self.query,
-            self.template, self.walls, self.scene, Row(reserve=reserve), saved, transverse=transverse)
+            self.template, self.walls, self.scene,
+            Row(reserve=reserve, remaining_visits=10**8, remaining_bytes=10**8), saved, transverse=transverse)
 
     def test_visible_height_is_local_but_a_full_stock_wall_is_protected_twice(self):
         for i, wall in enumerate(self.walls):
@@ -65,10 +66,14 @@ class WholeScanTest(unittest.TestCase):
     def test_first_departure_in_any_channel_is_protected_even_between_rays(self):
         scan = self.read()
         self.assertEqual(scan, self.read(scan))
+        self.assertEqual(len(scan.sections), 4)
+        self.assertEqual(self.read(budget=2), replace(scan, sections=()))
         self.assertEqual(scan.grid_limits[0].minimum, 89.5-scan.guard)
         self.assertEqual(scan.grid_limits[-1].maximum, 1009.5+scan.guard)
         self.data[400, 52, 2] = 65535-NATIVE_CODE-1
         self.assertEqual(self.read().transverse.minimum, 51.5-scan.guard)
+        self.assertEqual(self.read().sections[1].material.minimum, 51.5-scan.guard)
+        self.assertEqual(self.read().sections[-1], scan.sections[-1])
         self.data[310, 14, 0] = 0
         self.assertFalse(self.read().grid_limits)
 

@@ -10,6 +10,7 @@ from .model import BoundaryAxis, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_paired_advance import ClosingAdvance
 from .native_profile_scan import ProfileBorder, _border
+from .native_scan_sections import ScanSection, scan_sections
 from .native_profile_width import ProfileWidthRead, measure_profile_width
 from .native_separated_coverage import FullScanProtection
 from .native_seam_coverage import VisibleSeam
@@ -147,6 +148,7 @@ class ClosingFieldRead:
     width: ProfileWidthRead
     borders: tuple[ProfileBorder, ...] = ()
     protection: ClosingFieldProtection | None = None
+    sections: tuple[ScanSection, ...] = ()
 
     def __post_init__(self):
         if (len(self.borders) > 4 or self.borders and not self.width.evidence
@@ -269,4 +271,6 @@ def measure_closing_field(source, shape, query, template, gap, walls, fields, st
     protection = ClosingFieldProtection(work.source_id, query.lane_id, query.boundary_axis, shape, tuple(bounds),
         rim.observation_ids, rim.measured_height_px, width.evidence, advance, gap.shared, local//2,
         tuple(constraints), cuts)
-    return ClosingFieldRead(width, tuple(borders), protection)
+    sections = scan_sections(work, template, shape, tuple(x for x, _ in bounds), profiles, g,
+                             joined=(advance.slot, advance.slot+1), depths=depths[2:])
+    return ClosingFieldRead(width, tuple(borders), protection, sections)

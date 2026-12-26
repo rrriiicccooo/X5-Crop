@@ -92,7 +92,11 @@ class ProfileScanTest(unittest.TestCase):
         replay = budget()
         self.assertEqual(self.scan(replay, read), read)
         self.assertEqual(work.steps, replay.steps)
-        self.assertIsNone(self.scan(budget(sum(s.value_visit_bound for s in work.steps)-1)))
+        self.assertEqual(len(read.sections), 4)
+        self.assertIsNone(self.scan(budget(sum(s.value_visit_bound for s in work.steps[:-1])-1)))
+        limited = budget(sum(s.value_visit_bound for s in work.steps)-1)
+        self.assertEqual(self.scan(limited), replace(read, sections=()))
+        self.assertFalse(limited.exhausted)
         with self.assertRaises(ValueError):
             self.scan(budget(), replace(read, borders=read.borders[:3]))
         with self.assertRaises(ValueError):
@@ -100,7 +104,11 @@ class ProfileScanTest(unittest.TestCase):
         # One isolated original pixel outside the film still expands
         # the protected envelope even though it cannot form a new rim.
         self.source[620, 31] = 30000
-        self.assertEqual(self.scan(budget()).protection.intervals[1][1].minimum, 28.5)
+        affected = self.scan(budget())
+        self.assertEqual(affected.protection.intervals[1][1].minimum, 28.5)
+        self.assertEqual(affected.sections[1].material.minimum, 28.5)
+        self.assertEqual(affected.sections[2].material.minimum, 28.5)
+        self.assertEqual(affected.sections[0], read.sections[0])
         self.source[620, 1] = 30000
         self.assertIsNone(self.scan(budget()).protection)
 

@@ -137,7 +137,7 @@ def strip_review_only(divider, common, authority):
                      has_projected_scan(divider) or independent_strip_height(divider) is not None)))
 
 
-def strip_witnesses_covered(scan, divider):
+def strip_witnesses_covered(scan, divider, *, field=None):
     intervals = output_intervals(scan)
     single = {}
     if isinstance(scan, (ClosingFieldProtection, TaperedScanProtection)):
@@ -151,8 +151,12 @@ def strip_witnesses_covered(scan, divider):
         if not 1 <= ordinal <= len(scan.intervals):
             return False
         x, y = intervals[ordinal-1]
-        return (x.minimum <= box.top-.5 < box.bottom-.5 <= x.maximum
-                and y.minimum <= box.left-.5 < box.right-.5 <= y.maximum)
+        if not (x.minimum <= box.top-.5 < box.bottom-.5 <= x.maximum
+                and y.minimum <= box.left-.5 < box.right-.5 <= y.maximum):
+            return False
+        if field is not None:
+            field.include(ordinal, box)
+        return True
 
     # A witness touching a wall may lack an ordinal. It is never a vote.
     # Include it on every side it could touch, or decline this scan.

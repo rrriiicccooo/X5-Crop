@@ -852,7 +852,7 @@ def refute_interior_pair(divider, fits, edges, guard, limit):
     return None, work
 
 
-def covers_interior_pair(proof, divider, *, windows=None):
+def covers_interior_pair(proof, divider, *, windows=None, field=None):
     """Keep the original source extents and all independent scene cells in the shared windows."""
     pair = divider.connected_optical.interior_pair
     outputs = (proof.common_outputs if windows is None else windows)[::divider.direction]
@@ -889,6 +889,8 @@ def covers_interior_pair(proof, divider, *, windows=None):
             if (box.top-.5 < min(long) or box.bottom-.5 > max(long)
                     or box.left-.5 < min(short) or box.right-.5 > max(short)):
                 return False
+            if field is not None:
+                field.include(i+1, box)
         k = i-(pair.first_ordinal-1)
         for reading in pair.opposite_rims:
             face = reading.face

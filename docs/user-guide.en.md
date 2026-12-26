@@ -843,6 +843,11 @@ TIFF directly from the original scan in one pass. **TIFFs from the same strip ca
 Extra space for one photo leaves the others free to use narrower margins. The margins along and across
 the strip can also differ. This applies to both horizontal and vertical scans.
 
+If the film edges vary along the strip, the program checks the scanner background on both sides of
+each photo, column by column. It keeps the earliest color change and its transition, even if only one
+column shows it. When the measured image edges, tilt and local film edges agree on which margin is
+wider, it can trim more from that side. Otherwise it trims only equal amounts of confirmed background.
+
 When some photos need extra room because their positions depend on film spacing, the program can
 still trim other photos whose two ends it can measure directly. If only one side of a gap is clear,
 it can follow the gap to check color and brightness changes on the other side. X5 Crop uses the photo

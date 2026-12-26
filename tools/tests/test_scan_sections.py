@@ -1,0 +1,133 @@
+"""Counterexamples for local material limits on an independently qualified scan."""
+
+from dataclasses import replace
+from types import SimpleNamespace as Row
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from tools.regression.phase_output_validation import validate_common_phase_content
+from tools.tests.test_direct_composition import rectangle
+from tools.tests.test_raster_exterior import strip
+from x5crop.domain import Box, FiniteInterval as Span
+from x5crop.detection.photo_geometry.native_scan_sections import ScanSection, scan_sections
+from x5crop.detection.photo_geometry.source_geometry import SourceFixedOutputSize
+from x5crop.detection.photo_geometry.template_scan_delivery import (
+    _Witnesses, _local_window, _peak_limits, _reductions, _rim_axes, _rim_centers, field_delivery,
+)
+
+
+class ScannerSectionTest(unittest.TestCase):
+    def test_join_before_reading_minima_and_cover_half_pixel_ties(self):
+        work = Row(remaining_visits=10**8, remaining_bytes=10**8, reserve=lambda *a, **k: True)
+        template = Row(frame_width_px=Span(80., 100.))
+        spans = tuple(Span(i-.5, i+99.5) for i in (10, 150, 300, 450))
+        profiles = np.full((2, 580), 20, dtype=np.int32)
+        profiles[0, 148] = 12
+        profiles[1, 390] = 30
+        reviews = scan_sections(work, template, (580, 200), spans, profiles, 2, joined=(1, 2), depths=(30, 30))
+        self.assertEqual(reviews[1], reviews[2])
+        self.assertEqual(reviews[1].material, Span(9.5, 181.5))
+        self.assertIsNone(reviews[2].scanner_center_sum)
+        self.assertEqual(reviews[3].scanner_center_sum, Span(195., 203.))
+        section = ScanSection(6, 115, 3, Span(10., 190.))
+        self.assertTrue(section.covers(spans[0], 580))
+        self.assertFalse(replace(section, first=7).covers(spans[0], 580))
+        self.assertFalse(replace(section, past=113).covers(spans[0], 580))
+        work.remaining_bytes = 1
+        self.assertFalse(scan_sections(work, template, (580, 200), spans, profiles, 2))
+
+    def test_shared_foreign_and_contradictory_peak_obligations(self):
+        sections = (ScanSection(0, 40, 1, Span(10., 50.)), ScanSection(30, 70, 1, Span(11., 52.)))
+        ledger = _Witnesses(None, sections)
+        ledger.include(1, Box(3, 5, 16, 10))
+        ledger.include(2, Box(20, 55, 61, 63))
+        ranges = ledger.freeze()[2]
+        self.assertEqual(ranges, (Span(2.5, 50.), Span(11., 60.5)))
+        self.assertEqual(_peak_limits(sections, ranges, {(35, Span(9., 55.)), (35, Span(4., 56.))}),
+                         (Span(2.5, 56.), Span(4., 60.5)))
+        self.assertEqual(_peak_limits(sections, ranges, {(80, Span(1., 85.))}), (Span(1., 85.),)*2)
+
+    def test_only_unanimous_bias_can_change_the_center(self):
+        current = Span(0., 100.)
+        protected = Span(18., 96.)
+        self.assertEqual(_reductions(current, protected, 80.), (4, 4))
+        self.assertEqual(_reductions(current, protected, 80., (Span(111., 115.), Span(99., 107.))), (4, 4))
+        self.assertEqual(_reductions(current, protected, 80., (Span(111., 115.),)), (15, 4))
+        self.assertEqual(_reductions(current, Span(4., 82.), 96., (Span(85., 89.),)), (0, 4))
+        self.assertEqual(_reductions(current, Span(-.5, 82.), 80., (Span(85., 89.),)), (0, 0))
+
+    def test_slope_extremes_and_unpaired_contacts_are_vetoes(self):
+        scan = Row(height_ids=('a', 'b'), height=Span(60., 80.), intervals=((Span(0., 100.), None),), guard=1)
+        def side(pos):
+            return Row(budget_limited=False, contact=None if pos is None else Row(position_px=Span.exact(pos)))
+        attempt = Row(physical_ordinal=1, measured_height_px=scan.height, spectra=(), supplemental_rays=(),
+                      original_rays=(Row(trace=40, top=side(22), bottom=side(92)),))
+        read = Row(observation_ids=scan.height_ids, measured_height_px=scan.height, attempts=(attempt,))
+        def member(angle):
+            binding = Row(full_direction_interval_degrees=Span.exact(angle))
+            return Row(cross_context=Row(competition=Row(best=Row(direct_bindings=(binding,)))))
+        section = ScanSection(0, 600, 1, Span(20., 96.), Span(112., 120.))
+        def reductions(members):
+            axes = _rim_axes(read, scan, members)
+            centers = _rim_centers(section, Span(410., 510.), axes)
+            return _reductions(Span(0., 100.), section.material, 70., centers)
+        self.assertEqual(reductions([member(0)]), (16, 4))
+        self.assertEqual(reductions([member(0), member(-2)]), (4, 4))
+        attempt.supplemental_rays = (Row(trace=45, top=side(8), bottom=side(None)),)
+        self.assertEqual(reductions([member(0)]), (4, 4))
+        attempt.spectra = (Row(conflict=True),)
+        self.assertFalse(_rim_axes(read, scan, [member(0)]))
+
+    def test_actual_window_and_all_original_members_in_both_orientations(self):
+        for vertical in (False, True):
+            plan, rows, _ = strip(vertical)
+            row = rows[0]
+            def polygon(y, h):
+                return rectangle(y, 40., h, 100.) if vertical else rectangle(40., y, 100., h)
+            row.mandatory_source_footprint = polygon(1., 198.)
+            w = replace(plan.windows[0], joint_spans_px=(100., 198.),
+                        fixed_size=SourceFixedOutputSize("strip", 94., 180.),
+                        mandatory_source_footprint=polygon(1., 198.),
+                        requested_source_footprint=polygon(1., 198.), required_source_footprint=polygon(1., 198.))
+            scan = Row(source_shape=(400, 200), intervals=((Span(40., 140.), Span(1., 199.)),),
+                       height=Span(176., 180.))
+            section = ScanSection(0, 170, 3, Span(10., 190.))
+            row.enclosing_veto_indices = ()
+            row.envelope = Row(lane_ordinal=1, canonical_source_footprint=polygon(10., 180.))
+            row.raster_axis_long_start_px = row.native_compartment_protection = None
+            row.members = (row, row)
+            def member(y):
+                source = Row(**vars(row))
+                source.mandatory_source_footprint = polygon(y, 190.-y)
+                protection = Row(scan=scan, enclosing_mandatory=(polygon(10., 180.),))
+                return Row(output_footprints=(row,), optical_original_outputs=(source,), strip_protection=protection)
+            def deliver(other):
+                return _local_window(w, row, [member(10.), other], scan, section, (), section.material)
+            self.assertIs(deliver(member(1.)), w)
+            new = deliver(member(3.))
+            self.assertEqual(new.field_source_footprint, polygon(1., 198.))
+            self.assertEqual(new.required_source_footprint, polygon(3., 194.))
+            self.assertEqual(len(new.member_budgets), 2)
+            self.assertTrue(new.supported)
+            orphan = member(10.)
+            orphan.optical_original_outputs[0].geometry_id = 'another'
+            self.assertIs(deliver(orphan), w)
+            only = replace(plan, inferred_cycle_px=0.)
+            selection = Row(composition=only, proof=Row(members=(), common_member_keys=()), compartments=None)
+            self.assertIs(field_delivery(selection, (scan, (section, section), (), 0)), only)
+
+    def test_replay_veto_sees_exact_final_window(self):
+        def plan(edge):
+            return Row(windows=(Row(required_source_footprint=rectangle(edge, 20., 80., 100.)),))
+        expected = plan(15.)
+        selected = Row(composition=plan(10.), delivery_composition=expected, lane_id='L', placement_id='P')
+        base = 'x5crop.detection.photo_geometry.'
+        with patch(base+'content_topology.build_content_topology_index', return_value='index'), \
+                patch(base+'content_veto.content_veto_assessment', return_value=Row(facts=(), vetoed=True)) as veto:
+            with self.assertRaisesRegex(ValueError, 'content protection'):
+                validate_common_phase_content(selected, {'content_veto_facts': []}, {'selected_placement_id': 'P'},
+                    {'content_occupancy': [{'lane_id': 'L'}]}, layout=None, read_proof=lambda row, cls: row)
+        veto.assert_called_once_with(selected, (expected.windows[0].required_source_footprint,),
+                                     'index', joint_plan=expected)

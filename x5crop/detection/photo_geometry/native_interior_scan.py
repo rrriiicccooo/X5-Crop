@@ -9,6 +9,7 @@ from ...domain import FiniteInterval
 from .model import NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_registered_contacts import contact_extent
+from .native_scan_sections import ScanSection, scan_sections
 from .native_separated_coverage import _visible
 
 
@@ -44,6 +45,7 @@ class InteriorScanRead:
     guard: int = 0
     frame_extents: tuple[tuple[FiniteInterval, FiniteInterval], ...] = ()
     paired_limits: PairedScanLimits | None = None
+    sections: tuple[ScanSection, ...] = ()
 
     def __post_init__(self):
         if self.frame_extents and (self.grid_limits or self.transverse is not None or self.guard <= 0
@@ -262,4 +264,9 @@ def measure_interior_scan(source, shape, query, template, walls, scene, work, sa
     if (any(b.maximum-b.minimum < template.frame_width_px.minimum for b in bounds)
             or any(a.maximum >= b.minimum for a, b in zip(bounds, bounds[1:]))):
         return read
-    return InteriorScanRead(depths, data, tuple(bounds), FiniteInterval(box.left-.5-gap, box.right-.5+gap), gap)
+    shared = tuple(FiniteInterval(min(span.minimum, walls[i-1].support.minimum) if i else span.minimum,
+                                  max(span.maximum, walls[i].support.maximum) if i < len(walls) else span.maximum)
+                   for i, span in enumerate(bounds))
+    sections = scan_sections(work, template, shape, shared, tuple(table.T), gap)
+    return InteriorScanRead(depths, data, tuple(bounds), FiniteInterval(box.left-.5-gap, box.right-.5+gap),
+                            gap, sections=sections)

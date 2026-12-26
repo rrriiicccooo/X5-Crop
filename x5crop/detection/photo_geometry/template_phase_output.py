@@ -3154,7 +3154,11 @@ class CommonPhaseOutput:
                             if output.width_axis == BoundaryAxis.Y else (output.source_extent.width, output.source_extent.height))
                        or output.source_size_proof != proof.source_size_proof for output in proof.common_outputs)):
             raise ValueError("common phase selection requires complete source size, ordinals, and native aperture outputs")
-        counts = _contained_ordinal_witness_counts(proof, compartments, self.composition.windows)
+        from .template_scan_delivery import section_witnesses
+
+        field = (section_witnesses(compartments) if proof.guarded_enclosing is None
+                 and isinstance(compartments, DividerOrdinalMeasurement) else None)
+        counts = _contained_ordinal_witness_counts(proof, compartments, self.composition.windows, field=field)
         if counts is None:
             raise _MissingOrdinalWitness("common phase selection must contain every original aperture witness in its own ordinal")
         placements = (proof.guarded_enclosing.placements if proof.guarded_enclosing is not None else
@@ -3169,6 +3173,7 @@ class CommonPhaseOutput:
         object.__setattr__(self, 'direct_use_budget_assessments', tuple(
             common_direct_use_budget_assessment(output) for output in proof.common_outputs))
         object.__setattr__(self, 'ordinal_witness_counts', counts)
+        object.__setattr__(self, '_section_limits', field.freeze() if field is not None else None)
 
     @property
     def output_footprints(self):
@@ -3186,7 +3191,11 @@ class CommonPhaseOutput:
         guarded = self.proof.guarded_enclosing
         plan = self.composition
         if guarded is None:
-            return plan
+            if self._section_limits is None:
+                return plan
+            from .template_scan_delivery import field_delivery
+
+            return field_delivery(self, self._section_limits)
         adjusted = guarded_delivery(plan, self.output_footprints, guarded.coverage,
                                     self.compartments.partition.compartments)
         if adjusted is not plan and (not guarded.accepts_delivery(adjusted.windows)
@@ -3224,7 +3233,7 @@ class CommonPhaseOutput:
         return photo_group_outer_from_common_members(self.placement_id, self.placements, self.source_scan_geometry)
 
 
-def _contained_ordinal_witness_counts(proof, evidence, windows):
+def _contained_ordinal_witness_counts(proof, evidence, windows, *, field=None):
     from .native_wall_contacts import contact_replay_work, output_intervals
 
     if any(isinstance(c, InteriorProfileConflict)
@@ -3278,7 +3287,7 @@ def _contained_ordinal_witness_counts(proof, evidence, windows):
             interior_check_cost = (1024 + 128*sum(len(c.region.vertices) for c in pair.transverse.contacts)
                                    + 256*len(evidence.partition.unassigned))
         if (proof.work_units + interior_check_cost > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
-                or not covers_interior_pair(proof, evidence, windows=windows)):
+                or not covers_interior_pair(proof, evidence, windows=windows, field=field)):
             return None
     if any(m.short_end_protection is not None and (not isinstance(evidence, DividerOrdinalMeasurement)
             or evidence.short_end_domain != m.short_end_protection.domain) for m in proof.members):
@@ -3390,7 +3399,7 @@ def _contained_ordinal_witness_counts(proof, evidence, windows):
                        for p in size.measured_compartment_width.pairs)
                 or any(bool(part.witness_indices) == (part.ordinal == getattr(strip, 'reserved', None)) for part in compartments)
                 or any(m.strip_protection is None for m in proof.members if m.physical_refutation is None)
-                or not strip_witnesses_covered(strip, evidence)):
+                or not strip_witnesses_covered(strip, evidence, field=field)):
             return None
     elif isinstance(strip, (ProfileScanProtection, TailScanProtection, SurroundProtection, ProjectedScanProtection)):
         size = proof.source_size_proof
@@ -3423,7 +3432,7 @@ def _contained_ordinal_witness_counts(proof, evidence, windows):
                 or any(not p.width_px.contains(size.source_geometry.fixed_output_size.frame_width_px)
                        for p in size.measured_compartment_width.pairs)
                 or any(m.strip_protection is None for m in proof.members if m.physical_refutation is None)
-                or not strip_witnesses_covered(strip, evidence)):
+                or not strip_witnesses_covered(strip, evidence, field=field)):
             return None
     elif strip is not None:
         size = proof.source_size_proof
@@ -3579,11 +3588,15 @@ def _contained_ordinal_witness_counts(proof, evidence, windows):
                 if not (left <= box.left - .5 and box.right - .5 <= right
                         and top <= box.top - .5 and box.bottom - .5 <= bottom):
                     return None
+                if field is not None:
+                    field.include(part.ordinal, box)
         if cuts and count <= 0:
             return None
         counts.append(count)
     if cut_count != len(cuts):
         return None
+    if field is not None:
+        field.remaining = MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS - proof.work_units - ordinal_work - budget_work
     return tuple(counts)
 
 

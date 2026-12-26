@@ -11,6 +11,7 @@ from .model import BoundaryAxis, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_photo_material_membership import _pack, _unpack
 from .native_profile_tail import TailWallRead
+from .native_scan_sections import ScanSection, scan_sections
 from .native_separated_coverage import FullScanProtection
 from .native_strip_scan import strip_background
 
@@ -52,6 +53,7 @@ class ProfileScanRead:
     borders: tuple[ProfileBorder, ...]
     protection: ProfileScanProtection | None
     tail: TailWallRead | None = None
+    sections: tuple[ScanSection, ...] = ()
 
 
 def _border(field, length, offset, depth, floor, ceiling, local, saved, *, starts=None, signed_sum=None):
@@ -168,8 +170,7 @@ def measure_profile_scan(source, shape, query, template, walls, height, kernels,
             if read_tail is None:
                 return ProfileScanRead(tuple(borders), None)
             complete = False
-        if read_tail is not None:
-            sides.append((first, runs))
+        sides.append((first, runs))
         limits.append(margin)
     if not complete:
         return ProfileScanRead(tuple(borders), None, read_tail(floor, limits[0], sides))
@@ -183,4 +184,6 @@ def measure_profile_scan(source, shape, query, template, walls, height, kernels,
     intervals = tuple((FiniteInterval(a, b), band) for a, b in zip(left, right, strict=True))
     scan = ProfileScanProtection(work.source_id, query.lane_id, query.boundary_axis, shape, intervals,
                                  spans, height.observation_ids, height.measured_height_px, local//2)
-    return ProfileScanRead(tuple(borders), scan)
+    sections = scan_sections(work, template, shape, tuple(x for x, _ in intervals),
+                             tuple(first for first, _ in sides), gap)
+    return ProfileScanRead(tuple(borders), scan, sections=sections)

@@ -1057,7 +1057,7 @@ def validate_common_phase_content(selection, lane, production, measurement, *, l
     if len(rows) != 1:
         raise ValueError("common phase selection lost its original content observations")
     content = read_proof(rows[0], ContentOccupancyObservationSet)
-    plan = selection.composition
+    plan = selection.delivery_composition if production.get("raster_exterior") is None else selection.composition
     if production.get("raster_exterior") is not None:
         from x5crop.detection.photo_geometry.native_raster_exterior import RasterExteriorRead, compose_raster_material
 

@@ -8,6 +8,7 @@ from ...domain import Box, FiniteInterval, ObservationId
 from .model import BoundaryAxis, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_profile_scan import ProfileBorder, _border
+from .native_scan_sections import ScanSection, scan_sections
 from .native_separated_coverage import FullScanProtection
 from .native_strip_scan import strip_background
 from .native_tapered_scan import _connected_contact, _end_bond
@@ -55,6 +56,7 @@ class InteriorFieldProtection(FullScanProtection):
 class InteriorFieldRead:
     borders: tuple[ProfileBorder, ...]
     protection: InteriorFieldProtection | None
+    sections: tuple[ScanSection, ...] = ()
 
     def __post_init__(self):
         if not 1 <= len(self.borders) <= 4 or self.protection is not None and len(self.borders) != 4:
@@ -194,4 +196,7 @@ def measure_interior_field(source, shape, query, template, order, walls, partiti
     protection = InteriorFieldProtection(work.source_id, query.lane_id, query.boundary_axis, shape, tuple(bounds),
         height.observation_ids, height.measured_height_px, (order.terminals[0].edge_id, order.local_limit.edge_id),
         order.plan.ordinal, local//2, cuts, FiniteInterval(top, bottom))
-    return InteriorFieldRead(tuple(borders), protection)
+    reserved = order.plan.ordinal-1
+    sections = scan_sections(work, template, shape, tuple(x for x, _ in bounds), profiles, gap,
+                             joined=(reserved-1, reserved, reserved+1))
+    return InteriorFieldRead(tuple(borders), protection, sections)
