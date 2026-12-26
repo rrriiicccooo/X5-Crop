@@ -65,6 +65,10 @@ class GuardedEnclosingPhaseOutput:
     def placements(self):
         return tuple(leaf.placement for leaf in self.leaves)
 
+    def accepts_delivery(self, windows):
+        return len(windows) == len(self.outputs) and all(
+            _veto_passes(veto, windows) for group in self.groups for veto in group.vetoes)
+
     def __post_init__(self):
         leaves = self.leaves
         complete = tuple(leaf for group in self.groups for leaf in (*group.leaves, *group.vetoes))
@@ -100,11 +104,9 @@ class GuardedEnclosingPhaseOutput:
                     raise ValueError('guarded enclosing phase output changed an actual common window budget')
         from .direct_composition import compose_source
         plan = compose_source(self.outputs)
-        for group in self.groups:
-            for veto in group.vetoes:
-                if (not veto.placement.cross_fit.conditional_family_ids or not _veto_passes(veto, self.outputs)
-                        or not _veto_passes(veto, plan.windows)):
-                    raise ValueError('guarded conditional support does not fit the independently chosen window')
+        if (any(not veto.placement.cross_fit.conditional_family_ids for g in self.groups for veto in g.vetoes)
+                or not self.accepts_delivery(self.outputs) or not self.accepts_delivery(plan.windows)):
+            raise ValueError('guarded conditional support does not fit the independently chosen window')
 
 
 def _veto_passes(veto, outputs):
@@ -149,7 +151,10 @@ def guarded_enclosing_bounds(slot_count, leaf_count, distinct_count):
     # The numerical projection and both source protections are constructed once
     # per exact input. Repeated slots still pay for rebinding and budget checks.
     work = 8192 + slot_count * (8192 * distinct_count + 512 * (leaf_count - distinct_count))
-    return work, 4096 + SUPPORT_DEPARTURE_CACHE_BYTES + (65536 + 16384 * slot_count) * leaf_count
+    # Independent end positions, one delivered budget per leaf (including
+    # vetoes) and a second check of the original ordinal witnesses.
+    work += slot_count * (16 + 24 * leaf_count)
+    return work, 4096 + SUPPORT_DEPARTURE_CACHE_BYTES + (65536 + 20480 * slot_count) * leaf_count
 
 
 def _rebind_leaf(previous, identity):

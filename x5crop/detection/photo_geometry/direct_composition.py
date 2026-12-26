@@ -314,6 +314,8 @@ def compose_selected(lanes):
 
             plan = compose_raster_material(plan, lane.output_footprints, lane.raster_exterior,
                 lane.prepared.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum)
+        elif isinstance(target, CommonPhaseOutput):
+            plan = target.delivery_composition
         elif (isinstance(target, FormatPlacement) and lane.primary_output_qualification is not None
                 and lane.primary_output_qualification.state == EvidenceState.SUPPORTED):
             plan = measured_transport_windows(target, plan, primary_rows=lane.output_footprints)

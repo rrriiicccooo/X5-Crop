@@ -3,9 +3,12 @@
 import math
 
 from ...domain import FiniteInterval
-from .model import SPATIAL_SUPPORT_REGION_COUNT, independent_spatial_support_count
+from .model import (
+    PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT, independent_spatial_support_count,
+)
 from .native_compartment_work import NativeCompartmentStage
 from .robust_line_fit import intersect_physical_line_regions
+from .template_photo_support import native_sequence_projection
 
 
 def _covers_face(edge, points, face):
@@ -38,6 +41,43 @@ def supported_face_reach(edge, points, faces, span, cap):
     positions = [p.physical_position_interval_px for p in points]
     positions.extend(s.observed_center_px for face in faces for s in face.samples)
     return FiniteInterval(min(p.minimum for p in positions)-reach, max(p.maximum for p in positions)+reach)
+
+
+def _native_face_hull(aliases, dark, edges, raw, span, *, faces=(), flank_reach=None):
+    if not aliases:
+        return None
+    native = [] if flank_reach is None else [flank_reach]
+    for identity in aliases:
+        edge = edges.get(identity)
+        if (edge is None or edge.observation_id != identity or edge.polarity != (-1 if dark else 1)
+                or edge.physical_line_region is None or edge.full_direction_interval_degrees is None):
+            return None
+        originals = tuple(raw.get(key) for key in edge.transition_ids)
+        if not originals or any(point is None or point.transition_id != key
+                                for key, point in zip(edge.transition_ids, originals, strict=True)):
+            return None
+        angles = edge.full_direction_interval_degrees
+        cap = max(SPEC.maximum_measurable_line_angle_degrees, abs(angles.minimum), abs(angles.maximum))
+        directions = FiniteInterval(-cap, cap) if flank_reach is None else angles
+        if faces:
+            reach = supported_face_reach(edge, originals, faces, span, cap)
+            if reach is not None:
+                # Only the extra search angle is localized. The entire native
+                # position x direction box and joint vertices still apply.
+                native.append(reach)
+                directions = angles
+        regions = [(edge.full_position_interval_px, edge.physical_line_region),
+                   (edge.effective_full_position_interval_px, edge.physical_line_region)]
+        if edge.position_protection_interval_px is not None:
+            regions.append((edge.position_protection_interval_px, edge.physical_line_region))
+        link = edge.sequence_connection_constraint
+        if link is not None:
+            regions.extend(((link.position_protection_interval_px, link.original_physical_line_region),
+                            (link.raw_position_interval_px, link.physical_line_region)))
+        native.extend(native_sequence_projection(position, directions, edge.reference_trace_px, region, span)
+                      for position, region in regions)
+        native.extend(point.physical_position_interval_px for point in originals)
+    return FiniteInterval(min(x.minimum for x in native), max(x.maximum for x in native))
 
 
 def reserve_face_projection(work, identities, edges, faces, trace_count):

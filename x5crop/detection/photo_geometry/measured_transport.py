@@ -33,6 +33,7 @@ class MeasuredTransportPair:
     exterior: TerminalStockProtection | None = None
     corroborating_ordinals: tuple[int, ...] = ()
     bracket: TransportBracket | None = None
+    guarded_contacts: tuple[tuple[ObservationId, ...], ...] = ()
 
     def protected_span(self, window):
         k = int(window.width_axis == BoundaryAxis.Y)
@@ -101,6 +102,13 @@ class MeasuredTransportPair:
         return FiniteInterval(left, right)
 
     def covers(self, window, cycle):
+        if self.guarded_contacts:
+            if (cycle or self.bracket is not None or self.contact is not None or self.exterior is not None
+                    or self.corroborating_ordinals or len(self.guarded_contacts) != 2
+                    or not all(self.guarded_contacts) or window.lane_ordinal < 2
+                    or not set(self.guarded_contacts[0]).isdisjoint(self.guarded_contacts[1])
+                    or tuple(group[0] for group in self.guarded_contacts) != (self.start_id, self.end_id)):
+                return False
         if self.corroborating_ordinals and (not cycle or self.contact is not None or self.exterior is not None
                 or len(self.corroborating_ordinals) != 2 or window.lane_ordinal in self.corroborating_ordinals
                 or not 0 < self.corroborating_ordinals[0] < self.corroborating_ordinals[1]):
@@ -394,6 +402,12 @@ def _measured_window(owner, row, members, placements, index, original, cycle, ta
             exterior = faces[0]
     proof = MeasuredTransportPair(*ids, *edges, tuple(m.geometry_id for m in members),
                                   cycle, current, *centers, contact, exterior, peers, bracket)
+    return _balanced_window(row, original, members, proof, target)
+
+
+def _balanced_window(row, original, members, proof, target):
+    k = int(original.width_axis == BoundaryAxis.Y)
+    current = proof.original_span_px
     span = proof.balanced_span(original, target)
     if span is None or span.width >= current.width:
         return original
@@ -404,7 +418,57 @@ def _measured_window(owner, row, members, placements, index, original, cycle, ta
                     required_source_footprint=requested, requested_source_footprint=requested,
                     coverage=fixed_output_coverage(row, requested=requested), member_budgets=budgets,
                     measured_transport=proof)
-    return trial if trial.supported and proof.covers(trial, cycle) else original
+    return trial if trial.supported and proof.covers(trial, proof.cycle_px) else original
+
+
+def _guarded_window(row, original, part, contacts, gap):
+    """All registered cuts and every member must agree about the wider end."""
+    if (not all(contacts) or not set(contacts[0]).isdisjoint(contacts[1])
+            or original.saturation_facts or row.enclosing_veto_indices
+            or original.requested_source_footprint != original.required_source_footprint
+            or original.guard.length is not None or original.guard.cross is not None
+            or original.veto_position_basis is not None or original.raster_source_footprint is not None
+            or original.measured_transport is not None or original.terminal_pair is not None):
+        return original
+    k = int(row.width_axis == BoundaryAxis.Y)
+    current = _span(original.required_source_footprint, k)
+    members = row.members
+    intervals = tuple(b for _, b in part.original_trace_bounds)
+    if not intervals or not members:
+        return original
+    canonical = tuple(_span(m.envelope.canonical_source_footprint, k) for m in members)
+    bounds = []
+    for end in ('minimum', 'maximum'):
+        measured = [getattr(b, end) for b in intervals]
+        positions = [getattr(b, end) for b in canonical]
+        bounds.append(FiniteInterval(min(min(measured)-gap, min(positions)),
+                                     max(max(measured)+gap, max(positions))))
+    direction = row.sequence_direction
+    anchors = contacts[::direction]
+    edges = bounds[::direction]
+    pair = MeasuredTransportPair(anchors[0][0], anchors[1][0], *edges, tuple(m.geometry_id for m in members),
+                                 0., current, *edges, guarded_contacts=anchors)
+    return _balanced_window(row, original, members, pair, row.fixed_size.frame_width_px)
+
+
+def guarded_delivery(plan, rows, coverage, parts):
+    """Use a certified pair of internal dividers only after full phase qualification."""
+    if not plan.supported or plan.inferred_cycle_px:
+        return plan
+    contour = {(r.divider_ordinal, r.increasing_side_dark): r.matching_edge_ids
+               for r in coverage.contour_reads if r.protected_limit_px is not None and r.clipped_trace_cut is None}
+    windows = list(plan.windows)
+    direction = coverage.direction
+    for i, (photo, part) in enumerate(zip(coverage.photos, parts, strict=True)):
+        if i == 0 or i == len(parts)-1:
+            continue
+        groups = tuple(tuple(dict.fromkeys(e for pair in face.complete_face_pairs for e in pair))
+                       if face is not None else contour.get((i+int(dark), dark), ())
+                       for dark, face in ((False, photo.left_face), (True, photo.right_face)))
+        j = i if direction == 1 else len(parts)-1-i
+        windows[j] = _guarded_window(rows[j], windows[j], part, groups, coverage.guard_px)
+    return (plan if all(a is b for a, b in zip(windows, plan.windows, strict=True))
+            else plan.from_windows(0., tuple(windows)))
 
 
 def measured_transport_windows(owner, plan, *, primary_rows=None, contacts=None):

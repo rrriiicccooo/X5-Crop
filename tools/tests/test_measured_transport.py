@@ -4,7 +4,7 @@ from dataclasses import replace
 from types import SimpleNamespace as NS
 import unittest
 
-from tools.tests.test_direct_composition import photo
+from tools.tests.test_direct_composition import photo, rectangle
 from x5crop.domain import EvidenceState, FiniteInterval as Span, ObservationId
 from x5crop.detection.photo_geometry.direct_composition import (
     WindowGuard, compose_source, _contain_contour_centers,
@@ -14,7 +14,7 @@ from x5crop.detection.photo_geometry.inferred_contact import (
 )
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.measured_transport import (
-    MeasuredTransportPair, _bracketed_edges, measured_transport_windows,
+    MeasuredTransportPair, _bracketed_edges, _guarded_window, measured_transport_windows,
 )
 from x5crop.detection.photo_geometry.measurement_model import BroadMaterialTraceObservation, MaterialBackgroundSide
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, PositionSource
@@ -74,6 +74,31 @@ class MeasuredTransportTest(unittest.TestCase):
                     ).expected_dimensions(0., w.fixed_size.raster_target(400))
         conflict = frame_for(self.row, (anchor(a), anchor(right-1.1)))
         self.assertIs(measured_transport_windows(conflict, base), base)
+
+    def test_guarded_contacts_respect_all_canonical_positions_in_each_direction(self):
+        contacts = ((ObservationId("first"),), (ObservationId("last"),))
+        for direction in (1, -1):
+            slot = replace(photo(2, 20., 100., 50.), sequence_direction=direction)
+            original, = compose_source((slot,)).windows
+            left = min(x for x, _ in original.required_source_footprint)
+            x = left+1.
+            part = NS(original_trace_bounds=tuple((t, Span(x, x+100.)) for t in (0, 25, 50)))
+            member = replace(slot, envelope=replace(slot.envelope, canonical_source_footprint=rectangle(x, 50., 100., 50.)))
+            row = NS(geometry_id=slot.geometry_id, width_axis=slot.width_axis, sequence_direction=direction,
+                members=(member,), fixed_size=slot.fixed_size, enclosing_veto_indices=(), boundary_use=slot.boundary_use,
+                source_extent=slot.source_extent, mandatory_source_footprint=slot.mandatory_source_footprint)
+            new = _guarded_window(row, original, part, contacts, .25)
+            self.assertTrue(new.supported)
+            self.assertEqual(new.measured_transport.guarded_contacts, contacts[::direction])
+            self.assertEqual(new.joint_spans_px, new.expected_dimensions(0., slot.fixed_size.raster_target(400)))
+            self.assertLess(new.joint_spans_px[0], original.joint_spans_px[0])
+            self.assertEqual(min(p[0] for p in new.required_source_footprint), left)
+            self.assertIs(_guarded_window(row, original, part, ((), contacts[1]), .25), original)
+            self.assertIs(_guarded_window(row, original, part, (contacts[0], contacts[0]), .25), original)
+            other = replace(member, envelope=replace(member.envelope,
+                canonical_source_footprint=rectangle(left+3., 50., 100., 50.)))
+            row.members = (member, other)
+            self.assertIs(_guarded_window(row, original, part, contacts, .25), original)
 
     def test_opposite_centre_predictions_must_agree_over_the_entire_fit(self):
         window, = self.plan.windows

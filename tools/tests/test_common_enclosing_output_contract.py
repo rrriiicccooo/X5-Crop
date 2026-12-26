@@ -50,7 +50,7 @@ class CommonEnclosingOutputContractTest(unittest.TestCase):
             validate_common_h_output(bad, expected_source_extent=output.source_extent)
 
     def test_unresolved_extra_must_fit_the_frozen_request_without_moving_it(self):
-        from x5crop.detection.photo_geometry.template_guarded_phase_output import _veto_passes
+        from x5crop.detection.photo_geometry.template_guarded_phase_output import GuardedEnclosingPhaseOutput, _veto_passes
 
         common = self.common(1)
         windows = common.output_footprints
@@ -60,6 +60,9 @@ class CommonEnclosingOutputContractTest(unittest.TestCase):
             self.assertEqual(template_direct_use_budget_assessment(placement, proposal).state, EvidenceState.SUPPORTED)
             check = SimpleNamespace(placement=placement, outputs=(proposal,))
             self.assertEqual(_veto_passes(check, windows), expected)
+            enclosing = SimpleNamespace(outputs=windows, groups=(SimpleNamespace(vetoes=(check,)),))
+            self.assertEqual(GuardedEnclosingPhaseOutput.accepts_delivery(enclosing, windows), expected)
+            self.assertFalse(GuardedEnclosingPhaseOutput.accepts_delivery(enclosing, ()))
 
     def test_scoped_veto_needs_distinct_unconditional_pairs_and_all_original_traces(self):
         from x5crop.detection.photo_geometry.output_model import OutputBoundaryUse

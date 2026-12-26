@@ -880,6 +880,10 @@ For a photo with an estimated position, it checks how far a tilted edge could ex
 visible film and leaves room for every plausible position.
 When a continuous band of film base separates two photos, X5 Crop checks the image on each side.
 If it can verify both ends of each photo, it can trim just the wider margin of each crop.
+When several edges appear near a gap, X5 Crop follows the gap and checks colors on both sides
+of the entire transition, keeping every possible photo edge. For a photo between two gaps,
+it uses these measurements to trim a border only when both ends and all plausible layouts
+agree on which side is wider.
 Even when some photos on the strip have estimated positions, a photo with two measured edges
 may need less extra space for variations in film advance. X5 Crop checks its size against two
 other complete photos before trimming that space.

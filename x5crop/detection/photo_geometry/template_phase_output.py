@@ -3179,6 +3179,22 @@ class CommonPhaseOutput:
         from .direct_composition import compose_phase
         return compose_phase(self.proof, self.compartments)
 
+    @cached_property
+    def delivery_composition(self):
+        from .measured_transport import guarded_delivery
+
+        guarded = self.proof.guarded_enclosing
+        plan = self.composition
+        if guarded is None:
+            return plan
+        adjusted = guarded_delivery(plan, self.output_footprints, guarded.coverage,
+                                    self.compartments.partition.compartments)
+        if adjusted is not plan and (not guarded.accepts_delivery(adjusted.windows)
+                or _contained_ordinal_witness_counts(
+                    self.proof, self.compartments, adjusted.windows) != self.ordinal_witness_counts):
+            return plan
+        return adjusted
+
     @property
     def lane_id(self):
         return self.compartments.lane_id

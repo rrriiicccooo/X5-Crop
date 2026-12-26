@@ -11,8 +11,8 @@ from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.measurement_model import BroadMaterialTraceObservation, MaterialBackgroundSide
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_guarded_contour import measure_guarded_contour
-from x5crop.detection.photo_geometry.native_guarded_face_projection import reserve_face_projection
-from x5crop.detection.photo_geometry.native_guarded_source_protection import _native_face_hull
+from x5crop.detection.photo_geometry.native_guarded_face_projection import _native_face_hull, reserve_face_projection
+from x5crop.detection.photo_geometry.native_guarded_flanks import measure_flanks
 from x5crop.detection.photo_geometry.native_photo_material_membership import _pack
 
 
@@ -45,6 +45,58 @@ class GuardedContourTest(unittest.TestCase):
         return measure_guarded_contour(None if replay is not None else self.image, divider, 1, dark,
             left, right, self.span, Span(-.5, 119.5), Span(coordinate-12., coordinate+12.),
             {self.edge: edge}, raw, self.refs, 2, 8, self.image.shape[:2], self.work, replay=replay)
+
+    def flanks(self, dark, *, shift=0., missing=False, replay=None, room=None, delta=0., other=None):
+        x = 39.5 if dark else 79.5
+        polarity = -1 if dark else 1
+        first = Span(4., 39.5)
+        last = Span(79.5, 115.)
+        own = first if dark else last
+        peer = other or (last if dark else first)
+        edges, raw = {}, {}
+        for i, position in enumerate((x, x+shift)):
+            traces = self.traces[:-1] if i and missing else self.traces
+            ids = tuple(ObservationId(f"peak:{i}:{t}") for t in traces)
+            key = ObservationId(f"line:{i}")
+            for t, identity in zip(traces, ids, strict=True):
+                raw[identity] = NS(transition_id=identity, trace_coordinate_px=t, polarity=polarity,
+                                   physical_position_interval_px=Span.exact(position))
+            edges[key] = NS(transition_ids=ids, observation_id=key, polarity=polarity,
+                physical_line_region=PhysicalLineRegion(28., ((position, 0.),)), reference_trace_px=28.,
+                full_direction_interval_degrees=Span(-1., 1.), sequence_connection_constraint=None,
+                full_position_interval_px=Span.exact(position), effective_full_position_interval_px=Span.exact(position),
+                position_protection_interval_px=None)
+        self.work = NativeCompartmentBudget("src", "lane", available_value_visits=self.limit if room is None else room,
+                                            maximum_temporary_bytes=self.limit, persistent_input_bytes=0)
+        current = Span(2., 60.+delta) if dark else Span(59.+delta, 117.)
+        return measure_flanks(None if replay else self.image, 1, dark, tuple(edges), edges, raw, self.span,
+            tuple((t, own) for t in self.traces), tuple((t, peer) for t in self.traces), (), self.refs,
+            2, 8, self.image.shape[:2], current, own, self.work, replay=replay)
+
+    def test_two_flanks_preserve_every_peak_and_do_not_spend_the_other_margin(self):
+        for dark in (False, True):
+            sign = 1 if dark else -1
+            read = self.flanks(dark)
+            self.assertIsNotNone(read.protected_limit_px)
+            self.assertEqual(read, self.flanks(dark, replay=read))
+            shifted = self.flanks(dark, shift=sign*6.)
+            self.assertGreater(sign*(shifted.protected_limit_px-read.protected_limit_px), 3.)
+            self.assertIsNone(self.flanks(dark, shift=sign*12.))
+            self.assertIsNone(self.flanks(dark, missing=True))
+            self.assertIsNone(self.flanks(dark, delta=-sign*18.))
+            self.assertIsNone(self.flanks(dark, other=Span(45., 74.)))
+
+    def test_mismatched_color_failed_reads_and_insufficient_allowance(self):
+        read = self.flanks(False)
+        cost = sum(s.value_visit_bound for s in self.work.steps)
+        self.assertIsNone(self.flanks(False, room=cost-1))
+        self.assertFalse(self.work.exhausted)
+        self.assertEqual(len(self.work.steps), 1)
+        with self.assertRaises(ValueError):
+            self.flanks(False, replay=replace(read, original_rgb_hex=read.original_rgb_hex[:-4]))
+        self.image[80:, 22:35, :] = 100
+        self.assertIsNone(self.flanks(False).protected_limit_px)
+        self.assertEqual(sum(s.value_visit_bound for s in self.work.steps), cost)
 
     def test_all_peaks_and_signed_reads_with_replay_in_both_directions(self):
         for dark, limit in ((False, 65.5), (True, 53.5)):

@@ -2966,7 +2966,7 @@ def _replay_source_composition(geometry, phase_selections, development=None):
         if phase is not None and selected == phase.placement_id:
             if len(geometry["lanes"]) != 1:
                 raise ValueError("phase composition requires one complete physical lane")
-            phase_plan = phase.composition
+            phase_plan = phase.composition if lane.get("raster_exterior") is not None else phase.delivery_composition
             rows.extend(phase.output_footprints)
         elif common is not None and selected == common["placement_id"]:
             proof = _read_common_proof(common, CommonHOutput)
