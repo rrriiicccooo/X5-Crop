@@ -2936,23 +2936,20 @@ def _replay_terminal_pairs(expected, rows, geometry, development):
 
 
 def _replay_contacts(geometry, development):
-    from x5crop.detection.photo_geometry.measurement_model import BroadMaterialTraceObservation
+    from x5crop.detection.photo_geometry.inferred_contact import contacts_from_measurements
+    from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityProof
 
-    def read(index, left, right, reach):
-        if development is None:
-            window = geometry["source_composition"]["windows"][index]
-            proof = window.get("measured_transport") or {}
-            samples = (proof.get("contact") or {}).get("samples", ())
-        else:
-            # Rebuild from the entire original input, even if a production
-            # report omits an unfavorable trace or a complete contact.
-            sets = development["lanes"][0]["phase_input"]["sequence_measurement_sets"]
-            lo = min(left.canonical_position_px, right.canonical_position_px)-reach
-            hi = max(left.canonical_position_px, right.canonical_position_px)+reach
-            samples = (s for batch in sets for s in batch["broad_material_transitions"]
-                       if lo <= s["canonical_coordinate_px"] <= hi)
-        return (_read_common_proof(s, BroadMaterialTraceObservation) for s in samples)
-    return read
+    # Recreate even omitted contacts from the original registered queries.
+    # The output window's own sample list has no power to select the inputs.
+    lane, = geometry["lanes"]
+    raw = lane.get("sequence_polarity_views")
+    if raw is None or raw["source"] is None:
+        return None
+    if development is not None:
+        phase = development["lanes"][0]["phase_input"]
+        if raw["source"]["measurements"] != phase["sequence_measurement_sets"]:
+            raise ValueError("transport contacts changed the complete sequence measurement ledger")
+    return contacts_from_measurements(_read_common_proof(raw, SequencePolarityProof).source.measurements)
 
 
 def _replay_source_composition(geometry, phase_selections, development=None):

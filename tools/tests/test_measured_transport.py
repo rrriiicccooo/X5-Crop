@@ -9,12 +9,17 @@ from x5crop.domain import EvidenceState, FiniteInterval as Span, ObservationId
 from x5crop.detection.photo_geometry.direct_composition import (
     WindowGuard, compose_source, _contain_contour_centers,
 )
-from x5crop.detection.photo_geometry.inferred_contact import InferredContact, _contacts
+from x5crop.detection.photo_geometry.inferred_contact import (
+    InferredContact, _contacts, contacts_from_measurements, stock_corridor,
+)
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
-from x5crop.detection.photo_geometry.measured_transport import MeasuredTransportPair, measured_transport_windows
+from x5crop.detection.photo_geometry.measured_transport import (
+    MeasuredTransportPair, _bracketed_edges, measured_transport_windows,
+)
 from x5crop.detection.photo_geometry.measurement_model import BroadMaterialTraceObservation, MaterialBackgroundSide
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, PositionSource
 from x5crop.detection.photo_geometry.native_terminal_stock_protection import TerminalStockProtection
+from x5crop.detection.photo_geometry.output_model import SequenceProjectionConstraintBasis
 from x5crop.detection.photo_geometry.template_model import (
     SequenceBindingUse, SequenceRoleBinding, SequenceRoleLineEvidence, SourceFrameWidthAuthorityBasis,
 )
@@ -234,3 +239,102 @@ class InferredContactTest(unittest.TestCase):
         self.assertEqual(pair.balanced_span(window, 106.), Span(18., 124.))
         self.assertIsNone(replace(pair, contact=InferredContact(False, self.samples)).balanced_span(window, 106.))
         self.assertIsNone(replace(pair, end_px=Span(118., 128.)).balanced_span(window, 106.))
+
+    def test_output_contacts_cannot_supply_their_own_replay_evidence(self):
+        from tools.regression.report_validation import _replay_contacts
+
+        lane = {"sequence_polarity_views": None}
+        window = {"measured_transport": {"contact": {"samples": self.samples}}}
+        geometry = {"lanes": [lane], "source_composition": {"windows": [window]}}
+        self.assertIsNone(_replay_contacts(geometry, None))
+        lane["sequence_polarity_views"] = {"source": None}
+        self.assertIsNone(_replay_contacts(geometry, None))
+        lane["sequence_polarity_views"] = {"source": {"measurements": [{"query_id": "registered"}]}}
+        with self.assertRaisesRegex(ValueError, "measurement ledger"):
+            _replay_contacts(geometry, {"lanes": [{"phase_input": {"sequence_measurement_sets": []}}]})
+
+    def test_two_facing_edges_must_enclose_stock_even_at_the_worst_station(self):
+        peer = Span(149., 152.)
+
+        def read(samples, adjacent=peer):
+            return stock_corridor(samples, True, self.cross, adjacent, 10., fit_center=False)
+
+        span, center = read(self.samples)
+        self.assertIsNone(center)
+        self.assertLess(span.minimum, 119.)
+        self.assertGreater(span.maximum, 122.)
+        self.assertIsNone(read(self.samples, Span(156., 158.)))
+        self.assertIsNone(read(self.samples[:4]+self.samples[8:]))
+        self.assertIsNone(read(self.samples+(self.sample(146., 60, -1),)))
+        changed = replace(self.samples[1], left_tone_mean=300.)
+        self.assertIsNone(read((self.samples[0], changed, *self.samples[2:])))
+        self.assertIsNone(read((self.samples[0], replace(self.samples[1], trace_ordinal=2), *self.samples[2:])))
+
+    def bracket_scene(self, direction):
+        slots = ((anchor(10.), anchor(110.)), (None, None), (anchor(270.), anchor(370.)))
+        ordered = tuple(pair[::direction] for pair in slots[::direction])
+        bindings = sum(ordered, ())
+        width = NS(state=EvidenceState.SUPPORTED, supporting_frame_ordinals=(1, 3),
+                   authority_basis=SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES,
+                   observation_ids=tuple(b.observation_id for b in bindings if b), width_px=Span(99., 101.))
+        fit = NS(frame_width_inference=width, role_bindings=bindings, adjacency_relations=(),
+                 template=NS(direction=direction, frame_width_px=Span(97., 103.), pitch_px=Span(129., 131.)))
+        frames, outputs = [], []
+        for i, pair in enumerate(ordered, 1):
+            edges = []
+            for role, binding, x in zip((BoundaryRole.START, BoundaryRole.END), pair,
+                                         (140., 240.)[::direction], strict=True):
+                edges.append(NS(role=role, named_position_inference=None,
+                    position_source=PositionSource.OBSERVED_TRANSITION if binding else PositionSource.INFERRED_SEQUENCE,
+                    position_observation_ids=(binding.observation_id,) if binding else (),
+                    line_evidence=binding.line_evidence if binding else None,
+                    canonical_position_px=binding.canonical_position_px if binding else x,
+                    full_position_interval_px=binding.full_position_interval_px if binding else Span(x-1., x+1.)))
+            frames.append(NS(lane_ordinal=i, start=edges[0], end=edges[1]))
+            envelope = NS(lane_ordinal=i, placement_id="original", global_lattice_constraint_ids=("shared",),
+                          sequence_constraint_basis=SequenceProjectionConstraintBasis.GLOBAL_LATTICE_AUTHORITY)
+            outputs.append(NS(members=(NS(envelope=envelope),), enclosing_veto_indices=()))
+        lattice = NS(state=EvidenceState.SUPPORTED, constraints=(NS(constraint_id="shared"),))
+        placement = NS(placement_id="original", frames=frames, sequence_fit=fit, global_lattice_authority=lattice)
+        common = NS(placements=(placement,), output_footprints=outputs, sequence_fit=fit, frame_member_indices=())
+        samples = tuple(self.sample(x, t, sign) for t in range(0, 101, 20) for x, sign in
+                        ((110, -1), (140, 1), (240, -1), (270, 1)))
+        return common, samples
+
+    def test_brackets_in_both_directions_require_complete_independent_neighbors(self):
+        def measure(common, samples):
+            batch = NS(query=NS(search_intervals_px=(Span(0., 380.),)), broad_material_transitions=samples)
+            return _bracketed_edges(common, common.placements, 1, (None, None), (), self.cross,
+                                    contacts_from_measurements((batch,)), 10.)
+        for direction in (1, -1):
+            common, samples = self.bracket_scene(direction)
+            proof, edges, _ = measure(common, samples)
+            self.assertEqual(proof.peer_width_px, Span(98., 102.))
+            self.assertEqual(len(proof.low_transition_ids), 12)
+            self.assertEqual(len(proof.high_transition_ids), 12)
+            self.assertTrue(edges[::direction][0].contains(139.))
+            self.assertTrue(edges[::direction][1].contains(241.))
+            pair = MeasuredTransportPair(None, None, *edges, ("slot:2",), 109., Span(135.5, 244.5),
+                                         *edges, bracket=proof)
+            window, = compose_source((photo(2, 140., 100., 50.),), 109.).windows
+            window = replace(window, sequence_direction=direction)
+            reduced = pair.balanced_span(window, 106.)
+            self.assertEqual(reduced.center, pair.original_span_px.center)
+            self.assertLess(reduced.width, 109.)
+            self.assertGreaterEqual(reduced.width, 106.)
+            self.assertIsNone(measure(common, tuple(t for t in samples if t.canonical_coordinate_px < 200.)))
+            with self.assertRaises(ValueError):
+                replace(proof, low_transition_ids=proof.high_transition_ids)
+            common.output_footprints[0].enclosing_veto_indices = (0,)
+            self.assertIsNone(measure(common, samples))
+            common.output_footprints[0].enclosing_veto_indices = ()
+            common.output_footprints[2].members[0].envelope.global_lattice_constraint_ids = ("other",)
+            self.assertIsNone(measure(common, samples))
+            common.output_footprints[2].members[0].envelope.global_lattice_constraint_ids = ("shared",)
+            fit = common.sequence_fit
+            fit.frame_width_inference.supporting_frame_ordinals = (1,)
+            self.assertIsNone(measure(common, samples))
+            fit.frame_width_inference.supporting_frame_ordinals = (1, 3)
+            bindings = fit.role_bindings
+            fit.role_bindings = bindings[:-1] + (replace(bindings[-1], evidence_group_id=bindings[0].evidence_group_id),)
+            self.assertIsNone(measure(common, samples))

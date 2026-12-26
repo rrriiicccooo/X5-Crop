@@ -47,7 +47,9 @@ photo. Margins and pixel dimensions can vary between photos on the same strip. W
 clear, the program can trim excess space on one side, including confirmed scanner background.
 To reduce uneven borders, it checks the photo size against other frames and follows slanted gaps
 at several points. A photo with two clear edges can have less extra space for variations in film
-advance even if other photos have estimated positions. The crop retains the transition between
+advance even if other photos have estimated positions. For a photo with an estimated position,
+two complete neighbors and clear gaps on both sides can also help identify excess space.
+The crop retains the transition between
 film and scanner background at either end. When a continuous band of film base separates a photo
 from an end marking, the crop keeps the band and can trim excess space toward the marking.
 An uncertain edge can keep a wider margin without widening the borders of other photos.

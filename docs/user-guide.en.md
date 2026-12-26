@@ -883,6 +883,10 @@ If it can verify both ends of each photo, it can trim just the wider margin of e
 Even when some photos on the strip have estimated positions, a photo with two measured edges
 may need less extra space for variations in film advance. X5 Crop checks its size against two
 other complete photos before trimming that space.
+For a photo with an estimated position between two complete frames, X5 Crop checks each neighbor's
+width and follows both gaps along their tilt. It trims the wider border first when the evidence
+identifies it. If both ends are estimated, it keeps the crop centered at its original position
+and trims only as much as it can safely remove from both sides equally.
 If the band ends partway
 across the strip, the program rechecks tilted edges over the visible film to reduce excess margins.
 Both crops keep any area that could belong to either photo. When X5 Crop estimates an edge from the

@@ -8,11 +8,13 @@ separate source corroboration and retains its full aperture envelope.
 from dataclasses import dataclass, replace
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
-from .inferred_contact import InferredContact, confirm_inferred_end
+from .inferred_contact import (
+    InferredContact, TransportBracket, confirm_inferred_end, contact_samples, stock_corridor,
+)
 from .model import BoundaryAxis, BoundaryRole, PositionSource
 from .native_terminal_stock_protection import TerminalStockProtection, terminal_stock_protections
-from .output_model import fixed_output_coverage, visible_mandatory_footprint
-from .template_model import SequenceBindingUse, SourceFrameWidthAuthorityBasis
+from .output_model import SequenceProjectionConstraintBasis, fixed_output_coverage, visible_mandatory_footprint
+from .template_model import SeparatorRelation, SequenceBindingUse, SourceFrameWidthAuthorityBasis
 from .template_photo_support import full_line_projection, native_sequence_projection
 
 
@@ -30,6 +32,7 @@ class MeasuredTransportPair:
     contact: InferredContact | None = None
     exterior: TerminalStockProtection | None = None
     corroborating_ordinals: tuple[int, ...] = ()
+    bracket: TransportBracket | None = None
 
     def protected_span(self, window):
         k = int(window.width_axis == BoundaryAxis.Y)
@@ -46,7 +49,7 @@ class MeasuredTransportPair:
         if not original.minimum <= low < high <= original.maximum:
             return None
         left, right = original.minimum, original.maximum
-        if self.cycle_px and self.contact is None:
+        if self.cycle_px and self.contact is None and self.bracket is None:
             # First isolate the portion needed by this measured slot, keeping
             # the centre wherever protection permits. No second image crop.
             width = max(target, protected.width)
@@ -60,6 +63,19 @@ class MeasuredTransportPair:
         # Their hull also contains every midpoint of the two fitted ends.
         lower = min(2*first.minimum+physical, 2*last.minimum-physical)
         upper = max(2*first.maximum+physical, 2*last.maximum-physical)
+        if self.bracket is not None:
+            # With one anchor, reduce a known imbalance first. With two
+            # inferred ends the strip gives clearance, not a new centre.
+            minimum = max(target, self.bracket.peer_width_px.maximum, physical)
+            if right-left <= minimum:
+                return None
+            if self.start_id is not None or self.end_id is not None:
+                if left+right < lower:
+                    left = min(low, lower-right, right-minimum)
+                elif left+right > upper:
+                    right = max(high, upper-left, left+minimum)
+            trim = max(0., min(low-left, right-high, (right-left-minimum)/2))
+            return FiniteInterval(left+trim, right-trim)
         minimum = physical
         if self.exterior is not None:
             # Only when the verified exterior is still the wider side,
@@ -102,13 +118,18 @@ class MeasuredTransportPair:
                     or self.exterior.direction != window.sequence_direction
                     or self.exterior.lane_id != window.lane_id or self.exterior.width_axis != window.width_axis):
                 return False
-        if self.contact is None:
+        if self.bracket is not None:
+            if (not cycle or not any(absent) or self.exterior is not None or self.contact is not None
+                    or self.corroborating_ordinals or window.lane_ordinal < 2
+                    or self.start_id in self.bracket.neighbor_ids or self.end_id in self.bracket.neighbor_ids):
+                return False
+        elif self.contact is None:
             if any(absent):
                 return False
         elif (not cycle or absent != (not self.contact.high, self.contact.high)
               or not self.contact.samples):
             return False
-        return (self.cycle_px == cycle and self.start_id != self.end_id
+        return (self.cycle_px == cycle and (self.start_id != self.end_id or self.bracket is not None)
                 and self.member_ids == tuple(member.geometry_id for member in window.member_budgets)
                 and length.width == window.joint_spans_px[0]
                 and length.minimum <= a.minimum <= a.maximum < b.minimum <= b.maximum <= length.maximum
@@ -199,6 +220,110 @@ def _same_frame(placement, member, index, bindings):
     return True
 
 
+def _peer_width(fit, index, direct):
+    """Recompute both complete neighboring widths without the target photo."""
+    width = fit.frame_width_inference
+    if (width is None or width.state != EvidenceState.SUPPORTED
+            or width.authority_basis not in (SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES,
+                                              SourceFrameWidthAuthorityBasis.RECONCILED_DIRECT_CONSTRAINTS)
+            or not {index, index+2}.issubset(width.supporting_frame_ordinals)
+            or index+1 in width.supporting_frame_ordinals
+            or any(not isinstance(r, SeparatorRelation) and index-1 <= r.relation_ordinal <= index+2
+                   for r in fit.adjacency_relations)):
+        return None
+    direction = fit.template.direction
+    ids = set(width.observation_ids)
+    groups = _independent_groups(direct)
+    peers = []
+    intervals = []
+    for j in (index-1, index+1):
+        pair = fit.role_bindings[2*j:2*j+2]
+        if len(pair) != 2:
+            return None
+        observed = _independent_groups(pair)
+        if (not observed or not groups.isdisjoint(observed)
+                or any(b.use != SequenceBindingUse.PHASE_ANCHOR or b.observation_id not in ids for b in pair)):
+            return None
+        groups.update(observed)
+        peers.extend(pair)
+        first, last = (b.full_position_interval_px for b in pair[::direction])
+        if (last.minimum <= first.maximum or last.minimum-first.maximum > width.width_px.minimum
+                or last.maximum-first.minimum < width.width_px.maximum):
+            return None
+        intervals.append(FiniteInterval(last.minimum-first.maximum, last.maximum-first.minimum))
+    if len({b.line_evidence.reference_trace_px for b in (*direct, *peers)}) != 1:
+        return None
+    # Keep the hull of the independent measurements, not the narrower W
+    # derived using the target's own anchor in the joint lattice.
+    return tuple(peers), FiniteInterval(min(i.minimum for i in intervals), max(i.maximum for i in intervals))
+
+
+def _bracketed_edges(owner, placements, index, bindings, direct, cross, contacts, scale):
+    fit = owner.sequence_fit
+    if not 0 < index < len(owner.output_footprints)-1 or owner.frame_member_indices:
+        return None
+    evidence = _peer_width(fit, index, direct)
+    if evidence is None:
+        return None
+    peers, width = evidence
+    # All three slots must use the very same original lattice and binding
+    # identities. Different display reference lines on the Cross axis are OK.
+    for j in (index-1, index, index+1):
+        row = owner.output_footprints[j]
+        selected = fit.role_bindings[2*j:2*j+2]
+        if (len(row.members) != len(placements) or row.enclosing_veto_indices
+                or any(p.sequence_fit != fit or p.global_lattice_authority is None
+                       or p.global_lattice_authority.state != EvidenceState.SUPPORTED
+                       or m.envelope.sequence_constraint_basis != SequenceProjectionConstraintBasis.GLOBAL_LATTICE_AUTHORITY
+                       or m.envelope.global_lattice_constraint_ids != tuple(
+                           c.constraint_id for c in p.global_lattice_authority.constraints)
+                       or not _same_frame(p, m, j, selected)
+                       for p, m in zip(placements, row.members, strict=True))):
+            return None
+    frames = placements[0].frames
+    frame = frames[index]
+    direction = fit.template.direction
+    edges, gaps, centers = [], [], []
+    for side, (own, other, peer) in enumerate(((frame.start, frames[index-1].end, peers[1]),
+                                               (frame.end, frames[index+1].start, peers[2]))):
+        high = bool(side) == (direction > 0)
+        left, right = (own, other) if high else (other, own)
+        samples = contact_samples(fit, index, left, right, cross, contacts)
+        corridor = stock_corridor(samples, high, cross, _extent(peer, cross), scale,
+                                  fit_center=bool(direct) and bindings[side] is None)
+        if corridor is None:
+            return None
+        measured, center = corridor
+        gaps.append(tuple(t.transition_id for t in samples))
+        spans = [measured]
+        for p in placements:
+            e = (p.frames[index].start, p.frames[index].end)[side]
+            if (e.canonical_position_px != own.canonical_position_px or e.line_evidence != own.line_evidence
+                    or e.full_position_interval_px != own.full_position_interval_px
+                    or e.named_position_inference != own.named_position_inference):
+                return None
+            spans.append(e.full_position_interval_px)
+        if bindings[side] is not None:
+            spans.append(_extent(bindings[side], cross))
+        elif direct:
+            if (2*index+side not in fit.frame_width_inference.inferred_role_indices
+                    or own.line_evidence is None or own.line_evidence.observation_id != direct[0].observation_id):
+                return None
+            anchor = _extent(direct[0], cross)
+            predicted = (FiniteInterval(anchor.minimum+width.minimum, anchor.maximum+width.maximum)
+                         if high else FiniteInterval(anchor.minimum-width.maximum, anchor.maximum-width.minimum))
+            if center.minimum > predicted.maximum or center.maximum < predicted.minimum:
+                return None
+            spans.append(predicted)
+        elif own.line_evidence is not None:
+            return None
+        edges.append(FiniteInterval(min(s.minimum for s in spans), max(s.maximum for s in spans)))
+        centers.append(center or measured)
+    if not set(gaps[0]).isdisjoint(gaps[1]):
+        return None
+    return TransportBracket(*gaps[::direction], tuple(b.observation_id for b in peers), width), edges, centers
+
+
 def _measured_window(owner, row, members, placements, index, original, cycle, target, contacts):
     fit = owner.sequence_fit
     bindings = fit.role_bindings[2*index:2*index+2]
@@ -208,7 +333,7 @@ def _measured_window(owner, row, members, placements, index, original, cycle, ta
             or original.guard.length is not None or original.guard.cross is not None
             or original.veto_position_basis is not None or row.compartment_window is not None
             or original.terminal_pair is not None or original.raster_source_footprint is not None
-            or len(bindings) != 2 or not _independent_groups(direct)
+            or len(bindings) != 2 or (direct and not _independent_groups(direct))
             or (len(direct) < 2 and (not cycle or contacts is None))):
         return original
     if (not members or len(placements) != len(members) or any(
@@ -232,9 +357,19 @@ def _measured_window(owner, row, members, placements, index, original, cycle, ta
         x.line_evidence.fit_direction_interval_degrees, x.line_evidence.reference_trace_px,
         FiniteInterval.exact(cross.center)) for x in direct]
     contact = None
-    if len(direct) == 1:
-        missing = bindings.index(None)
+    bracket = None
+    if len(direct) < 2:
         scale = placements[0].source_scan_geometry.scale_authority.width_axis_px_per_mm.maximum
+        paired = _bracketed_edges(owner, placements, index, bindings, direct, cross, contacts, scale)
+        if paired is not None:
+            bracket, edges, fitted = paired
+            if direct:
+                fitted[bindings.index(direct[0])] = centers[0]
+            centers = fitted
+        elif not direct:
+            return original
+    if len(direct) == 1 and bracket is None:
+        missing = bindings.index(None)
         result = confirm_inferred_end(owner, placements, index, missing, cross, edges[0], contacts, scale)
         if result is None:
             return original
@@ -249,7 +384,7 @@ def _measured_window(owner, row, members, placements, index, original, cycle, ta
     current = _span(original.required_source_footprint, k)
     ids = tuple(None if x is None else x.observation_id for x in bindings)
     exterior = None
-    if contact is None and not peers:
+    if contact is None and not peers and bracket is None:
         faces = tuple(item for item in terminal_stock_protections(placements[0])
                       if (cycle and item.full_width_stock_limit_px is not None
                           or item.interface_stock_limit_px is not None and item.matches_selected_inner(fit))
@@ -258,7 +393,7 @@ def _measured_window(owner, row, members, placements, index, original, cycle, ta
                                    and faces[0].applies_to_placement(p) for p in placements):
             exterior = faces[0]
     proof = MeasuredTransportPair(*ids, *edges, tuple(m.geometry_id for m in members),
-                                  cycle, current, *centers, contact, exterior, peers)
+                                  cycle, current, *centers, contact, exterior, peers, bracket)
     span = proof.balanced_span(original, target)
     if span is None or span.width >= current.width:
         return original

@@ -741,8 +741,8 @@ def _validate_fixed_size_outputs(
                 from x5crop.detection.photo_geometry.direct_composition import DirectPhotoWindow
                 from .report_validation import _read_common_proof
 
-                # The two original phase anchors have already been rejoined
-                # to every member in report replay. Check both spans exactly,
+                # Report replay already rejoined the original anchors or
+                # neighboring stock contacts. Check both spans exactly,
                 # including the cross dimension paid under the full cycle.
                 window = _read_common_proof(output, DirectPhotoWindow)
                 minimum = window.expected_dimensions(window.measured_transport.cycle_px, minimum)
