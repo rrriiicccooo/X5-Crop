@@ -164,7 +164,7 @@ def global_pairs(vertical=False, high=False):
             return SimpleNamespace(role=role, evidence=CrossEvidence.DIRECT, role_authorized=True,
                 trace_coordinates_px=(60, 310), trace_position_intervals_px=(FiniteInterval.exact(y),)*2)
         fit = SimpleNamespace(direct_pair=True, inferred_bindings=(), direct_bindings=(
-            contact(BoundaryRole.TOP, 17. if high else 12.5-extra),
+            contact(BoundaryRole.TOP, 20. if high else 12.5-extra),
             contact(BoundaryRole.BOTTOM, 186.5+extra if high else 179.)))
         return SimpleNamespace(cross_fit=fit)
 
@@ -200,6 +200,18 @@ class CommonScannerMarginTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     compose_raster_material(parent, rows, read, 20., common=common)
 
+    def test_opposite_contact_outside_the_original_window_withholds_the_trim(self):
+        common, image = global_pairs(high=True)
+        rows, parent = common.output_footprints, common.composition
+        binding = common.placements[-1].cross_fit.direct_bindings[0]
+        # The first slot's edge is 16.5. The contact plus its guard reaches 16.
+        binding.trace_position_intervals_px = (FiniteInterval.exact(20.), FiniteInterval.exact(17.))
+        plan = raster_exterior_plan(parent, rows, 20., common=common)
+        reserve = RasterExteriorRead(plan, plan.visits, 0, plan.temporary_bytes)
+        result = compose_raster_material(parent, rows, read_raster_exterior(image, reserve), 20., common=common)
+        self.assertEqual(result.windows[0], parent.windows[0])
+        self.assertEqual(result.windows[1].joint_spans_px[1], 176.)
+
     def test_opposite_background_needs_an_independent_full_contact_in_every_column(self):
         common, image = global_pairs()
         rows, parent = common.output_footprints, common.composition
@@ -232,7 +244,9 @@ class CommonScannerMarginTest(unittest.TestCase):
         reserve = RasterExteriorRead(plan, plan.visits, 0, plan.temporary_bytes)
         result = compose_raster_material(parent, rows, read_raster_exterior(image, reserve), 20., common=common)
         self.assertEqual(result.windows[0], parent.windows[0])
-        self.assertEqual(result.windows[1].joint_spans_px[1], 176.)
+        # The centre offset is -4 in doubled coordinates and the measured
+        # midline offset is -1. Only three pixels can come off the low side.
+        self.assertEqual(result.windows[1].joint_spans_px[1], 177.)
 
 
 class RasterExteriorTest(unittest.TestCase):
