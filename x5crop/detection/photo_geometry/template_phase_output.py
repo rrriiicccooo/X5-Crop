@@ -3162,10 +3162,11 @@ class CommonPhaseOutput:
                   and (compartments.width_evidence is not None or compartments.raster_measurement is not None)
                   and all(m.raster_axis_long_start_px is None for r in proof.common_outputs for m in r.members)
                   else None)
+        anchored = [] if field is None and proof.guarded_enclosing is None else None
         partition_budget = []
         counts = _contained_ordinal_witness_counts(
             proof, compartments, self.composition.windows, field=field,
-            native_ranges=ranges, partition_budget=partition_budget)
+            native_ranges=ranges, anchored_ranges=anchored, partition_budget=partition_budget)
         if counts is None:
             raise _MissingOrdinalWitness("common phase selection must contain every original aperture witness in its own ordinal")
         placements = (proof.guarded_enclosing.placements if proof.guarded_enclosing is not None else
@@ -3183,6 +3184,7 @@ class CommonPhaseOutput:
         object.__setattr__(self, '_section_limits', field.freeze() if field is not None else None)
         object.__setattr__(self, '_partition_budget', partition_budget[0] if partition_budget else 0)
         object.__setattr__(self, 'native_witness_ranges', tuple(ranges or ()))
+        object.__setattr__(self, 'anchored_witness_ranges', tuple(anchored or ()))
 
     @property
     def output_footprints(self):
@@ -3250,7 +3252,7 @@ class CommonPhaseOutput:
         return photo_group_outer_from_common_members(self.placement_id, self.placements, self.source_scan_geometry)
 
 
-def _contained_ordinal_witness_counts(proof, evidence, windows, *, field=None, native_ranges=None,
+def _contained_ordinal_witness_counts(proof, evidence, windows, *, field=None, native_ranges=None, anchored_ranges=None,
                                       partition_budget=None):
     from .native_wall_contacts import contact_replay_work, output_intervals
 
@@ -3294,6 +3296,7 @@ def _contained_ordinal_witness_counts(proof, evidence, windows, *, field=None, n
                 or evidence.connected_optical.interior_pair.evidence is None):
             return None
     check_partition_end = False
+    stripe_cells = ()
     intervals = ()
     checks = 0
     cuts = frozenset()
@@ -3518,6 +3521,7 @@ def _contained_ordinal_witness_counts(proof, evidence, windows, *, field=None, n
         cuts = frozenset(separated.cut_indices)
     elif isinstance(evidence, DividerOrdinalMeasurement) and evidence.short_end_domain is not None:
         end = evidence.short_end_domain
+        native_ranges = anchored_ranges
         size = proof.source_size_proof
         compartments = evidence.partition.compartments
         witnesses, direction = evidence.roles.original_witnesses, evidence.roles.direction
@@ -3555,6 +3559,8 @@ def _contained_ordinal_witness_counts(proof, evidence, windows, *, field=None, n
             if (proof.work_units + checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
                     or not stripe_window_contains_proof(proof, evidence, windows=windows)):
                 return None
+            native_ranges = anchored_ranges
+            stripe_cells = optical.paired_texture.confirmed
     elif isinstance(evidence, DividerOrdinalMeasurement):
         if not (evidence.guarded_aperture_ready or evidence.terminal_aperture_ready):
             return None
@@ -3621,6 +3627,14 @@ def _contained_ordinal_witness_counts(proof, evidence, windows, *, field=None, n
         counts.append(count)
     if cut_count != len(cuts):
         return None
+    if anchored_ranges and stripe_cells:
+        # The first scene stays on the unchanged terminal photo. Keep every
+        # other confirmed cell as well as the original ordinal witnesses.
+        for ray in stripe_cells:
+            i = ray.ordinal-1 if direction > 0 else len(windows)-ray.ordinal
+            if (span := anchored_ranges[i]) is not None:
+                anchored_ranges[i] = FiniteInterval(min(span.minimum, ray.cell.left-.5),
+                                                     max(span.maximum, ray.cell.right-.5))
     if field is not None:
         field.remaining = MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS - proof.work_units - ordinal_work - budget_work
     if check_partition_end and partition_budget is not None:

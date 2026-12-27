@@ -14,6 +14,9 @@ import numpy as np
 from ...domain import Box, FiniteInterval
 from ...geometry.convex import clip_convex_polygon_to_bounds
 from .model import BoundaryAxis, BoundaryRole, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
+from .native_anchored_margin import (
+    AnchoredMarginPlan, anchored_limits, anchored_margin_plan, read_anchored_margins,
+)
 from .output_model import CommonOutputFootprint, OutputBoundaryUse, fixed_output_coverage, measured_output_coverage
 
 
@@ -77,7 +80,7 @@ class RasterExteriorPlan:
 
 @dataclass(frozen=True, slots=True)
 class RasterExteriorRead:
-    plan: RasterExteriorPlan
+    plan: RasterExteriorPlan | AnchoredMarginPlan
     available_visits: int
     live_bytes: int
     maximum_bytes: int
@@ -91,11 +94,17 @@ class RasterExteriorRead:
         return self.live_bytes + self.plan.temporary_bytes
 
     def __post_init__(self):
-        if (not isinstance(self.plan, RasterExteriorPlan) or not isinstance(self.profiles_hex, str)
+        if (not isinstance(self.plan, (RasterExteriorPlan, AnchoredMarginPlan)) or not isinstance(self.profiles_hex, str)
                 or not isinstance(self.rail_runs_hex, str)
                 or any(type(v) is not int or v < 0 for v in (self.live_bytes, self.maximum_bytes, self.available_visits))
-                or self.plan.visits > self.available_visits or self.peak_bytes > self.maximum_bytes
-                or (self.exterior_rgb is None) != (self.high is None)
+                or self.plan.visits > self.available_visits or self.peak_bytes > self.maximum_bytes):
+            raise ValueError("invalid scanner exterior work reserve")
+        if isinstance(self.plan, AnchoredMarginPlan):
+            if self.exterior_rgb is not None or self.high is not None or self.rail_runs_hex:
+                raise ValueError("local scanner margins cannot use a whole-strip profile")
+            self.plan.validate(self.profiles_hex)
+            return
+        if ((self.exterior_rgb is None) != (self.high is None)
                 or self.high is not None and self.plan.padding_high not in (None, self.high)
                 or len(self.profiles_hex) != (0 if self.high is None else self.plan.length * 2 * _PROFILE.itemsize)
                 or len(self.rail_runs_hex) != (16*self.plan.length if self.high is not None and self.plan.rail_depth else 0)
@@ -229,6 +238,8 @@ def raster_exterior_plan(composition, rows, scale, *, phase=None, common=None):
     if (composition is None or not composition.supported or len(rows) < 2
             or len(rows) != len(composition.windows)):
         return None
+    if common is None and getattr(phase, "anchored_witness_ranges", ()):
+        return anchored_margin_plan(phase, composition, rows, scale)
     if common is not None or phase is not None and phase.native_witness_ranges:
         return _padding_plan(phase, composition, rows, scale, common)
     head = composition.windows[0]
@@ -278,12 +289,16 @@ def _rail_runs(source, plan, color):
 
 def read_raster_exterior(rgb, reserve):
     """One bounded original read. The first departure always ends a prefix."""
-    if reserve.high is not None:
+    if reserve.high is not None or reserve.profiles_hex:
         raise ValueError("scanner exterior must start with an unused work reserve")
     plan = reserve.plan
     source = rgb if plan.width_axis == BoundaryAxis.X else rgb.transpose(1, 0, 2)
     if source.shape != (plan.height, plan.length, 3) or source.dtype != np.uint16:
         raise ValueError("raster exterior requires native RGB and its registered extent")
+    if isinstance(plan, AnchoredMarginPlan):
+        if not rgb.flags.c_contiguous:
+            return reserve
+        return replace(reserve, profiles_hex=read_anchored_margins(source, plan))
     color = source[0, 0]
     gap = plan.gap
     if (int(color.min()) < 65535-NATIVE_CODE or not np.all(source[:, :gap] == color)
@@ -411,13 +426,13 @@ def _trim_depths(composition, read):
         yield i, limit
 
 
-def _remove_padding(w, row, plan, limit, witnesses):
+def _remove_padding(w, row, plan, limit, witnesses, padding_high):
     """Leave every original obligation and the opposite window edge intact."""
     k = int(plan.width_axis == BoundaryAxis.Y)
     low, high = _range(w.required_source_footprint, 1-k)
     a, b = _range(w.mandatory_source_footprint, 1-k)
     a, b = min(a, witnesses.minimum), max(b, witnesses.maximum)
-    if plan.padding_high:
+    if padding_high:
         slack = min(high-b, high-(plan.height-.5-limit))
     else:
         slack = min(a-low, limit-.5-low)
@@ -427,8 +442,8 @@ def _remove_padding(w, row, plan, limit, witnesses):
     trim = math.floor(min(slack, high-low-physical))
     if trim <= 0:
         return w
-    edge = high if plan.padding_high else low
-    replacement = high-trim if plan.padding_high else low+trim
+    edge = high if padding_high else low
+    replacement = high-trim if padding_high else low+trim
     requested = tuple(tuple(replacement if j != k and x == edge else x for j, x in enumerate(p))
                       for p in w.required_source_footprint)
     start, end = _range(requested, 1-k)
@@ -450,13 +465,17 @@ def compose_raster_material(original, rows, read, scale, *, phase=None, common=N
         raise ValueError("scanner exterior does not describe all original members and probes")
     k = int(plan.width_axis == BoundaryAxis.Y)
     windows = list(original.windows)
+    if isinstance(plan, AnchoredMarginPlan):
+        for i, high, cut in anchored_limits(original, plan, read.profiles_hex):
+            windows[i] = _remove_padding(windows[i], rows[i], plan, cut, phase.anchored_witness_ranges[i], high)
+        return original.from_windows(original.inferred_cycle_px, tuple(windows))
     for i, cut in _trim_depths(original, read):
         w, row = windows[i], rows[i]
         if plan.padding_high is not None:
             witnesses = (phase.native_witness_ranges[i] if common is None
                          else _global_witnesses(common, row, plan, i))
             if witnesses is not None:
-                windows[i] = _remove_padding(w, row, plan, cut, witnesses)
+                windows[i] = _remove_padding(w, row, plan, cut, witnesses, plan.padding_high)
             continue
         if plan.height-cut < w.fixed_size.frame_height_px:
             continue
@@ -517,10 +536,10 @@ def raster_exterior_reserve(plan, lane, qualification, frame, complete_peak, *, 
     if common is not None:
         from .template_global_common_size import global_common_retained_byte_bound
 
-        if frame is not None or complete_peak or not plan.common_trace_count:
+        if frame is not None or complete_peak or not isinstance(plan, RasterExteriorPlan) or not plan.common_trace_count:
             return None
         live += global_common_retained_byte_bound(common)
-    elif plan.common_trace_count:
+    elif isinstance(plan, RasterExteriorPlan) and plan.common_trace_count:
         return None
     live = max(live, complete_peak)
     if plan.visits > visits or live + plan.temporary_bytes > limits.max_peak_temporary_bytes:

@@ -857,6 +857,10 @@ When bright scanner background shows on both sides, X5 Crop also checks for cont
 from inside the film outward. If several photo heights fit the scan, it protects the area required by
 each one. It trims only confirmed excess background on the wider side, keeping even isolated color
 changes and the transition next to them. The opposite edge and other photos can stay in place.
+If the strip runs at an angle across the scan, the photos can shift from one side to the other.
+Where the film edges are clear at both gaps around a photo, X5 Crop checks both edges column by
+column. It removes only excess background on the wider side that it can trace to both gaps.
+If a column fails this check, the photo keeps its original margins.
 
 When some photos need extra room because their positions depend on film spacing, the program can
 still trim other photos whose two ends it can measure directly. If only one side of a gap is clear,

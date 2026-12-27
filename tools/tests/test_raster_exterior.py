@@ -80,6 +80,125 @@ def two_rails(vertical=False, high=False, direction=1):
     return phase, np.ascontiguousarray(image), RasterExteriorRead(read, read.visits, 0, read.temporary_bytes)
 
 
+def bracketed_rails(vertical=False, high=False, direction=1):
+    from x5crop.detection.photo_geometry.native_contact_separator_model import NativeContactExteriorAnchor
+
+    base, pixels, _ = two_rails(vertical, high, direction)
+    axis = int(vertical)
+    template = base.composition.windows[0]
+    prior = base.output_footprints[0]
+
+    def move(polygon, start):
+        return tuple(tuple(v if j != axis else start+v-polygon[0][axis]
+                           for j, v in enumerate(pt)) for pt in polygon)
+
+    windows, rows = [], []
+    for i, start in enumerate((0., 98., 202., 299.)[::direction], 1):
+        requested = move(template.required_source_footprint, start)
+        mandatory = move(template.mandatory_source_footprint, start)
+        row = SimpleNamespace(**{**vars(prior), 'geometry_id': f'slot:{i}',
+            'mandatory_source_footprint': mandatory, 'requested_source_footprint': requested})
+        row.members = (SimpleNamespace(**vars(row)),)
+        budget = fixed_output_coverage(row)
+        guard = WindowGuard(FiniteInterval(start+5., start+95.))
+        windows.append(replace(template, geometry_id=row.geometry_id, lane_ordinal=i, guard=guard,
+            mandatory_source_footprint=mandatory, requested_source_footprint=requested,
+            required_source_footprint=requested, coverage=budget, member_budgets=(budget,)))
+        rows.append(row)
+    layout = SourceComposition.from_windows(0., tuple(windows))
+    anchors = tuple(NativeContactExteriorAnchor(x, (65500, 65511, 65535), (15, 14) if high else (14, 15))
+                    for x in (94, 200, 306))
+    parts = tuple(SimpleNamespace(source_normal_extent_px=FiniteInterval(a, b))
+                  for a, b in ((2, 90), (102, 195), (205, 297), (310, 396)))
+    evidence = SimpleNamespace(width_axis=template.width_axis, direction=direction, lane_id='lane:0',
+        source_shape=(400, 200), partition=SimpleNamespace(compartments=parts, unassigned=()),
+        connected_optical=SimpleNamespace(exact_exterior_anchors=anchors))
+    ranges = (base.native_witness_ranges[1], *base.native_witness_ranges, base.native_witness_ranges[1])
+    selection = SimpleNamespace(composition=layout, delivery_composition=layout, compartments=evidence,
+        output_footprints=tuple(rows), native_witness_ranges=(), anchored_witness_ranges=ranges[::direction])
+    plan = raster_exterior_plan(layout, rows, 20., phase=selection)
+    return selection, pixels, RasterExteriorRead(plan, plan.visits, 0, plan.temporary_bytes)
+
+
+class AnchoredMarginTest(unittest.TestCase):
+    @staticmethod
+    def deliver(phase, read):
+        return compose_raster_material(phase.composition, phase.output_footprints, read, 20., phase=phase)
+
+    def test_per_slot_with_witness_veto_in_both_directions_and_axes(self):
+        for vertical in (False, True):
+            for high in (False, True):
+                for direction in (1, -1):
+                    phase, pixels, reserve = bracketed_rails(vertical, high, direction)
+                    plan = self.deliver(phase, read_raster_exterior(pixels, reserve))
+                    self.assertTrue(plan.supported)
+                    source = phase.composition.windows[::direction]
+                    for i, (w, trim) in enumerate(zip(plan.windows[::direction], (0, 6, 9, 0), strict=True)):
+                        self.assertEqual(w.joint_spans_px, (100., 180.-trim))
+                        self.assertEqual(w.mandatory_source_footprint, source[i].mandatory_source_footprint)
+                        self.assertEqual(w.guard, source[i].guard)
+                        if trim:
+                            self.assertEqual(w.raster_source_footprint, w.mandatory_source_footprint)
+                            j = int(not vertical)
+                            edge = min if high else max
+                            self.assertEqual(edge(p[j] for p in w.required_source_footprint),
+                                             edge(p[j] for p in source[i].required_source_footprint))
+                        else:
+                            self.assertEqual(w, source[i])
+
+    def test_disconnected_exterior_opposite_hole_or_failed_contact_blocks_only_its_slot(self):
+        for change in ('outside', 'inside', 'anchor', 'unsigned', 'jump', 'corner'):
+            phase, pixels, reserve = bracketed_rails()
+            if change == 'outside':
+                pixels[2, 130, 1] -= 1
+            elif change == 'inside':
+                pixels[179, 130] = pixels[0, 0]
+            elif change == 'anchor':
+                pixels[13, 94] = 500
+            elif change == 'unsigned':
+                pixels[15:21, 130] = pixels[0, 0]
+            elif change == 'jump':
+                pixels[7:14, 130] = 500
+            else:
+                pixels[2, reserve.plan.probes[0].first, 1] -= 1
+            result = self.deliver(phase, read_raster_exterior(pixels, reserve))
+            self.assertEqual(result.windows[1], phase.composition.windows[1], change)
+            self.assertEqual(result.windows[2].joint_spans_px, (100., 171.), change)
+
+    def test_first_change_and_opposite_contact_each_bound_the_cut(self):
+        for change, trim in (('first', 4), ('far', 7)):
+            phase, pixels, reserve = bracketed_rails()
+            if change == 'first':
+                pixels[8:14, 239] = 500
+                pixels[12:14, 238:241] = 500
+            else:
+                pixels[181:185, 239] = pixels[0, 0]
+            result = self.deliver(phase, read_raster_exterior(pixels, reserve))
+            self.assertEqual(result.windows[2].joint_spans_px, (100., 180.-trim), change)
+
+    def test_cannot_reuse_other_anchors_or_ignore_unassigned_pixels_or_budget(self):
+        phase, pixels, reserve = bracketed_rails()
+        read = read_raster_exterior(pixels, reserve)
+        with self.assertRaises(ValueError):
+            replace(reserve, available_visits=reserve.available_visits-1)
+        with self.assertRaises(ValueError):
+            replace(reserve, maximum_bytes=reserve.maximum_bytes-1)
+        with self.assertRaises(ValueError):
+            replace(read, profiles_hex=read.profiles_hex[:-2])
+        with self.assertRaises(ValueError):
+            read_raster_exterior(pixels, read)
+        optics = phase.compartments.connected_optical
+        original = optics.exact_exterior_anchors
+        optics.exact_exterior_anchors = (replace(original[0], trace_px=93), *original[1:])
+        with self.assertRaises(ValueError):
+            self.deliver(phase, read)
+        optics.exact_exterior_anchors = original[::-1]
+        self.assertIsNone(raster_exterior_plan(phase.composition, phase.output_footprints, 20., phase=phase))
+        optics.exact_exterior_anchors = original
+        phase.compartments.partition.unassigned = (1,)
+        self.assertIsNone(raster_exterior_plan(phase.composition, phase.output_footprints, 20., phase=phase))
+
+
 class ScannerMarginTest(unittest.TestCase):
     def test_separate_the_first_colour_change_from_the_continuous_film_edge(self):
         for change in ("fringe", "disconnected", "partial", "unbounded", "jump"):
