@@ -49,7 +49,9 @@ If the edges vary or only part of the film shows at an end, it checks both edges
 and keeps the transition at the first color change.
 To reduce uneven borders, it checks the photo size against other frames and follows slanted gaps
 at several points. A photo with two clear edges can have less extra space for variations in film
-advance even if other photos have estimated positions. For a photo with an estimated position,
+advance even if other photos have estimated positions. When only one end is clear, X5 Crop can
+check the width against several complete photos and trim both ends equally while keeping the
+widest possible frame. For a photo with an estimated position,
 two complete neighbors and clear gaps on both sides can also help identify excess space.
 Where several edges appear near a gap, the program checks colors on both sides to identify which
 edges belong to each photo. It keeps any area that could belong to the photo.

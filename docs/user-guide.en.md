@@ -860,7 +860,12 @@ still trim other photos whose two ends it can measure directly. If only one side
 it can follow the gap to check color and brightness changes on the other side. X5 Crop uses the photo
 size measured across the strip to check whether both ends point to the same oversized margin.
 It trims only the excess on that side and leaves the opposite edge in place. If an estimated edge
-lacks consistent support along the gap, the original margin stays in place.
+lacks consistent support along the gap, X5 Crop keeps the crop centered at its original position.
+
+When only one end is clear, X5 Crop can check the width against at least two complete photos on
+the strip. It keeps the widest possible frame, including tilted corners and the transition at each
+end. If extra space remains on both ends, it can trim an equal number of pixels from each.
+A possible image edge in the area to be removed on the estimated side keeps the original crop in place.
 
 For a slanted gap, X5 Crop checks the edge at several points along its length. If only one end is
 unclear, it can check nearby color, brightness, and texture. A consistent edge can reduce the extra

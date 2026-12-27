@@ -14,7 +14,7 @@ from x5crop.detection.photo_geometry.inferred_contact import (
 )
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.measured_transport import (
-    MeasuredTransportPair, _bracketed_edges, _guarded_window, measured_transport_windows,
+    MeasuredTransportPair, _anchored_reserve, _bracketed_edges, _guarded_window, measured_transport_windows,
 )
 from x5crop.detection.photo_geometry.measurement_model import BroadMaterialTraceObservation, MaterialBackgroundSide
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, PositionSource
@@ -371,3 +371,76 @@ class InferredContactTest(unittest.TestCase):
             bindings = fit.role_bindings
             fit.role_bindings = bindings[:-1] + (replace(bindings[-1], evidence_group_id=bindings[0].evidence_group_id),)
             self.assertIsNone(measure(common, samples))
+
+    def test_single_anchor_keeps_whole_aperture_and_all_members_without_locating_the_missing_edge(self):
+        from x5crop.detection.photo_geometry.template_placement import _shift_sequence_line_evidence
+
+        for direction in (1, -1):
+            for missing in (0, 1):
+                common, _ = self.bracket_scene(direction)
+                fit = common.sequence_fit
+                width = fit.frame_width_inference
+                fit.template.frame_width_px = Span(98.5, 101.5)
+                fit.pitch_fit = NS(frame_width_px=width.width_px)
+                sign = direction if missing else -direction
+                a = anchor(140. if sign > 0 else 240.)
+                fit.role_bindings = (*fit.role_bindings[:2], *((a, None) if missing else (None, a)),
+                                     *fit.role_bindings[4:])
+                fit.bound_observation_ids = tuple(b.observation_id for b in fit.role_bindings if b)
+                width.observation_ids = fit.bound_observation_ids
+                width.inferred_role_indices = (2+missing,)
+                width.validation_only_role_indices = ()
+                frame = common.placements[0].frames[1]
+                direct, indirect = (frame.start, frame.end) if missing else (frame.end, frame.start)
+                direct.position_source = PositionSource.OBSERVED_TRANSITION
+                direct.position_observation_ids = (a.observation_id,)
+                direct.line_evidence = a.line_evidence
+                indirect.position_observation_ids = fit.bound_observation_ids
+                indirect.line_evidence = _shift_sequence_line_evidence(a.line_evidence, width.width_px, sign)
+                indirect.full_position_interval_px = Span(238., 242.) if sign > 0 else Span(138., 142.)
+                row = replace(photo(2, 140., 100., 50.), sequence_direction=direction)
+                common.output_footprints[1].members[0].geometry_id = row.geometry_id
+                original, = compose_source((row,), cycle=110.).windows
+                target = row.fixed_size.raster_target(400)
+
+                def measure(samples=()):
+                    return _anchored_reserve(common, common.placements, 1, missing, a, a.full_position_interval_px,
+                                             original, 110., 10., lambda *args: samples, target[0])
+
+                proof = measure()
+                self.assertEqual(proof.width_px, Span(98., 102.))
+                span = proof.balanced_span(original, target[0])
+                self.assertEqual(span, Span(136., 244.))
+                vertical = replace(original, width_axis=BoundaryAxis.Y,
+                                   mandatory_source_footprint=tuple((y, x) for x, y in original.mandatory_source_footprint))
+                self.assertEqual(proof.balanced_span(vertical, target[0]), span)
+                protected = replace(original, mandatory_source_footprint=rectangle(135.5, 50., 105., 50.))
+                self.assertIsNone(proof.balanced_span(protected, target[0]))
+                requested = tuple((x+1 if x < 190. else x-1, y) for x, y in original.required_source_footprint)
+                trial = replace(original, measured_transport=proof, joint_spans_px=(108., original.joint_spans_px[1]),
+                                requested_source_footprint=requested, required_source_footprint=requested)
+                self.assertTrue(proof.covers(trial, 110.))
+                self.assertEqual(trial.expected_dimensions(110., target), trial.joint_spans_px)
+                self.assertFalse(replace(proof, peer_ordinals=(1, 2)).covers(trial, 110.))
+                self.assertFalse(replace(proof, member_ids=()).covers(trial, 110.))
+                self.assertFalse(replace(proof, peer_ids=proof.peer_ids[:2]*2).covers(trial, 110.))
+                self.assertIsNone(replace(proof, width_px=Span(97., 103.)).balanced_span(original, target[0]))
+                # The centre is inside the kept area. Its interval reaches the transition guard.
+                signal = self.sample(241.4 if sign > 0 else 137.4, 60, -sign)
+                self.assertIsNone(measure((signal,)))
+                # A peak centred outside the old window can touch its outermost pixel.
+                fringe = self.sample(245.9 if sign > 0 else 132.9, 60, -sign)
+                self.assertIsNone(measure((fringe,)))
+                self.assertEqual(measure((self.sample(250. if sign > 0 else 130., 60, -sign),)), proof)
+                self.assertEqual(measure((self.sample(200., 60, -sign),)), proof)
+                width.validation_only_role_indices = width.inferred_role_indices
+                self.assertIsNone(measure())
+                width.validation_only_role_indices = ()
+                common.frame_member_indices = ((0,), (0,), (0,))
+                self.assertIsNone(measure())
+                common.frame_member_indices = ()
+                common.output_footprints[2].members[0].envelope.global_lattice_constraint_ids = ("other",)
+                self.assertIsNone(measure())
+                common.output_footprints[2].members[0].envelope.global_lattice_constraint_ids = ("shared",)
+                indirect.line_evidence = a.line_evidence
+                self.assertIsNone(measure())
