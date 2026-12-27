@@ -224,7 +224,7 @@ def measure_closing_field(source, shape, query, template, gap, walls, fields, st
     temporary = 65536+64*SPEC.maximum_streaming_block_pixels+32*max(areas)+256*(length+normal)
     if not work.reserve(Stage.STOCK_CONNECTED_PREFIX, visits, keep+temporary, retain=keep):
         return ClosingFieldRead(width)
-    borders, limits, profiles = [], [], []
+    borders, limits, profiles, ends = [], [], [], []
     for i, (n, offset, depth) in enumerate(zip(sizes, offsets, depths, strict=True)):
         field = None if source is None else source.transpose(1, 0, 2) if i < 2 else source
         if field is not None and i % 2:
@@ -236,6 +236,8 @@ def measure_closing_field(source, shape, query, template, gap, walls, fields, st
         limits.append(int(first.min()))
         if i >= 2:
             profiles.append(first)
+        else:
+            ends.append(first)
         a, b = ((query.trace_positions_px[0], query.trace_positions_px[-1]+1) if i < 2 else
                 (limits[0]+2*broad, length-limits[1]-2*broad))
         if limits[-1] < max(g+1, offset) or not 0 <= a < b <= n:
@@ -272,5 +274,5 @@ def measure_closing_field(source, shape, query, template, gap, walls, fields, st
         rim.observation_ids, rim.measured_height_px, width.evidence, advance, gap.shared, local//2,
         tuple(constraints), cuts)
     sections = scan_sections(work, template, shape, tuple(x for x, _ in bounds), profiles, g,
-                             joined=(advance.slot, advance.slot+1), depths=depths[2:])
+                             joined=(advance.slot, advance.slot+1), depths=depths[2:], ends=ends, reach=reach)
     return ClosingFieldRead(width, tuple(borders), protection, sections)

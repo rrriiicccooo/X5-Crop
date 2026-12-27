@@ -847,6 +847,9 @@ If the film edges vary along the strip, the program checks the scanner backgroun
 each photo, column by column. It keeps the earliest color change and its transition, even if only one
 column shows it. When the measured image edges, tilt and local film edges agree on which margin is
 wider, it can trim more from that side. Otherwise it trims only equal amounts of confirmed background.
+If only part of the film shows at an end, X5 Crop can check the extent of that part from a second
+direction. It keeps the transition and compares the margins where both edges are continuously
+visible. A conflicting reading on even one side can prevent an uneven trim.
 When bright scanner background shows on both sides, X5 Crop also checks for continuous edges
 from inside the film outward. If several photo heights fit the scan, it protects the area required by
 each one. It trims only confirmed excess background on the wider side, keeping even isolated color

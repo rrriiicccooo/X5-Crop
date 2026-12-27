@@ -42,7 +42,39 @@ def section_storage(length, n):
     return 65536 + 64*length + 4096*n
 
 
-def scan_sections(work, template, shape, spans, profiles, gap, *, joined=(), depths=None):
+def _terminal_centers(top, bottom, depths, normal, gap, template, end, reach):
+    """Use the orthogonal scan to distinguish a partial tip from a lost rail."""
+    if len(end) != normal or template.frame_height_px is None:
+        return None
+    paired = (top < depths[0]) & (bottom < depths[1])
+    cut = int(paired.argmax())
+    if (not 0 < cut <= reach-gap or not paired[cut:].all()
+            or len(top)-cut < template.frame_width_px.minimum+2*gap):
+        return None
+    # Every non-background pixel before cut lies on one of these rows.
+    # Include isolated departures and both transition errors. If a complete
+    # rail pair could fit in the union, keep the original direction veto.
+    rows = end < cut
+    a, b = (int(rows.argmax()), int(rows[::-1].argmax())) if rows.any() else (normal, normal)
+    if (normal-a-b+2*gap >= template.frame_height_px.minimum
+            or min(a, depths[0]) != top[:cut].min() or min(b, depths[1]) != bottom[:cut].min()):
+        return None
+    sums = normal-1+top[cut:].astype('int64')-bottom[cut:]
+    low, high = int(sums.min()), int(sums.max())
+    # A single measured side still votes against a move. A depth that
+    # ran out bounds its missing counterpart but never locates it.
+    if a < depths[0]:
+        measured = top[:cut]
+        point = int(measured[measured < depths[0]].max())
+        low, high = 0, max(high, normal-1+point-depths[1])
+    if b < depths[1]:
+        measured = bottom[:cut]
+        point = int(measured[measured < depths[1]].max())
+        low, high = min(low, normal-1+depths[0]-point), 2*(normal-1)
+    return FiniteInterval(low-2*gap, high+2*gap)
+
+
+def scan_sections(work, template, shape, spans, profiles, gap, *, joined=(), depths=None, ends=(), reach=0):
     """No new pixel reads. Keep the shallowest departure even at an isolated defect."""
     length, normal = shape
     n = len(spans)
@@ -66,7 +98,7 @@ def scan_sections(work, template, shape, spans, profiles, gap, *, joined=(), dep
         for i in joined:
             columns[i] = left, right
     result = []
-    for first, past in columns:
+    for i, (first, past) in enumerate(columns):
         if first >= past:
             return ()
         a, b = (int(p[first:past].min()) for p in profiles)
@@ -78,5 +110,11 @@ def scan_sections(work, template, shape, spans, profiles, gap, *, joined=(), dep
             # column. A depth-limited prefix cannot locate the film centre.
             sums = normal-1+profiles[0][first:past].astype('int64')-profiles[1][first:past]
             centers = FiniteInterval(int(sums.min())-2*gap, int(sums.max())+2*gap)
+        elif (depths is not None and len(ends) == 2 and normal <= length and i not in joined
+              and ((i == 0 and first == 0 and past < length) or (i == n-1 and first > 0 and past == length))):
+            step = 1 if i == 0 else -1
+            top, bottom = (p[first:past][::step] for p in profiles)
+            end = ends[0] if i == 0 else ends[1]
+            centers = _terminal_centers(top, bottom, depths, normal, gap, template, end, reach)
         result.append(ScanSection(first, past, guard, FiniteInterval(a-.5-gap, normal-.5-b+gap), centers))
     return tuple(result)

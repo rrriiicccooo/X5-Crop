@@ -49,6 +49,47 @@ class ScannerSectionTest(unittest.TestCase):
                          (Span(2.5, 56.), Span(4., 60.5)))
         self.assertEqual(_peak_limits(sections, ranges, {(80, Span(1., 85.))}), (Span(1., 85.),)*2)
 
+    def test_orthogonal_tip_never_changes_material_and_an_unpaired_contact_can_only_veto(self):
+        work = Row(remaining_visits=10**8, remaining_bytes=10**8, reserve=lambda *a, **k: True)
+        template = Row(frame_width_px=Span(80., 100.), frame_height_px=Span(120., 170.))
+        ink = np.zeros((500, 200), dtype=bool)
+        ink[20:480, 30:185] = True
+        ink[17:20, 90:181] = True
+
+        def measure(field, *, orthogonal=True, reach=40, joined=()):
+            def prefix(p):
+                return np.where(p.any(axis=1), p.argmax(axis=1), 40)
+            profiles = prefix(field[:, :40]), prefix(field[:, ::-1][:, :40])
+            ends = (prefix(field[:40].T), prefix(field[::-1][:40].T)) if orthogonal else ()
+            return scan_sections(work, template, field.shape, (Span(17., 108.), Span(392., 483.)),
+                                 profiles, 2, depths=(40, 40), ends=ends, reach=reach, joined=joined)
+
+        original = measure(ink, orthogonal=False)[0]
+        self.assertIsNone(original.scanner_center_sum)
+        first, last = measure(ink)
+        self.assertEqual(first.material, original.material)
+        self.assertEqual(first.scanner_center_sum, Span(210., 402.))
+        self.assertEqual(last.scanner_center_sum, Span(210., 218.))
+        self.assertEqual(measure(ink[::-1])[1].scanner_center_sum, first.scanner_center_sum)
+        self.assertEqual(measure(ink[:, ::-1])[0].scanner_center_sum, Span(-4., 188.))
+        self.assertIsNone(measure(ink, reach=21)[0].scanner_center_sum)
+        self.assertIsNone(measure(ink, joined=(0, 1))[0].scanner_center_sum)
+        # A single upper contact can veto the interior's positive bias.
+        contrary = ink.copy()
+        contrary[17:20] = False
+        contrary[16, 39] = True
+        veto = measure(contrary)[0].scanner_center_sum
+        self.assertEqual(veto, Span(-4., 218.))
+        self.assertEqual(_reductions(Span(0., 199.), Span(25., 194.), 160., (veto,)), (5, 5))
+        # Even an isolated departure outside the side scans counts. At
+        # equality the union could contain a complete frame height.
+        contrary = ink.copy()
+        contrary[16, 65] = True
+        self.assertIsNone(measure(contrary)[0].scanner_center_sum)
+        # A missing rail inside the measured image is never a tip.
+        ink[55, :40] = False
+        self.assertIsNone(measure(ink)[0].scanner_center_sum)
+
     def test_only_unanimous_bias_can_change_the_center(self):
         current = Span(0., 100.)
         protected = Span(18., 96.)
