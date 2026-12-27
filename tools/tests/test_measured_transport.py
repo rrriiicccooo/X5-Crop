@@ -150,7 +150,10 @@ class MeasuredTransportTest(unittest.TestCase):
                     row = replace(photo(1, low, 106., 50.), sequence_direction=direction)
                     original, = compose_source((row,), cycle=cycle).windows
                     target = row.fixed_size.raster_target(400)
-                    member = replace(row, envelope=replace(row.envelope,
+                    requested = fixed_output_rectangle(row.fixed_size, row.width_axis,
+                        row.mandatory_source_footprint, row.source_extent, preferred_center=(70., 75.))
+                    member = replace(row, requested_source_footprint=requested, required_source_footprint=requested,
+                        envelope=replace(row.envelope,
                         feasible_source_footprint=rectangle(19., 50., 102., 50.),
                         canonical_source_footprint=rectangle(20., 50., 100., 50.)))
                     ids = ObservationId("left"), ObservationId("right")
