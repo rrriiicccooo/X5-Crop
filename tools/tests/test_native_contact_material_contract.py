@@ -38,6 +38,7 @@ from x5crop.detection.photo_geometry.native_terminal_stock_faces import (
     _exterior_trace_ranges,
     _full_width_stock_limit,
     _read_terminal_stock_contact,
+    _scanner_guard,
     choose_terminal_stock_donor,
     clipped_terminal_exterior_confirmed,
     clipped_terminal_exterior_palette,
@@ -285,6 +286,35 @@ class TerminalStockExteriorTest(unittest.TestCase):
                 read.measured_front = (palette, 50.5)
                 attempt.original_clipped_exterior_rgb_hex = "00"
                 self.assertIsNone(_full_width_stock_limit(attempt, FiniteInterval(39., 60.), hull))
+
+    def test_exterior_clearance_requires_every_inner_ray_to_be_separate(self):
+        for increasing in (True, False):
+            sign = 1 if increasing else -1
+            ray = SimpleNamespace(position_px=FiniteInterval.exact(50.5-sign*6))
+            other = SimpleNamespace(position_px=FiniteInterval.exact(50.5-sign*8))
+            plan = SimpleNamespace(increasing=increasing, short_kernel=4,
+                                   inner_face=SimpleNamespace(rays=(ray, other)))
+            read = SimpleNamespace(measured_front=((65535, 65535, 65535), 50.5))
+            attempt = SimpleNamespace(plan=plan, full_exterior=read)
+            limit = 50.5+sign*10
+            guard = _scanner_guard(attempt, limit)
+            self.assertEqual(guard, 4)
+            stock = TerminalStockProtection("source", "lane", "query", BoundaryAxis.X, sign, BoundaryRole.END,
+                ObservationId("stock"), ObservationId("inner"), ObservationId("outer"), FiniteInterval(20., 80.),
+                terminal_exterior_px=50.5, full_width_stock_limit_px=limit, scanner_guard_px=guard)
+            self.assertEqual(stock.scanner_limit_px, 50.5+sign*4)
+            self.assertEqual(stock.output_normal_px, replace(stock, scanner_guard_px=None).output_normal_px)
+            for value in (0, True, 10, 12):
+                with self.assertRaisesRegex(ValueError, "scanner clearance"):
+                    replace(stock, scanner_guard_px=value)
+            with self.assertRaisesRegex(ValueError, "scanner clearance"):
+                replace(stock, full_width_stock_limit_px=None)
+            self.assertIsNone(_scanner_guard(attempt, None))
+            self.assertIsNone(_scanner_guard(attempt, 50.5+sign*4))
+            other.position_px = FiniteInterval.exact(50.5-sign*4)
+            self.assertIsNone(_scanner_guard(attempt, limit))
+            plan.inner_face.rays = ()
+            self.assertIsNone(_scanner_guard(attempt, limit))
 
     def test_verified_scanner_end_does_not_authorize_a_statistical_cross_projection(self):
         stock = TerminalStockProtection("source", "lane", "query", BoundaryAxis.X, 1, BoundaryRole.END,

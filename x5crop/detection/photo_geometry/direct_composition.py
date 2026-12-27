@@ -79,6 +79,8 @@ class DirectPhotoWindow:
         """Reconstruct local limits without trusting the requested size or centre."""
         requirement = (self.mandatory_source_footprint if self.guard == WindowGuard()
                        else self.guard.include_visible(self))
+        if self.measured_transport is not None and self.field_source_footprint is not None:
+            requirement = self.field_source_footprint
         w, h = visible_spans(requirement, self.source_extent, self.width_axis,
                              basis=self.veto_position_basis)
         dimensions = self.fixed_size.composition_dimensions(max(cycle, w), h, target)

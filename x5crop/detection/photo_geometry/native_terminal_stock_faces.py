@@ -182,6 +182,25 @@ def _full_width_stock_limit(attempt, rays, hull):
     return limit if limit > hull.minimum else None
 
 
+def _scanner_guard(attempt, limit):
+    """The registered outer peak can include scanner pixels beyond the last actual transition."""
+    if limit is None:
+        return None
+    plan = attempt.plan
+    _, front = attempt.full_exterior.measured_front
+    gap = plan.short_kernel
+    if abs(limit-front) <= gap or not plan.inner_face.rays:
+        return None
+    # Every complete inner observation must remain on the photo side.
+    # A recovered sample, partial exterior or a missing physical domain
+    # cannot have supplied the full-width limit in the first place.
+    for ray in plan.inner_face.rays:
+        v = ray.position_px
+        if (v.maximum+gap >= front if plan.increasing else v.minimum-gap <= front):
+            return None
+    return gap
+
+
 def terminal_stock_output_protections(stage, sequence_edges):
     if stage is None:
         return ()
@@ -213,10 +232,12 @@ def terminal_stock_output_protections(stage, sequence_edges):
             if region is None:
                 continue
             conflict = TerminalFaceConflict(plan.recovery.original_edge_id,plan.recovery.original_region,region)
+        limit = _full_width_stock_limit(attempt, rays, hull)
         guards.append(TerminalStockProtection(plan.source_id, plan.lane_id, plan.query_id, plan.width_axis,
             plan.direction, plan.role, plan.outer_material_id, plan.inner_face.observation_id,
             plan.outer_face.observation_id, hull, terminal_exterior_px=None if confirmed is None else confirmed[1],
-            incompatible_inner=conflict, full_width_stock_limit_px=_full_width_stock_limit(attempt, rays, hull)))
+            incompatible_inner=conflict, full_width_stock_limit_px=limit,
+            scanner_guard_px=_scanner_guard(attempt, limit)))
     return tuple(guards)
 
 

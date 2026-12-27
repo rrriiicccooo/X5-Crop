@@ -18,7 +18,9 @@ from .inferred_contact import (
 )
 from .model import BoundaryAxis, BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, PositionSource
 from .native_terminal_stock_protection import TerminalStockProtection, terminal_stock_protections
-from .output_model import SequenceProjectionConstraintBasis, fixed_output_coverage, visible_mandatory_footprint
+from .output_model import (
+    SequenceProjectionConstraintBasis, fixed_output_coverage, measured_output_coverage, visible_mandatory_footprint,
+)
 from .template_model import SeparatorRelation, SequenceBindingUse, SourceFrameWidthAuthorityBasis
 from .template_photo_support import full_line_projection, native_sequence_projection
 
@@ -42,7 +44,8 @@ class MeasuredTransportPair:
 
     def protected_span(self, window):
         k = int(window.width_axis == BoundaryAxis.Y)
-        polygon = visible_mandatory_footprint(window.mandatory_source_footprint, window.source_extent)
+        polygon = visible_mandatory_footprint(window.field_source_footprint or window.mandatory_source_footprint,
+                                              window.source_extent)
         own = _span(polygon, k)
         return FiniteInterval(min(own.minimum, self.start_px.minimum, self.end_px.minimum),
                               max(own.maximum, self.start_px.maximum, self.end_px.maximum))
@@ -83,7 +86,7 @@ class MeasuredTransportPair:
             trim = max(0., min(low-left, right-high, (right-left-minimum)/2))
             return FiniteInterval(left+trim, right-trim)
         minimum = physical
-        if self.exterior is not None:
+        if self.exterior is not None and (self.cycle_px or self.exterior.interface_stock_limit_px is not None):
             # Only when the verified exterior is still the wider side,
             # do not spend optional raster padding on the opposite end.
             # Both measured projections and the full physical width remain.
@@ -104,6 +107,23 @@ class MeasuredTransportPair:
             right = max(high, upper-left, left+minimum)
         if right-left < minimum or left < original.minimum or right > original.maximum:
             return None
+        if window.field_source_footprint is not None:
+            # Start from the unmodified transport result, even if it spent
+            # less than the full cycle. Never move the opposite side.
+            face = self.exterior
+            if face is None or face.scanner_limit_px is None:
+                return None
+            limit = face.scanner_limit_px
+            if face.increasing:
+                trim = math.floor(min(right-limit, right+left-upper, right-left-physical))
+                if trim < 1:
+                    return None
+                right -= trim
+            else:
+                trim = math.floor(min(limit-left, lower-right-left, right-left-physical))
+                if trim < 1:
+                    return None
+                left += trim
         return FiniteInterval(left, right)
 
     def covers(self, window, cycle):
@@ -122,9 +142,16 @@ class MeasuredTransportPair:
         k = int(window.width_axis == BoundaryAxis.Y)
         length = _span(window.required_source_footprint, k)
         absent = tuple(x is None for x in (self.start_id, self.end_id))[::window.sequence_direction]
+        field = window.field_source_footprint
+        if field is not None:
+            if (self.exterior is None or self.exterior.scanner_limit_px is None
+                    or _scanner_domain(field, k, self.exterior) != window.mandatory_source_footprint
+                    or self.balanced_span(window, window.fixed_size.raster_target(
+                        window.source_extent.width if not k else window.source_extent.height)[0]) != length):
+                return False
         if self.exterior is not None:
             end = self.exterior.role == BoundaryRole.END
-            verified = (self.exterior.interface_stock_limit_px is not None
+            verified = (field is not None or self.exterior.interface_stock_limit_px is not None
                         or cycle and self.exterior.full_width_stock_limit_px is not None)
             if (not verified or any(absent)
                     or self.exterior.inner_edge_id != (self.end_id if end else self.start_id)
@@ -654,6 +681,7 @@ def _measured_window(owner, row, members, placements, index, original, cycle, ta
     if contact is None and not peers and bracket is None:
         faces = tuple(item for item in terminal_stock_protections(placements[0])
                       if (cycle and item.full_width_stock_limit_px is not None
+                          or item.scanner_guard_px is not None and item.matches_selected_inner(fit)
                           or item.interface_stock_limit_px is not None and item.matches_selected_inner(fit))
                       and item.at_frame(index+1, len(placements[0].frames)))
         if len(faces) == 1 and all(faces[0] in terminal_stock_protections(p)
@@ -661,10 +689,66 @@ def _measured_window(owner, row, members, placements, index, original, cycle, ta
             exterior = faces[0]
     proof = MeasuredTransportPair(*ids, *edges, tuple(m.geometry_id for m in members),
                                   cycle, current, *centers, contact, exterior, peers, bracket)
+    if exterior is not None and exterior.scanner_guard_px is not None:
+        trial = _scanner_window(row, original, members, proof, target)
+        if trial is not None:
+            return trial
+        if not cycle:
+            proof = replace(proof, exterior=None)
     return _balanced_window(row, original, members, proof, target)
 
 
-def _balanced_window(row, original, members, proof, target):
+def _scanner_domain(polygon, k, face):
+    """Bound only the outward tail. Keep the complete transverse hull and all four corners."""
+    x, y = _span(polygon, 0), _span(polygon, 1)
+    lo, hi = [x.minimum, y.minimum], [x.maximum, y.maximum]
+    limit = face.scanner_limit_px
+    if limit is None or not lo[k] < limit < hi[k]:
+        return None
+    (hi if face.increasing else lo)[k] = limit
+    return ((lo[0], lo[1]), (hi[0], lo[1]), (hi[0], hi[1]), (lo[0], hi[1]))
+
+
+def _scanner_window(row, original, members, proof, target):
+    """Only a separately verified scanner exterior may restrict the stock projection."""
+    k = int(original.width_axis == BoundaryAxis.Y)
+    face = proof.exterior
+    high = face.increasing
+    front = face.terminal_exterior_px
+    gap = face.scanner_guard_px
+    if original.field_source_footprint is not None or row.mandatory_source_footprint != original.mandatory_source_footprint:
+        return None
+    # The source outside a lane or a clipped frame is not scanner evidence.
+    axis_length = original.source_extent.height if k else original.source_extent.width
+    original_span = _span(original.mandatory_source_footprint, k)
+    if not -.5 <= original_span.minimum < original_span.maximum <= axis_length-.5:
+        return None
+
+    def inside(span):
+        return span.maximum+gap < front if high else span.minimum-gap > front
+
+    if not inside(proof.start_px) or not inside(proof.end_px):
+        return None
+    domains = []
+    for member in members:
+        positions = member.envelope.canonical_source_footprint, member.envelope.feasible_source_footprint
+        if member.sampling_authority_box != original.sampling_authority_box or not all(
+                inside(_span(p, k)) for p in positions):
+            return None
+        domain = _scanner_domain(member.mandatory_source_footprint, k, face)
+        if domain is None:
+            return None
+        domains.append(domain)
+    protected = _scanner_domain(original.mandatory_source_footprint, k, face)
+    if protected is None:
+        return None
+    basis = replace(original, field_source_footprint=original.mandatory_source_footprint,
+                    mandatory_source_footprint=protected)
+    result = _balanced_window(row, basis, members, proof, target, domains=domains)
+    return None if result is basis else result
+
+
+def _balanced_window(row, original, members, proof, target, *, domains=None):
     k = int(original.width_axis == BoundaryAxis.Y)
     current = proof.original_span_px
     span = proof.balanced_span(original, target)
@@ -672,11 +756,16 @@ def _balanced_window(row, original, members, proof, target):
         return original
     requested = tuple(tuple(v if axis != k else (span.minimum if v == current.minimum else span.maximum)
                       for axis, v in enumerate(vertex)) for vertex in original.requested_source_footprint)
-    budgets = tuple(fixed_output_coverage(m, requested=requested) for m in members)
+    if domains is None:
+        budgets = tuple(fixed_output_coverage(m, requested=requested) for m in members)
+        coverage = fixed_output_coverage(row, requested=requested)
+    else:
+        budgets = tuple(measured_output_coverage(m, requested, domain)
+                        for m, domain in zip(members, domains, strict=True))
+        coverage = measured_output_coverage(row, requested, original.mandatory_source_footprint)
     trial = replace(original, joint_spans_px=(span.width, original.joint_spans_px[1]),
                     required_source_footprint=requested, requested_source_footprint=requested,
-                    coverage=fixed_output_coverage(row, requested=requested), member_budgets=budgets,
-                    measured_transport=proof)
+                    coverage=coverage, member_budgets=budgets, measured_transport=proof)
     return trial if trial.supported and proof.covers(trial, proof.cycle_px) else original
 
 

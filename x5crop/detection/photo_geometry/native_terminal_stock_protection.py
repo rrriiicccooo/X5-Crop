@@ -44,6 +44,7 @@ class TerminalStockProtection:
     incompatible_inner: TerminalFaceConflict | None = None
     full_width_stock_limit_px: float | None = None
     interface_stock_limit_px: float | None = None
+    scanner_guard_px: int | None = None
 
     def __post_init__(self):
         if self.incompatible_inner is not None and not isinstance(self.incompatible_inner,TerminalFaceConflict):
@@ -69,6 +70,10 @@ class TerminalStockProtection:
                     or not math.isfinite(limit)
                     or not (front < limit < bounds.maximum if self.increasing else bounds.minimum < limit < front)):
                 raise ValueError("full-width exterior must preserve the transition on the original stock side")
+        gap = self.scanner_guard_px
+        if gap is not None and (type(gap) is not int or gap <= 0 or limit is None
+                                or abs(limit-self.terminal_exterior_px) <= gap):
+            raise ValueError("scanner clearance must lie strictly inside the original full-width guard")
         face = self.interface_stock_limit_px
         if face is not None and (self.stock_interface_edge_id is None or limit is not None
                 or self.incompatible_inner is not None or self.terminal_exterior_px is not None
@@ -78,6 +83,13 @@ class TerminalStockProtection:
     @property
     def increasing(self):
         return (self.role == BoundaryRole.END) == (self.direction == 1)
+
+    @property
+    def scanner_limit_px(self):
+        """For verified delivery only. Registration and admission keep the entire outer face."""
+        if self.scanner_guard_px is None:
+            return None
+        return self.terminal_exterior_px + (self.scanner_guard_px if self.increasing else -self.scanner_guard_px)
 
     @property
     def output_normal_px(self):

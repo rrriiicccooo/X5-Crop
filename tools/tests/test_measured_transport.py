@@ -15,7 +15,7 @@ from x5crop.detection.photo_geometry.inferred_contact import (
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.measured_transport import (
     MeasuredTransportPair, _anchored_reserve, _bracketed_edges, _guarded_window, _separated_margin,
-    measured_transport_windows,
+    _scanner_window, measured_transport_windows,
 )
 from x5crop.detection.photo_geometry.measurement_model import BroadMaterialTraceObservation, MaterialBackgroundSide
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, PositionSource
@@ -141,6 +141,45 @@ class MeasuredTransportTest(unittest.TestCase):
                           terminal_exterior_px=18.5, full_width_stock_limit_px=16.)
         low = replace(pair, start_px=Span(16., 21.), end_px=Span(119., 121.), original_span_px=Span(15., 124.))
         self.assertEqual(replace(low, exterior=reverse).balanced_span(window, 106.), Span(16., 121.))
+
+    def test_measured_scanner_clearance_keeps_the_opposite_end_and_every_member(self):
+        for high in (False, True):
+            for direction in (-1, 1):
+                for cycle in (0., 109.):
+                    low = 19. if high else 15.
+                    row = replace(photo(1, low, 106., 50.), sequence_direction=direction)
+                    original, = compose_source((row,), cycle=cycle).windows
+                    target = row.fixed_size.raster_target(400)
+                    member = replace(row, envelope=replace(row.envelope,
+                        feasible_source_footprint=rectangle(19., 50., 102., 50.),
+                        canonical_source_footprint=rectangle(20., 50., 100., 50.)))
+                    ids = ObservationId("left"), ObservationId("right")
+                    stock = TerminalStockProtection("src", row.lane_id, "query", BoundaryAxis.X, direction,
+                        BoundaryRole.END if high == (direction > 0) else BoundaryRole.START,
+                        ObservationId("stock"), ids[int(high)], ObservationId("outer"),
+                        Span(119., 130.) if high else Span(10., 21.),
+                        terminal_exterior_px=122.5 if high else 17.5, full_width_stock_limit_px=124.5 if high else 15.5,
+                        scanner_guard_px=1)
+                    points = [p[0] for p in original.requested_source_footprint]
+                    pair = MeasuredTransportPair(*ids[::direction], *(Span(19., 21.), Span(119., 121.))[::direction],
+                        (row.geometry_id,), cycle, Span(min(points), max(points)),
+                        *(Span.exact(20.), Span.exact(120.))[::direction], exterior=stock)
+                    trial = _scanner_window(row, original, (member,), pair, target[0])
+                    self.assertIsNotNone(trial)
+                    self.assertTrue(trial.supported)
+                    self.assertEqual(trial.field_source_footprint, original.mandatory_source_footprint)
+                    self.assertEqual(trial.expected_dimensions(cycle, target), trial.joint_spans_px)
+                    self.assertEqual(trial.joint_spans_px[1], original.joint_spans_px[1])
+                    before = pair.balanced_span(original, target[0])
+                    after = pair.balanced_span(trial, target[0])
+                    self.assertEqual(after, Span(before.minimum, before.maximum-1.) if high else
+                                     Span(before.minimum+1., before.maximum))
+                    self.assertFalse(pair.covers(replace(trial, mandatory_source_footprint=trial.field_source_footprint),
+                                                 cycle))
+                    self.assertFalse(replace(pair, exterior=replace(stock, scanner_guard_px=None)).covers(trial, cycle))
+                    self.assertIsNone(_scanner_window(row, original, (member, row), pair, target[0]))
+                    unbalanced = replace(pair, start_fit_px=Span(10., 130.), end_fit_px=Span(10., 130.))
+                    self.assertIsNone(_scanner_window(row, original, (member,), unbalanced, target[0]))
 
     def test_cycle_and_all_member_checks_remain_replayable_in_either_direction(self):
         for direction in (1, -1):
