@@ -398,9 +398,13 @@ class InferredContactTest(unittest.TestCase):
                 indirect.position_observation_ids = fit.bound_observation_ids
                 indirect.line_evidence = _shift_sequence_line_evidence(a.line_evidence, width.width_px, sign)
                 indirect.full_position_interval_px = Span(238., 242.) if sign > 0 else Span(138., 142.)
-                row = replace(photo(2, 140., 100., 50.), sequence_direction=direction)
+                # The fixture's nominal 106-pixel rectangle begins at x,
+                # so x=137 centres the original 110-pixel cycle at 190.
+                row = replace(photo(2, 137., 106., 50.), sequence_direction=direction)
                 common.output_footprints[1].members[0].geometry_id = row.geometry_id
                 original, = compose_source((row,), cycle=110.).windows
+                self.assertEqual([min(p[0] for p in original.required_source_footprint),
+                                  max(p[0] for p in original.required_source_footprint)], [135., 245.])
                 target = row.fixed_size.raster_target(400)
 
                 def measure(samples=()):
@@ -408,7 +412,10 @@ class InferredContactTest(unittest.TestCase):
                                              original, 110., 10., lambda *args: samples, target[0])
 
                 proof = measure()
+                self.assertIsNotNone(proof)
                 self.assertEqual(proof.width_px, Span(98., 102.))
+                biased = replace(proof, original_span_px=Span(138., 248.) if sign < 0 else Span(132., 242.))
+                self.assertIsNone(biased.balanced_span(original, target[0]))
                 span = proof.balanced_span(original, target[0])
                 self.assertEqual(span, Span(136., 244.))
                 vertical = replace(original, width_axis=BoundaryAxis.Y,
