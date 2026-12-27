@@ -178,18 +178,28 @@ def _local_window(w, row, members, scan, section, axes, limits):
             or current != _span(w.mandatory_source_footprint, 1-k)):
         return w
     low, high = limits.minimum, limits.maximum
+    profile = isinstance(scan, ProfileScanProtection) and section.scanner_center_sum is not None
+    centers = [section.scanner_center_sum] if profile else list(_rim_centers(section, long, axes))
     for member, item in zip(members, row.members, strict=True):
         bounds = _member_limits(member, item, i, scan)
         if bounds is None:
             return w
         low, high = min(low, bounds.minimum), max(high, bounds.maximum)
+        if profile:
+            # The scanner supplies the direction. Each actual member can
+            # veto it, even if its obligations are inside the joint union.
+            contour = _span(item.envelope.canonical_source_footprint, 1-k)
+            nominal = contour.minimum+contour.maximum
+            center = bounds.minimum+bounds.maximum
+            centers.append(FiniteInterval(min(nominal, center-2*scan.guard),
+                                          max(nominal, center+2*scan.guard)))
     # Keep the longitudinal endpoints exactly. Re-running the area allocator
     # could put the saved space on the other axis or move adjacent slots.
     x, y = w.fixed_size.raster_target(length)
     floor = max(y, scan.height.maximum)
     if w.joint_spans_px[0] < x:
         floor = max(floor, w.fixed_size.output_width_px*w.fixed_size.output_height_px/w.joint_spans_px[0])
-    a, b = _reductions(current, FiniteInterval(low, high), floor, _rim_centers(section, long, axes))
+    a, b = _reductions(current, FiniteInterval(low, high), floor, centers)
     if not a and not b:
         return w
     start, end = current.minimum+a, current.maximum-b

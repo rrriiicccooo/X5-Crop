@@ -74,7 +74,25 @@ def _terminal_centers(top, bottom, depths, normal, gap, template, end, reach):
     return FiniteInterval(low-2*gap, high+2*gap)
 
 
-def scan_sections(work, template, shape, spans, profiles, gap, *, joined=(), depths=None, ends=(), reach=0):
+def _profile_centers(profiles, runs, depths, first, past, normal, gap):
+    """Bracket each edge from its first departure through the bonded run."""
+    start, stop, upper, lower = runs
+    if depths is None or not start <= first < past <= stop:
+        return None
+    a, b = (p[first:past] for p in profiles)
+    u, v = upper[first:past], lower[first:past]
+    if (len(u) != len(a) or len(v) != len(b) or (u < a).any() or (v < b).any()
+            or u.max() >= depths[0] or v.max() >= depths[1]):
+        return None
+    # Opposite extrema must belong to the same original column. Neither
+    # a missing contact nor a single contrary column can be averaged out.
+    low = normal-1+int((a.astype('int64')-v).min())-2*gap
+    high = normal-1+int((u.astype('int64')-b).max())+2*gap
+    return FiniteInterval(low, high)
+
+
+def scan_sections(work, template, shape, spans, profiles, gap, *, joined=(), depths=None, ends=(), reach=0,
+                  profile_runs=None):
     """No new pixel reads. Keep the shallowest departure even at an isolated defect."""
     length, normal = shape
     n = len(spans)
@@ -105,7 +123,9 @@ def scan_sections(work, template, shape, spans, profiles, gap, *, joined=(), dep
         if min(a, b) < gap or a+b >= normal:
             return ()
         centers = None
-        if depths is not None and all(p[first:past].max() < d for p, d in zip(profiles, depths, strict=True)):
+        if profile_runs is not None:
+            centers = _profile_centers(profiles, profile_runs, depths, first, past, normal, gap)
+        elif depths is not None and all(p[first:past].max() < d for p, d in zip(profiles, depths, strict=True)):
             # A direction veto only. Include both transition errors and every
             # column. A depth-limited prefix cannot locate the film centre.
             sums = normal-1+profiles[0][first:past].astype('int64')-profiles[1][first:past]

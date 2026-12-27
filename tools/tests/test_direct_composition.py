@@ -25,6 +25,20 @@ def photo(index, x, w, h):
 
 
 class DirectCompositionTest(unittest.TestCase):
+    def test_exact_span_reuses_both_endpoints_without_moving_a_slack_axis(self):
+        size = SourceFixedOutputSize("strip", 100., 50.)
+        extent = WorkspaceExtent(400, 200)
+        mandatory = rectangle(.1, .3, 100., 50.)
+        for axis, order in ((BoundaryAxis.X, 1), (BoundaryAxis.Y, -1)):
+            def place(width, height):
+                return fixed_output_rectangle(size, axis, mandatory, extent,
+                    preferred_center=(180., 90.), joint_size=(width, height)[::order])
+            self.assertEqual(place(100., 50.), mandatory)
+            larger = place(100., 55.)
+            self.assertEqual({x for x, _ in larger}, {.1, 100.1})
+            self.assertAlmostEqual(max(y for _, y in larger), 55.3)
+            self.assertGreater(min(x for x, _ in place(99., 50.)), .1)
+
     def test_maxima_from_different_photos_do_not_combine_into_a_larger_crop(self):
         a = photo(1, 20., 108., 50.)
         b = photo(2, 175., 100., 54.)

@@ -440,12 +440,16 @@ def fixed_output_rectangle(
         centers.append(min(max(target, lower), upper))
     cx, cy = centers
     dx, dy = dimensions[0] / 2.0, dimensions[1] / 2.0
-    # Subtracting the half span again can round a tight edge inward by
-    # one ULP. Preserve the actual measured coordinate on a feasible axis.
+    # An exact fit has only one placement. Reconstructing its endpoints
+    # from the midpoint can move either edge by one ULP in either direction.
     x0, x1, y0, y1 = cx - dx, cx + dx, cy - dy, cy + dy
-    if right - left <= dimensions[0]:
+    if right - left == dimensions[0]:
+        x0, x1 = left, right
+    elif right - left < dimensions[0]:
         x0, x1 = min(x0, left), max(x1, right)
-    if bottom - top <= dimensions[1]:
+    if bottom - top == dimensions[1]:
+        y0, y1 = top, bottom
+    elif bottom - top < dimensions[1]:
         y0, y1 = min(y0, top), max(y1, bottom)
     return convex_hull(((x0, y0), (x1, y0), (x1, y1), (x0, y1)))
 

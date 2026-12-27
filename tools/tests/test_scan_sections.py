@@ -11,6 +11,7 @@ from tools.regression.phase_output_validation import validate_common_phase_conte
 from tools.tests.test_direct_composition import rectangle
 from tools.tests.test_raster_exterior import strip
 from x5crop.domain import Box, FiniteInterval as Span
+from x5crop.detection.photo_geometry.native_profile_scan import ProfileScanProtection
 from x5crop.detection.photo_geometry.native_scan_sections import ScanSection, scan_sections
 from x5crop.detection.photo_geometry.source_geometry import SourceFixedOutputSize
 from x5crop.detection.photo_geometry.template_scan_delivery import (
@@ -19,6 +20,35 @@ from x5crop.detection.photo_geometry.template_scan_delivery import (
 
 
 class ScannerSectionTest(unittest.TestCase):
+    def test_bonded_profiles_require_complete_column_pairs_and_retain_each_transition(self):
+        work = Row(remaining_visits=10**8, remaining_bytes=10**8, reserve=lambda *a, **k: True)
+        template = Row(frame_width_px=Span(80., 100.))
+        spans = (Span(50., 150.), Span(250., 350.))
+        first = np.full((2, 400), 20, dtype=np.int32)
+        first[1] += 15
+        runs = first.copy()
+        runs[0, 100] += 2
+        runs[1, 110] += 3
+
+        def measure(start=0, stop=400):
+            return scan_sections(work, template, (400, 200), spans, first, 2, depths=(50, 50),
+                                 profile_runs=(start, stop, *runs))[0]
+
+        original = measure()
+        self.assertEqual(original.scanner_center_sum, Span(177., 190.))
+        self.assertEqual(measure(original.first, original.past), original)
+        self.assertIsNone(measure(start=original.first+1).scanner_center_sum)
+        self.assertIsNone(measure(stop=original.past-1).scanner_center_sum)
+        for bad in (-1, 19, 50):
+            runs[0, 100] = bad
+            self.assertIsNone(measure().scanner_center_sum)
+            self.assertEqual(measure().material, original.material)
+        runs[0, 100] = 32
+        # One contrary column prevents a one-sided trim.
+        self.assertEqual(measure().scanner_center_sum.maximum, 200.)
+        self.assertEqual(_reductions(Span(17.5, 181.5), original.material, 150.,
+                                    (measure().scanner_center_sum,)), (0, 0))
+
     def test_join_before_reading_minima_and_cover_half_pixel_ties(self):
         work = Row(remaining_visits=10**8, remaining_bytes=10**8, reserve=lambda *a, **k: True)
         template = Row(frame_width_px=Span(80., 100.))
@@ -158,6 +188,28 @@ class ScannerSectionTest(unittest.TestCase):
             only = replace(plan, inferred_cycle_px=0.)
             selection = Row(composition=only, proof=Row(members=(), common_member_keys=()), compartments=None)
             self.assertIs(field_delivery(selection, (scan, (section, section), (), 0)), only)
+
+            scan = ProfileScanProtection("source", "lane:0", w.width_axis, (400, 200),
+                tuple((Span(a, b), Span(1., 199.)) for a, b in ((40, 140), (130, 210), (200, 290), (280, 375))),
+                (Span(130, 140), Span(200, 210), Span(280, 290)), ("top", "bottom"), Span(176., 180.), 1)
+            section = replace(section, scanner_center_sum=Span(190., 194.))
+            def paired(y):
+                item = Row(**vars(row))
+                item.envelope = Row(lane_ordinal=1, canonical_source_footprint=polygon(y, 180.))
+                m = member(y)
+                m.optical_original_outputs[0].envelope = item.envelope
+                m.output_footprints = (item,)
+                return m
+            def deliver_pair(a, b):
+                row.members = (a.output_footprints[0], b.output_footprints[0])
+                return _local_window(w, row, [a, b], scan, section, (), section.material)
+            moved = deliver_pair(paired(1.), paired(1.))
+            self.assertEqual(moved.required_source_footprint, polygon(1., 192.))
+            self.assertEqual(moved.field_source_footprint, polygon(1., 198.))
+            self.assertTrue(moved.supported)
+            self.assertIs(deliver_pair(paired(1.), paired(10.)), w)
+            section = replace(section, scanner_center_sum=None)
+            self.assertIs(deliver_pair(paired(1.), paired(1.)), w)
 
     def test_replay_veto_sees_exact_final_window(self):
         def plan(edge):

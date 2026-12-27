@@ -185,5 +185,6 @@ def measure_profile_scan(source, shape, query, template, walls, height, kernels,
     scan = ProfileScanProtection(work.source_id, query.lane_id, query.boundary_axis, shape, intervals,
                                  spans, height.observation_ids, height.measured_height_px, local//2)
     sections = scan_sections(work, template, shape, tuple(x for x, _ in intervals),
-                             tuple(first for first, _ in sides), gap)
+                             tuple(first for first, _ in sides), gap, depths=depths[2:],
+                             profile_runs=(start, stop, sides[0][1], sides[1][1]))
     return ProfileScanRead(tuple(borders), scan, sections=sections)
