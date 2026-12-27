@@ -53,8 +53,8 @@ ends of the photo before trimming just the wider side.
 To reduce uneven borders, it checks the photo size against other frames and follows slanted gaps
 at several points. A photo with two clear edges can have less extra space for variations in film
 advance even if other photos have estimated positions. When only one end is clear, X5 Crop can
-check the width against several complete photos and trim both ends equally while keeping the
-widest possible frame. For a photo with an estimated position,
+check both edges of a gap and compare widths across complete photos. It can trim both ends
+equally while keeping the widest possible frame. For a photo with an estimated position,
 two complete neighbors and clear gaps on both sides can also help identify excess space.
 If the scan confirms an unusually wide gap on one side, X5 Crop can trim that border alone
 and leave the opposite edge in place.

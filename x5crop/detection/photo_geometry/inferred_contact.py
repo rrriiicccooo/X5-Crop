@@ -91,6 +91,27 @@ def _contacts(samples, high, cross, local):
     return None if witness is None else _fit_contact(witness[0], cross)
 
 
+def registered_separator_contacts(samples, bounds, projections, cross, local):
+    """Check both faces of an already bound separator at the original trace positions."""
+    selected = []
+    rays = {}
+    for t in samples:
+        side = int(t.polarity > 0)
+        span, interval = bounds[side], t.physical_position_interval_px
+        trace = t.trace_coordinate_px
+        if (span.minimum > interval.maximum or interval.minimum > span.maximum
+                or not cross.contains(trace) or not signed_broad_contact(t)):
+            continue
+        if trace not in rays:
+            rays[trace] = projections(trace)
+        face = rays[trace][side]
+        if face.minimum <= interval.maximum and interval.minimum <= face.maximum:
+            selected.append(t)
+    if _contact_rays(selected, True, cross, local, continuous_pair=True) is None:
+        return ()
+    return tuple(selected)
+
+
 def _fit_contact(rays, cross):
     # The union hull at each transverse coordinate preserves all aliases.
     # Use every measured transverse coordinate; no inlier or peak selection.

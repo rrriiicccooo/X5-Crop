@@ -15,7 +15,7 @@ from x5crop.detection.photo_geometry.inferred_contact import (
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.measured_transport import (
     MeasuredTransportPair, _anchored_reserve, _bracketed_edges, _guarded_window, _separated_margin,
-    _scanner_window, measured_transport_windows,
+    _paired_reserve, _scanner_window, measured_transport_windows,
 )
 from x5crop.detection.photo_geometry.measurement_model import BroadMaterialTraceObservation, MaterialBackgroundSide
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, PositionSource
@@ -477,6 +477,99 @@ class InferredContactTest(unittest.TestCase):
             bindings = fit.role_bindings
             fit.role_bindings = bindings[:-1] + (replace(bindings[-1], evidence_group_id=bindings[0].evidence_group_id),)
             self.assertIsNone(measure(common, samples))
+
+    def paired_scene(self, direction, missing, use):
+        from x5crop.detection.photo_geometry.template_placement import _shift_sequence_line_evidence
+
+        common, _ = self.bracket_scene(direction)
+        fit = common.sequence_fit
+        width = fit.frame_width_inference
+        width.inferred_role_indices = (2+missing,)
+        width.validation_only_role_indices = ()
+        fit.pitch_fit = NS(frame_width_px=width.width_px)
+        fit.template.frame_width_px = Span(98.5, 101.5)
+        sign = direction if missing else -direction
+        band = ObservationId("join")
+        a = replace(anchor(140. if sign > 0 else 240.), use=use, evidence_group_id=band)
+        bindings = list(fit.role_bindings)
+        bindings[3-missing] = a
+        ordinal = 2-missing
+        near = 1 if missing else 4
+        bindings[near] = replace(bindings[near], evidence_group_id=band)
+        fit.role_bindings = tuple(bindings)
+        fit.bound_observation_ids = tuple(b.observation_id for b in bindings if b)
+        fit.adjacency_relations = (SeparatorRelation(ordinal, SeparatorRelationKind.NORMAL, Span.exact(0.), 0.,
+            band, *(b.observation_id for b in bindings[2*ordinal-1:2*ordinal+1]), Span(28., 32.), 30.),)
+        parent, = common.placements
+        frame = parent.frames[1]
+        direct, indirect = (frame.start, frame.end) if missing else (frame.end, frame.start)
+        direct.position_source = PositionSource.OBSERVED_TRANSITION
+        direct.position_observation_ids = (a.observation_id,)
+        direct.line_evidence = a.line_evidence
+        indirect.position_observation_ids = fit.bound_observation_ids
+        indirect.line_evidence = _shift_sequence_line_evidence(a.line_evidence, width.width_px, sign)
+        indirect.full_position_interval_px = Span(238., 242.) if sign > 0 else Span(138., 142.)
+        common.frame_member_indices = ((0,), (1,), (2, 3))
+        common.placements = tuple(NS(**{**vars(parent), "placement_id": str(i)}) for i in range(4))
+        for row, group in zip(common.output_footprints, common.frame_member_indices, strict=True):
+            original, = row.members
+            row.mandatory_source_footprint = rectangle(0., 0., 100., 100.)
+            row.members = tuple(NS(envelope=NS(**{**vars(original.envelope), "placement_id": str(i)}),
+                                   geometry_id=f"slot:{i+1}") for i in group)
+        photo_row = replace(photo(2, 137., 106., 50.), sequence_direction=direction)
+        window, = compose_source((photo_row,), cycle=110.).windows
+        positions = (110., 140.) if sign > 0 else (240., 270.)
+        samples = tuple(self.sample(x-t/100., t, pol) for t in range(0, 101, 20)
+                        for x, pol in zip(positions, (-1, 1), strict=True))
+
+        def measure(readings=samples):
+            return _paired_reserve(common, common.placements[1:2], 1, missing, a, window,
+                                    110., 10., lambda *args: readings, window.fixed_size.raster_target(400)[0])
+        return common, window, samples, measure
+
+    def test_registered_join_checks_each_photos_own_members_and_both_removed_strips(self):
+        for direction in (1, -1):
+            for missing in (0, 1):
+                common, w, samples, measure = self.paired_scene(direction, missing, SequenceBindingUse.PHASE_ANCHOR)
+                proof = measure()
+                self.assertEqual(proof.paired_transition_ids, tuple(t.transition_id for t in samples))
+                self.assertEqual(proof.balanced_span(w, 106.), Span(136., 244.))
+                requested = tuple((x+1 if x < 190. else x-1, y) for x, y in w.required_source_footprint)
+                trial = replace(w, measured_transport=proof, joint_spans_px=(108., w.joint_spans_px[1]),
+                                required_source_footprint=requested, requested_source_footprint=requested)
+                self.assertTrue(proof.covers(trial, 110.))
+                self.assertFalse(replace(proof, paired_transition_ids=()).covers(trial, 110.))
+                self.assertFalse(replace(proof, separator_id=None).covers(trial, 110.))
+                self.assertFalse(replace(proof, paired_transition_ids=proof.paired_transition_ids*2).covers(trial, 110.))
+                self.assertIsNone(measure(samples[:-4]))
+                self.assertIsNone(measure(samples+(self.sample(135., 60, 1),)))
+                self.assertIsNone(measure(samples+(self.sample(244., 60, -1),)))
+                common.output_footprints[2].members[1].envelope.global_lattice_constraint_ids = ("foreign",)
+                self.assertIsNone(measure())
+                common.output_footprints[2].members[1].envelope.global_lattice_constraint_ids = ("shared",)
+                common.output_footprints[0].enclosing_veto_indices = (0,)
+                self.assertIsNone(measure())
+                common.output_footprints[0].enclosing_veto_indices = ()
+                common.sequence_fit.frame_width_inference.validation_only_role_indices = (2+missing,)
+                self.assertIsNone(measure())
+
+    def test_local_join_cannot_supply_its_own_width_or_borrow_a_separator(self):
+        common, _, _, measure = self.paired_scene(1, 1, SequenceBindingUse.LOCAL_REFINEMENT)
+        fit = common.sequence_fit
+        self.assertIsNotNone(measure())
+        relation, = fit.adjacency_relations
+        fit.adjacency_relations = (replace(relation, separator_band_observation_id=ObservationId('another')),)
+        self.assertIsNone(measure())
+        fit.adjacency_relations = (relation,)
+        bindings = fit.role_bindings
+        fit.role_bindings = (*bindings[:-1], replace(bindings[-1], evidence_group_id=relation.separator_band_observation_id))
+        self.assertIsNone(measure())
+        fit.role_bindings = bindings
+        fit.frame_width_inference.supporting_frame_ordinals = (1,)
+        self.assertIsNone(measure())
+        fit.frame_width_inference.supporting_frame_ordinals = (1, 3)
+        fit.frame_width_inference.observation_ids = fit.bound_observation_ids
+        self.assertIsNone(measure())
 
     def test_single_anchor_keeps_whole_aperture_and_all_members_without_locating_the_missing_edge(self):
         from x5crop.detection.photo_geometry.template_placement import _shift_sequence_line_evidence

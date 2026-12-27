@@ -14,7 +14,7 @@ import math
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from .inferred_contact import (
     InferredContact, TransportBracket, confirm_inferred_end, contact_samples, displaced_stock, signed_broad_contact,
-    stock_corridor,
+    registered_separator_contacts, stock_corridor,
 )
 from .model import BoundaryAxis, BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, PositionSource
 from .native_terminal_stock_protection import TerminalStockProtection, terminal_stock_protections
@@ -200,6 +200,8 @@ class AnchoredWidthReserve:
     member_ids: tuple[str, ...]
     cycle_px: float
     original_span_px: FiniteInterval
+    separator_id: ObservationId | None = None
+    paired_transition_ids: tuple[ObservationId, ...] = ()
 
     def balanced_span(self, window, target):
         k = int(window.width_axis == BoundaryAxis.Y)
@@ -218,6 +220,12 @@ class AnchoredWidthReserve:
         return FiniteInterval(left+trim, right-trim) if trim > 0 else None
 
     def covers(self, window, cycle):
+        if self.separator_id is not None or self.paired_transition_ids:
+            adjacent = window.lane_ordinal + (-1 if self.anchor_is_start else 1)
+            if (self.separator_id is None or adjacent not in self.peer_ordinals
+                    or not self.paired_transition_ids
+                    or len(set(self.paired_transition_ids)) != len(self.paired_transition_ids)):
+                return False
         return (len(self.peer_ordinals) >= 2 and window.lane_ordinal not in self.peer_ordinals
                 and self.peer_ordinals == tuple(sorted(set(self.peer_ordinals))) and self.peer_ordinals[0] > 0
                 and len(self.peer_ids) == 2*len(self.peer_ordinals) == len(set(self.peer_ids))
@@ -426,10 +434,24 @@ def _same_grid(owner, placements, indices):
     return True
 
 
-def _anchored_reserve(owner, placements, index, missing, anchor, bound, original, cycle, scale, contacts, target):
-    """Release only optional space beyond the entire physically allowed width."""
+def _matches_shift(fit, placements, index, missing, anchor):
     from .template_placement import _advance, _shift_sequence_line_evidence
 
+    offset = fit.pitch_fit.frame_width_px
+    sign = fit.template.direction * (1 if missing else -1)
+    predicted = _advance(anchor.full_position_interval_px, offset, sign)
+    shifted = _shift_sequence_line_evidence(anchor.line_evidence, offset, sign)
+    for p in placements:
+        frame = p.frames[index]
+        edge = frame.end if missing else frame.start
+        if (edge.full_position_interval_px != predicted or edge.line_evidence != shifted
+                or edge.position_observation_ids != tuple(fit.bound_observation_ids)):
+            return False
+    return True
+
+
+def _anchored_reserve(owner, placements, index, missing, anchor, bound, original, cycle, scale, contacts, target):
+    """Release only optional space beyond the entire physically allowed width."""
     fit = owner.sequence_fit
     if (owner.frame_member_indices or fit.template.direction != original.sequence_direction
             or anchor.use != SequenceBindingUse.PHASE_ANCHOR):
@@ -445,23 +467,19 @@ def _anchored_reserve(owner, placements, index, missing, anchor, bound, original
             or not _same_grid(owner, placements, (index, *(j-1 for j in width.supporting_frame_ordinals)))):
         return None
     offset = fit.pitch_fit.frame_width_px
-    sign = fit.template.direction * (1 if missing else -1)
-    predicted = _advance(anchor.full_position_interval_px, offset, sign)
-    shifted = _shift_sequence_line_evidence(anchor.line_evidence, offset, sign)
-    if offset.minimum != width.width_px.minimum or offset.maximum != width.width_px.maximum:
+    if (offset.minimum != width.width_px.minimum or offset.maximum != width.width_px.maximum
+            or not _matches_shift(fit, placements, index, missing, anchor)):
         return None
-    for p in placements:
-        frame = p.frames[index]
-        edge = frame.end if missing else frame.start
-        if (edge.full_position_interval_px != predicted or edge.line_evidence != shifted
-                or edge.position_observation_ids != tuple(fit.bound_observation_ids)):
-            return None
     possible = fit.template.frame_width_px
     aperture = FiniteInterval(min(possible.minimum, measured.minimum), max(possible.maximum, measured.maximum))
     proof = AnchoredWidthReserve(anchor.observation_id, bool(missing), bound, aperture,
         SPEC.transition_gap_px(scale), width.supporting_frame_ordinals, tuple(b.observation_id for b in peers),
         tuple(m.geometry_id for m in owner.output_footprints[index].members), cycle,
         _span(original.required_source_footprint, int(original.width_axis == BoundaryAxis.Y)))
+    return _clear_reserve(proof, placements[0].frames[index], index, original, contacts, target)
+
+
+def _clear_reserve(proof, frame, index, original, contacts, target):
     span = proof.balanced_span(original, target)
     if span is None:
         return None
@@ -471,17 +489,135 @@ def _anchored_reserve(owner, placements, index, missing, anchor, bound, original
     # every original source cell touched, even with a centre outside.
     gap = proof.guard_px
     outside = proof.original_span_px
-    strip = (FiniteInterval(span.maximum-gap, math.floor(outside.maximum+.5)+.5) if sign > 0
-             else FiniteInterval(math.ceil(outside.minimum-.5)-.5, span.minimum+gap))
     cross = _span(original.required_source_footprint, int(original.width_axis == BoundaryAxis.X))
     # A peak centred just outside the rejected strip can still touch it.
     # Traverse the registered source ledger without a centre-based cutoff.
     length = original.source_extent.width if original.width_axis == BoundaryAxis.X else original.source_extent.height
-    frame = placements[0].frames[index]
-    inferred = frame.end if missing else frame.start
-    if _unresolved_contact(contacts(index, inferred, inferred, length), sign, strip, cross):
-        return None
+    inferred_high = proof.anchor_is_start == (original.sequence_direction > 0)
+    for high, edge in enumerate((frame.start, frame.end)[::original.sequence_direction]):
+        inferred = bool(high) == inferred_high
+        if inferred or proof.separator_id is not None:
+            strip = (FiniteInterval(span.maximum-gap, math.floor(outside.maximum+.5)+.5) if high
+                     else FiniteInterval(math.ceil(outside.minimum-.5)-.5, span.minimum+gap))
+            if _unresolved_contact(contacts(index, edge, edge, length), 1 if high else -1, strip, cross):
+                return None
     return proof
+
+
+def _registered_slot(owner, j):
+    """Replay the entire original group of this slot, never the target's group by proxy."""
+    placements = (tuple(owner.placements[k] for k in owner.frame_member_indices[j])
+                  if owner.frame_member_indices else owner.placements)
+    return bool(placements) and _same_grid(owner, placements, (j,))
+
+
+def _paired_widths(owner, index, neighbor, anchor, physical):
+    """A complete neighbor locates the shared gap. A separate pair checks the aperture."""
+    fit = owner.sequence_fit
+    width = fit.frame_width_inference
+    local = anchor.use == SequenceBindingUse.LOCAL_REFINEMENT
+    if local and (width.state != EvidenceState.SUPPORTED or anchor.observation_id in width.observation_ids
+                  or index+1 in width.supporting_frame_ordinals):
+        return None
+    groups = _independent_groups((anchor,))
+    bounds = [fit.template.frame_width_px, fit.pitch_fit.frame_width_px]
+    if width.state == EvidenceState.SUPPORTED:
+        bounds.append(width.width_px)
+    ordinals, ids = [], []
+    independent = False
+    for j in range(len(owner.output_footprints)):
+        if j == index:
+            continue
+        pair = fit.role_bindings[2*j:2*j+2]
+        support = _independent_groups(pair)
+        if not support or any(b.use != SequenceBindingUse.PHASE_ANCHOR for b in pair):
+            continue
+        if local and (j+1 not in width.supporting_frame_ordinals
+                      or any(b.observation_id not in width.observation_ids for b in pair)):
+            continue
+        if (any(b.line_evidence.reference_trace_px != anchor.line_evidence.reference_trace_px for b in pair)
+                or not _registered_slot(owner, j)):
+            return None
+        lo, hi = (b.full_position_interval_px for b in pair[::fit.template.direction])
+        if not 0 < hi.minimum-lo.maximum <= physical <= hi.maximum-lo.minimum:
+            return None
+        bounds.append(FiniteInterval(hi.minimum-lo.maximum, hi.maximum-lo.minimum))
+        ordinals.append(j+1)
+        ids.extend(b.observation_id for b in pair)
+        # The two faces of the registered separator are one location.
+        # Never count its neighbor as the independent reference.
+        if j != neighbor and groups.isdisjoint(support):
+            independent = True
+    if (neighbor+1 not in ordinals or not independent or anchor.observation_id in ids
+            or len(ids) != len(set(ids))):
+        return None
+    return (tuple(ordinals), tuple(ids),
+            FiniteInterval(min(b.minimum for b in bounds), max(b.maximum for b in bounds)))
+
+
+def _paired_reserve(owner, placements, index, missing, anchor, original, cycle, scale, contacts, target):
+    """Bound optional transport space from a measured join without locating the hidden end."""
+    fit = owner.sequence_fit
+    width = fit.frame_width_inference
+    direction = fit.template.direction
+    neighbor = index-1 if missing else index+1
+    role = 2*index+missing
+    if (direction != original.sequence_direction or not 0 <= neighbor < len(owner.output_footprints)
+            or fit.role_bindings[2*index+1-missing] != anchor or fit.role_bindings[role] is not None
+            or width is None or role not in width.inferred_role_indices or role in width.validation_only_role_indices
+            or not _same_grid(owner, placements, (index,))
+            or not _matches_shift(fit, placements, index, missing, anchor)):
+        return None
+    ordinal = max(index, neighbor)
+    relations = [r for r in fit.adjacency_relations if r.relation_ordinal == ordinal]
+    if len(relations) != 1 or not isinstance(relations[0], SeparatorRelation):
+        return None
+    relation = relations[0]
+    pair = fit.role_bindings[2*ordinal-1:2*ordinal+1]
+    if (relation.signed_gap_interval_px is None or relation.signed_gap_interval_px.minimum <= 0
+            or any(b is None or relation.separator_band_observation_id not in _independent_groups((b,))
+                   for b in pair)
+            or (relation.end_edge_observation_id, relation.next_start_edge_observation_id)
+               != tuple(b.observation_id for b in pair)):
+        return None
+    witnesses = _paired_widths(owner, index, neighbor, anchor, original.fixed_size.frame_width_px)
+    if witnesses is None:
+        return None
+    ordinals, peer_ids, aperture = witnesses
+    k = int(original.width_axis == BoundaryAxis.Y)
+    adjacent = owner.output_footprints[neighbor]
+    cross = _span(original.required_source_footprint + adjacent.mandatory_source_footprint, 1-k)
+    ordered = pair[::direction]
+    left, right = (_extent(b, cross) for b in ordered)
+    local = SPEC.local_window_px(scale)
+    if left.maximum+local > right.minimum:
+        return None
+    # Match native peaks to the full physical line on their own rays.
+    # Keep the entire peak, including the portion outside the fitted line.
+    def projections(trace):
+        point = FiniteInterval.exact(trace)
+        return tuple(_extent(b, point) for b in ordered)
+    length = original.source_extent.height if k else original.source_extent.width
+    frame = placements[0].frames[index]
+    direct = frame.start if missing else frame.end
+    samples = registered_separator_contacts(contacts(index, direct, direct, length), (left, right),
+                                            projections, cross, local)
+    if not samples:
+        return None
+    last = max(left.maximum, *(s.physical_position_interval_px.maximum for s in samples if s.polarity < 0))
+    first = min(right.minimum, *(s.physical_position_interval_px.minimum for s in samples if s.polarity > 0))
+    if last+local > first:
+        return None
+    low_side = bool(missing) == (direction > 0)
+    bound = right if low_side else left
+    limits = [bound, *(s.physical_position_interval_px for s in samples if (s.polarity > 0) == low_side)]
+    full = FiniteInterval(min(v.minimum for v in limits), max(v.maximum for v in limits))
+    proof = AnchoredWidthReserve(anchor.observation_id, bool(missing), full, aperture,
+        SPEC.transition_gap_px(scale), ordinals, peer_ids,
+        tuple(m.geometry_id for m in owner.output_footprints[index].members), cycle,
+        _span(original.required_source_footprint, k), relation.separator_band_observation_id,
+        tuple(t.transition_id for t in samples))
+    return _clear_reserve(proof, frame, index, original, contacts, target)
 
 
 def _unresolved_contact(samples, sign, strip, cross):
@@ -634,6 +770,11 @@ def _measured_window(owner, row, members, placements, index, original, cycle, ta
         return original
     peers = ()
     if any(b.use != SequenceBindingUse.PHASE_ANCHOR for b in direct):
+        if cycle and len(direct) == 1:
+            scale = placements[0].source_scan_geometry.scale_authority.width_axis_px_per_mm.maximum
+            reserve = _paired_reserve(owner, placements, index, bindings.index(None), direct[0], original,
+                                      cycle, scale, contacts, target)
+            return original if reserve is None else _balanced_window(row, original, members, reserve, target)
         if not cycle or len(direct) != 2:
             return original
         peers = _corroborating_ordinals(fit, index, placements)
@@ -666,6 +807,9 @@ def _measured_window(owner, row, members, placements, index, original, cycle, ta
         if result is None:
             reserve = _anchored_reserve(owner, placements, index, missing, direct[0], edges[0],
                                         original, cycle, scale, contacts, target)
+            if reserve is None:
+                reserve = _paired_reserve(owner, placements, index, missing, direct[0], original,
+                                          cycle, scale, contacts, target)
             return original if reserve is None else _balanced_window(row, original, members, reserve, target)
         contact, middle, bound = result
         edges.insert(missing, bound)

@@ -869,6 +869,10 @@ When only one end is clear, X5 Crop can check the width against at least two com
 the strip. It keeps the widest possible frame, including tilted corners and the transition at each
 end. If extra space remains on both ends, it can trim an equal number of pixels from each.
 A possible image edge in the area to be removed on the estimated side keeps the original crop in place.
+If the clear end borders a complete photo, X5 Crop can also follow both edges of the gap and
+check the width against another complete photo on the strip. Each photo keeps the space it needs,
+even when the top and bottom edges vary. This check covers both ends. If either cut could cross
+an image edge, the original crop stays in place.
 
 For a slanted gap, X5 Crop checks the edge at several points along its length. If only one end is
 unclear, it can check nearby color, brightness, and texture. A consistent edge can reduce the extra
