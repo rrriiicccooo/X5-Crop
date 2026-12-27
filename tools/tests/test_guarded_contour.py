@@ -131,7 +131,8 @@ class GuardedContourTest(unittest.TestCase):
                 self.assertIsNone(self.separated_read(dark, issue=issue), (dark, issue))
         self.assertIsNone(self.separated_read(issue="no_contact"))
 
-    def flanks(self, dark, *, shift=0., missing=False, replay=None, room=None, delta=0., other=None):
+    def flanks(self, dark, *, shift=0., missing=False, replay=None, room=None, delta=0., other=None,
+               projection=False, vertex=False, stock=None):
         x = 39.5 if dark else 79.5
         polarity = -1 if dark else 1
         first = Span(4., 39.5)
@@ -151,12 +152,44 @@ class GuardedContourTest(unittest.TestCase):
                 full_direction_interval_degrees=Span(-1., 1.), sequence_connection_constraint=None,
                 full_position_interval_px=Span.exact(position), effective_full_position_interval_px=Span.exact(position),
                 position_protection_interval_px=None)
+            if projection:
+                edge = edges[key]
+                edge.full_position_interval_px = edge.effective_full_position_interval_px = Span(x-8, x+8)
+                edge.position_protection_interval_px = edge.full_position_interval_px
+                edge.fit_position_interval_px = Span.exact(x)
+                edge.fit_direction_interval_degrees = Span.exact(0.)
+                edge.full_direction_interval_degrees = Span(-4., 4.)
+                if vertex and i:
+                    edge.physical_line_region = PhysicalLineRegion(28., ((x+8, .069), (x-8, .069)))
         self.work = NativeCompartmentBudget("src", "lane", available_value_visits=self.limit if room is None else room,
                                             maximum_temporary_bytes=self.limit, persistent_input_bytes=0)
         current = Span(2., 60.+delta) if dark else Span(59.+delta, 117.)
+        divider = None if stock is None else NS(plan=NS(read_interval=(0, 120)), material_mask_hex=_pack(stock))
         return measure_flanks(None if replay else self.image, 1, dark, tuple(edges), edges, raw, self.span,
             tuple((t, own) for t in self.traces), tuple((t, peer) for t in self.traces), (), self.refs,
-            2, 8, self.image.shape[:2], current, own, self.work, replay=replay)
+            2, 8, self.image.shape[:2], current, own, self.work, divider=divider, replay=replay)
+
+    def test_joint_sweep_preserves_the_full_projection_on_any_missing_stock_or_joint_corner(self):
+        for dark in (False, True):
+            full = self.flanks(dark, projection=True)
+            read = self.flanks(dark, projection=True, stock=self.mask)
+            cost = sum(step.value_visit_bound for step in self.work.steps)
+            self.assertEqual(read.prior_projection_limit_px, full.protected_limit_px)
+            self.assertEqual(read.protected_limit_px, full.protected_limit_px + (-1 if dark else 1))
+            self.assertEqual(read, self.flanks(dark, projection=True, stock=self.mask, replay=read))
+            self.assertEqual(full, self.flanks(dark, projection=True, stock=self.mask, room=cost-1))
+            self.assertFalse(self.work.exhausted)
+            self.assertEqual(full, self.flanks(dark, projection=True, stock=self.mask, vertex=True))
+            # Between two of the original rays, not at any RGB patch centre.
+            broken = self.mask.copy()
+            center = 50 if dark else 69
+            broken[center-1:center+1, 20] = False
+            self.assertEqual(full, self.flanks(dark, projection=True, stock=broken, replay=read))
+            self.assertEqual(sum(step.value_visit_bound for step in self.work.steps), cost)
+            invalid = replace(read, original_rgb_hex="0"*len(read.original_rgb_hex))
+            failed = self.flanks(dark, projection=True, stock=self.mask, replay=invalid)
+            self.assertIsNone(failed.protected_limit_px)
+            self.assertIsNone(failed.prior_projection_limit_px)
 
     def test_two_flanks_preserve_every_peak_and_do_not_spend_the_other_margin(self):
         for dark in (False, True):

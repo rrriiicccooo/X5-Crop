@@ -405,7 +405,7 @@ def measure_guarded_source_protection(pixels, guarded, query, edges, raw, work, 
             read = measure_flanks(pixels, ordinal, dark, aliases, edges, raw, photo.protected_trace_interval_px,
                 parts[index].original_trace_bounds, parts[other].original_trace_bounds, facts,
                 guarded.face_read.references, guard, SPEC.local_window_px(scale), guarded.source_shape,
-                current, witness, work, replay=previous)
+                current, witness, work, divider=divider, replay=previous)
             if read is None:
                 continue
             flanks.append(read)

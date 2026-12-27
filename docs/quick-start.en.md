@@ -58,7 +58,8 @@ two complete neighbors and clear gaps on both sides can also help identify exces
 If the scan confirms an unusually wide gap on one side, X5 Crop can trim that border alone
 and leave the opposite edge in place.
 Where several edges appear near a gap, the program checks colors on both sides to identify which
-edges belong to each photo. It keeps any area that could belong to the photo.
+edges belong to each photo. If a slanted edge leaves a wider border on one side, it also checks
+the film base column by column and keeps any area that could belong to the photo.
 If a photo reaches the end of the scan, X5 Crop keeps that edge in place and trims excess space
 on the opposite side only when it can verify that the photo stays intact.
 The crop retains the transition between

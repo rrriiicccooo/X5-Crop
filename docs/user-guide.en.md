@@ -870,6 +870,9 @@ A possible image edge in the area to be removed on the estimated side keeps the 
 For a slanted gap, X5 Crop checks the edge at several points along its length. If only one end is
 unclear, it can check nearby color, brightness, and texture. A consistent edge can reduce the extra
 space allowed for tilt. Conflicting measurements keep the wider margin.
+When uncertainty about both position and tilt widens the same border, X5 Crop checks the colors on
+both sides of the gap and examines the strip it would remove column by column. If the film base
+continues across that strip, it can trim just the wider border and leave the opposite edge in place.
 
 X5 Crop allows room for deskew and pixel rounding while protecting the entire image and all four corners.
 When an edge is uncertain, the program can recheck both outer edges of the film at that photo.
