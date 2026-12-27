@@ -4,6 +4,8 @@ A supported proposal keeps its original cycle. Before the final content check,
 registered ends may locate their own photograph. An inferred end needs
 separate source corroboration and retains its full aperture envelope.
 An anchor with independent widths alone can release only symmetric padding.
+An interior estimate can lose a single margin only with an independently
+measured separation and complete protection of both estimated ends.
 """
 
 from dataclasses import dataclass, replace
@@ -11,7 +13,8 @@ import math
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from .inferred_contact import (
-    InferredContact, TransportBracket, confirm_inferred_end, contact_samples, signed_broad_contact, stock_corridor,
+    InferredContact, TransportBracket, confirm_inferred_end, contact_samples, displaced_stock, signed_broad_contact,
+    stock_corridor,
 )
 from .model import BoundaryAxis, BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, PositionSource
 from .native_terminal_stock_protection import TerminalStockProtection, terminal_stock_protections
@@ -188,24 +191,77 @@ class AnchoredWidthReserve:
         return FiniteInterval(left+trim, right-trim) if trim > 0 else None
 
     def covers(self, window, cycle):
-        k = int(window.width_axis == BoundaryAxis.Y)
-        length = window.source_extent.width if k == 0 else window.source_extent.height
-        target = window.fixed_size.raster_target(length)[0]
-        limits = self.balanced_span(window, target)
-        return (limits is not None and cycle == self.cycle_px > 0 and type(self.guard_px) is int and self.guard_px > 0
-                and math.isclose(self.original_span_px.width, cycle, rel_tol=0., abs_tol=1e-8)
-                and self.width_px.minimum > 0 and self.width_px.contains(window.fixed_size.frame_width_px)
-                and len(self.peer_ordinals) >= 2 and window.lane_ordinal not in self.peer_ordinals
+        return (len(self.peer_ordinals) >= 2 and window.lane_ordinal not in self.peer_ordinals
                 and self.peer_ordinals == tuple(sorted(set(self.peer_ordinals))) and self.peer_ordinals[0] > 0
                 and len(self.peer_ids) == 2*len(self.peer_ordinals) == len(set(self.peer_ids))
                 and self.anchor_id not in self.peer_ids
-                and self.member_ids == tuple(m.geometry_id for m in window.member_budgets)
-                and limits == _span(window.required_source_footprint, k)
-                and target <= limits.width == window.joint_spans_px[0] < cycle
-                and window.requested_source_footprint == window.required_source_footprint
-                and window.guard.length is None and window.guard.cross is None and not window.saturation_facts
-                and window.terminal_pair is None and window.veto_position_basis is None
-                and window.raster_source_footprint is None and window.field_source_footprint is None)
+                and _reserve_covers(self, window, cycle))
+
+
+def _reserve_covers(proof, window, cycle):
+    k = int(window.width_axis == BoundaryAxis.Y)
+    length = window.source_extent.width if k == 0 else window.source_extent.height
+    target = window.fixed_size.raster_target(length)[0]
+    limits = proof.balanced_span(window, target)
+    return (limits is not None and cycle == proof.cycle_px > 0 and type(proof.guard_px) is int and proof.guard_px > 0
+            and math.isclose(proof.original_span_px.width, cycle, rel_tol=0., abs_tol=1e-8)
+            and proof.width_px.minimum > 0 and proof.width_px.contains(window.fixed_size.frame_width_px)
+            and proof.member_ids == tuple(m.geometry_id for m in window.member_budgets)
+            and limits == _span(window.required_source_footprint, k)
+            and target <= limits.width == window.joint_spans_px[0] < cycle
+            and window.requested_source_footprint == window.required_source_footprint
+            and window.guard.length is None and window.guard.cross is None and not window.saturation_facts
+            and window.terminal_pair is None and window.veto_position_basis is None
+            and window.raster_source_footprint is None and window.field_source_footprint is None)
+
+
+@dataclass(frozen=True, slots=True)
+class SeparatedMargin:
+    """One wider margin corroborated by both faces of the adjacent stock."""
+
+    high: bool
+    low_edge_px: FiniteInterval
+    high_edge_px: FiniteInterval
+    flank_px: FiniteInterval
+    width_px: FiniteInterval
+    guard_px: int
+    peer_ids: tuple[ObservationId, ObservationId]
+    transition_ids: tuple[ObservationId, ...]
+    member_ids: tuple[str, ...]
+    cycle_px: float
+    original_span_px: FiniteInterval
+
+    def balanced_span(self, window, target):
+        # Keep both full predicted intervals. The independent stock reading
+        # limits how far to balance, never replaces an inferred boundary.
+        k = int(window.width_axis == BoundaryAxis.Y)
+        protected = _span(window.mandatory_source_footprint, k)
+        low, high = self.low_edge_px, self.high_edge_px
+        left, right = self.original_span_px.minimum, self.original_span_px.maximum
+        g = self.guard_px
+        if not (left+g <= low.minimum and low.maximum < high.minimum and high.maximum <= right-g
+                and left <= protected.minimum and protected.maximum <= right):
+            return None
+        if self.high:
+            if not low.maximum < self.flank_px.minimum <= self.flank_px.maximum < high.minimum-g:
+                return None
+            space = right-max(high.maximum+g, protected.maximum)
+            imbalance = left+right-low.maximum-self.flank_px.maximum-g
+        else:
+            if not low.maximum+g < self.flank_px.minimum <= self.flank_px.maximum < high.minimum:
+                return None
+            space = min(low.minimum-g, protected.minimum)-left
+            imbalance = self.flank_px.minimum+high.minimum-g-left-right
+        trim = math.floor(min(space, imbalance, right-left-max(target, self.width_px.maximum)))
+        if trim <= 0:
+            return None
+        return FiniteInterval(left, right-trim) if self.high else FiniteInterval(left+trim, right)
+
+    def covers(self, window, cycle):
+        return (type(self.high) is bool and window.lane_ordinal > 1
+                and len(self.peer_ids) == len(set(self.peer_ids)) == 2
+                and bool(self.transition_ids) and len(set(self.transition_ids)) == len(self.transition_ids)
+                and _reserve_covers(self, window, cycle))
 
 
 def _independent_groups(bindings):
@@ -465,6 +521,73 @@ def _bracketed_edges(owner, placements, index, bindings, direct, cross, contacts
     return TransportBracket(*gaps[::direction], tuple(b.observation_id for b in peers), width), edges, centers
 
 
+def _separated_margin(owner, placements, index, original, cycle, target, cross, contacts, scale):
+    """An unusually long separation may explain one side of an interior slot."""
+    fit = owner.sequence_fit
+    direction = fit.template.direction
+    reach = fit.template.pitch_px.maximum-fit.template.frame_width_px.minimum
+    if (owner.frame_member_indices or not 0 < index < len(owner.output_footprints)-1
+            or direction != original.sequence_direction or reach <= 0
+            or not _same_grid(owner, placements, (index,))):
+        return None
+    frame = placements[0].frames[index]
+    edges = (frame.start, frame.end)
+    if any(e.line_evidence is not None for e in edges):
+        return None
+    for p in placements[1:]:
+        other = p.frames[index]
+        for a, b in zip(edges, (other.start, other.end), strict=True):
+            if (b.line_evidence is not None or b.position_observation_ids != a.position_observation_ids
+                    or b.full_position_interval_px != a.full_position_interval_px
+                    or b.canonical_position_px != a.canonical_position_px
+                    or b.named_position_inference != a.named_position_inference):
+                return None
+    k = int(original.width_axis == BoundaryAxis.Y)
+    current = _span(original.required_source_footprint, k)
+    length = original.source_extent.width if not k else original.source_extent.height
+    gap = SPEC.transition_gap_px(scale)
+    aperture = fit.template.frame_width_px
+    width = FiniteInterval(aperture.minimum, aperture.maximum)
+    bounds = tuple(e.full_position_interval_px for e in edges[::direction])
+    if bounds[0].minimum < current.minimum+gap or bounds[1].maximum > current.maximum-gap:
+        return None
+    result = None
+    for side, edge in enumerate(edges):
+        j = index+(-1, 1)[side]
+        pair = fit.role_bindings[2*j:2*j+2]
+        adjacent = [r for r in fit.adjacency_relations if r.relation_ordinal == index+side]
+        if (len(adjacent) != 1 or not isinstance(adjacent[0], SeparatorRelation)
+                or len(pair) != 2 or not _independent_groups(pair)
+                or any(b.use != SequenceBindingUse.PHASE_ANCHOR for b in pair)
+                or not _same_grid(owner, placements, (j,))):
+            continue
+        a, b = (_extent(t, cross) for t in pair[::direction])
+        physical = original.fixed_size.frame_width_px
+        if a.maximum >= b.minimum or not b.minimum-a.maximum <= physical <= b.maximum-a.minimum:
+            continue
+        high = bool(side) == (direction > 0)
+        peer = a if high else b
+        # The search must cover every original pixel cell that can be
+        # dropped, including peaks whose centres are outside that range.
+        if high:
+            if peer.maximum < math.floor(current.maximum+.5)+.5 or peer.minimum <= bounds[1].maximum:
+                continue
+        elif peer.minimum > math.ceil(current.minimum-.5)-.5 or peer.maximum >= bounds[0].minimum:
+            continue
+        limit = edge.canonical_position_px + (-reach if high else reach)
+        stock = displaced_stock(contacts(index, edge, edge, length), high, cross, peer, limit, scale)
+        if stock is None:
+            continue
+        flank, ids = stock
+        proof = SeparatedMargin(high, *bounds, flank, width, gap, tuple(t.observation_id for t in pair), ids,
+            tuple(m.geometry_id for m in owner.output_footprints[index].members), cycle, current)
+        if proof.balanced_span(original, target) is not None:
+            if result is not None:
+                return None
+            result = proof
+    return result
+
+
 def _measured_window(owner, row, members, placements, index, original, cycle, target, contacts):
     fit = owner.sequence_fit
     bindings = fit.role_bindings[2*index:2*index+2]
@@ -508,7 +631,8 @@ def _measured_window(owner, row, members, placements, index, original, cycle, ta
                 fitted[bindings.index(direct[0])] = centers[0]
             centers = fitted
         elif not direct:
-            return original
+            reserve = _separated_margin(owner, placements, index, original, cycle, target, cross, contacts, scale)
+            return original if reserve is None else _balanced_window(row, original, members, reserve, target)
     if len(direct) == 1 and bracket is None:
         missing = bindings.index(None)
         result = confirm_inferred_end(owner, placements, index, missing, cross, edges[0], contacts, scale)

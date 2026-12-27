@@ -14,14 +14,16 @@ from x5crop.detection.photo_geometry.inferred_contact import (
 )
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.measured_transport import (
-    MeasuredTransportPair, _anchored_reserve, _bracketed_edges, _guarded_window, measured_transport_windows,
+    MeasuredTransportPair, _anchored_reserve, _bracketed_edges, _guarded_window, _separated_margin,
+    measured_transport_windows,
 )
 from x5crop.detection.photo_geometry.measurement_model import BroadMaterialTraceObservation, MaterialBackgroundSide
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, PositionSource
 from x5crop.detection.photo_geometry.native_terminal_stock_protection import TerminalStockProtection
 from x5crop.detection.photo_geometry.output_model import SequenceProjectionConstraintBasis, fixed_output_rectangle
 from x5crop.detection.photo_geometry.template_model import (
-    SequenceBindingUse, SequenceRoleBinding, SequenceRoleLineEvidence, SourceFrameWidthAuthorityBasis,
+    SeparatorRelation, SeparatorRelationKind, SequenceBindingUse, SequenceRoleBinding, SequenceRoleLineEvidence,
+    SourceFrameWidthAuthorityBasis,
 )
 
 
@@ -333,6 +335,68 @@ class InferredContactTest(unittest.TestCase):
         samples = tuple(self.sample(x, t, sign) for t in range(0, 101, 20) for x, sign in
                         ((110, -1), (140, 1), (240, -1), (270, 1)))
         return common, samples
+
+    def test_only_one_separated_margin_can_move_and_all_inferred_positions_remain(self):
+        relations = tuple(SeparatorRelation(i, SeparatorRelationKind.NOMINAL, Span.exact(0.), 0.) for i in (1, 2))
+        base, = compose_source((photo(2, 137., 106., 50.),), 109.).windows
+        self.assertEqual([min(p[0] for p in base.required_source_footprint),
+                          max(p[0] for p in base.required_source_footprint)], [135.5, 244.5])
+        target = base.fixed_size.raster_target(400)
+        for direction in (1, -1):
+            for high in (False, True):
+                owner, _ = self.bracket_scene(direction)
+                fit = owner.sequence_fit
+                fit.frame_width_inference = None
+                fit.adjacency_relations = relations
+                owner.output_footprints[1].members[0].geometry_id = "slot:2"
+                original = replace(base, sequence_direction=direction)
+                positions = ((225., -1), (270., 1)) if high else ((110., -1), (155., 1))
+                samples = tuple(self.sample(x, t, sign) for t in range(0, 101, 20) for x, sign in positions)
+
+                def measure(reads=samples):
+                    return _separated_margin(owner, owner.placements, 1, original, 109., target[0],
+                                             self.cross, lambda *args: reads, 10.)
+
+                proof = measure()
+                self.assertIsNotNone(proof)
+                self.assertIs(proof.high, high)
+                self.assertEqual(len(proof.transition_ids), 12)
+                span = proof.balanced_span(original, target[0])
+                self.assertEqual(span, Span(135.5, 243.5) if high else Span(136.5, 244.5))
+                vertical = replace(original, width_axis=BoundaryAxis.Y,
+                                   mandatory_source_footprint=tuple((y, x) for x, y in original.mandatory_source_footprint))
+                self.assertEqual(proof.balanced_span(vertical, target[0]), span)
+                requested = tuple((span.minimum if x < 190. else span.maximum, y)
+                                  for x, y in original.required_source_footprint)
+                trial = replace(original, measured_transport=proof, joint_spans_px=(span.width, original.joint_spans_px[1]),
+                                requested_source_footprint=requested, required_source_footprint=requested)
+                self.assertTrue(proof.covers(trial, 109.))
+                self.assertEqual(trial.expected_dimensions(109., target), trial.joint_spans_px)
+                self.assertFalse(replace(proof, member_ids=()).covers(trial, 109.))
+                self.assertFalse(replace(proof, transition_ids=proof.transition_ids*2).covers(trial, 109.))
+                self.assertIsNone(replace(proof, width_px=Span(97., 109.)).balanced_span(original, target[0]))
+                self.assertIsNone(replace(proof, flank_px=Span(139., 241.)).balanced_span(original, target[0]))
+                protected = replace(original, mandatory_source_footprint=rectangle(135.5, 50., 109., 50.))
+                self.assertIsNone(proof.balanced_span(protected, target[0]))
+                self.assertIsNone(measure(samples[:-4]))
+                self.assertIsNone(measure(samples[::2]))
+                # Even one unresolved or weak peak on the strip invalidates clearance.
+                t = self.sample(244. if high else 136., 40, -1 if high else 1)
+                self.assertIsNone(measure((*samples, t)))
+                self.assertIsNone(measure((*samples, replace(t, native_broad_luma=False))))
+                self.assertIsNone(measure((*samples, self.sample(230. if high else 150., 40, -t.polarity))))
+                other = tuple(self.sample(x, t, sign) for t in range(0, 101, 20)
+                              for x, sign in (((110., -1), (155., 1)) if high else ((225., -1), (270., 1))))
+                self.assertIsNone(measure(samples+other))
+                owner.frame_member_indices = ((0,), (0,), (0,))
+                self.assertIsNone(measure())
+                owner.frame_member_indices = ()
+                fit.adjacency_relations = ()
+                self.assertIsNone(measure())
+                fit.adjacency_relations = relations
+                j = 2 if high == (direction > 0) else 0
+                owner.output_footprints[j].enclosing_veto_indices = (0,)
+                self.assertIsNone(measure())
 
     def test_brackets_in_both_directions_require_complete_independent_neighbors(self):
         def measure(common, samples):

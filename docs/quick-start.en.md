@@ -53,6 +53,8 @@ advance even if other photos have estimated positions. When only one end is clea
 check the width against several complete photos and trim both ends equally while keeping the
 widest possible frame. For a photo with an estimated position,
 two complete neighbors and clear gaps on both sides can also help identify excess space.
+If the scan confirms an unusually wide gap on one side, X5 Crop can trim that border alone
+and leave the opposite edge in place.
 Where several edges appear near a gap, the program checks colors on both sides to identify which
 edges belong to each photo. It keeps any area that could belong to the photo.
 If a photo reaches the end of the scan, X5 Crop keeps that edge in place and trims excess space

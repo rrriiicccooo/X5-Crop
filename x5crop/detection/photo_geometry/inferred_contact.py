@@ -156,6 +156,34 @@ def stock_corridor(samples, high, cross, peer, scale, *, fit_center):
     return FiniteInterval(low, upper), None if face is None else face[0]
 
 
+def displaced_stock(samples, high, cross, peer, limit, scale):
+    """Test a registered separation beyond a predicted face, without relocating that face.
+
+    The anchored neighbor fixes the outside of the search. Look all the
+    way from it to the physical search limit, including peaks outside the
+    estimated position. Even a weak intervening peak can veto clearance.
+    """
+    lo, hi = (limit, peer.maximum) if high else (peer.minimum, limit)
+    selected, unresolved = [], []
+    for t in samples:
+        v = t.physical_position_interval_px
+        if not cross.contains(t.trace_coordinate_px) or v.maximum < lo or v.minimum > hi:
+            continue
+        adjacent = t.polarity == (1 if high else -1)
+        on_peer = v.maximum >= peer.minimum and v.minimum <= peer.maximum
+        if signed_broad_contact(t) and (not adjacent or on_peer):
+            selected.append(t)
+        elif not (adjacent and on_peer):
+            unresolved.append(v)
+    result = stock_corridor(selected, high, cross, peer, scale, fit_center=False)
+    if result is None:
+        return None
+    flank, _ = result
+    if any((v.maximum >= flank.maximum if high else v.minimum <= flank.minimum) for v in unresolved):
+        return None
+    return flank, tuple(t.transition_id for t in selected)
+
+
 def confirm_inferred_end(common, placements, index, role, cross, anchor, source, scale):
     """Validate an interior contact against the unchanged strip and the adjacent slot."""
     fit = common.sequence_fit
