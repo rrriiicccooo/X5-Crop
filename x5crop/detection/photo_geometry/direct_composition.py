@@ -6,6 +6,7 @@ from itertools import groupby
 
 from ...domain import Box, EvidenceState, FiniteInterval, WorkspaceExtent
 from ...geometry.convex import ConvexPolygon, clip_convex_polygon_to_bounds
+from .aperture_height_margin import ApertureHeightMargin, measured_height_windows
 from .inferred_contact import registered_contacts
 from .measured_transport import (
     AnchoredWidthReserve, ApertureMargin, MeasuredTransportPair, SeparatedMargin, measured_transport_windows,
@@ -95,6 +96,7 @@ class DirectPhotoWindow:
     field_source_footprint: ConvexPolygon | None = None
     prior_strip_normal_px: FiniteInterval | None = None
     paired_rail_trim_px: tuple[int, int] | None = None
+    aperture_height: ApertureHeightMargin | None = None
 
     def before_rail_trim(self):
         """Rebuild the full-axis geometry used by the original transport proof."""
@@ -140,6 +142,12 @@ class DirectPhotoWindow:
                              basis=self.veto_position_basis)
         dimensions = _dimensions(self.fixed_size, max(cycle, w), h, target, self.prior_strip_normal_px,
                                  self.width_axis, requirement)
+        if self.aperture_height is not None:
+            proof = self.aperture_height
+            if (cycle or not proof.covers(self)
+                    or not math.isclose(dimensions[1], proof.original_normal_px.width, rel_tol=0., abs_tol=1.e-8)):
+                raise ValueError("paired aperture lost the original cross-axis allocation")
+            return dimensions[0], self.joint_spans_px[1]
         if self.measured_transport is not None:
             proof = self.measured_transport
             span = proof.balanced_span(self, target[0])
@@ -154,6 +162,7 @@ class DirectPhotoWindow:
     @property
     def supported(self):
         return (all(f.source_boundary for f in self.saturation_facts)
+                and (self.aperture_height is None or self.aperture_height.covers(self))
                 and self.guard.covered(self.required_source_footprint, self.width_axis)
                 and self.coverage.state == EvidenceState.SUPPORTED
                 and bool(self.member_budgets)
@@ -370,29 +379,32 @@ def compose_selected(lanes):
     if len(lanes) == 1 and lanes[0].output_footprints:
         lane = lanes[0]
         target = lane.selected_placement
+        primary = (isinstance(target, FormatPlacement) and lane.primary_output_qualification is not None
+                   and lane.primary_output_qualification.state == EvidenceState.SUPPORTED)
         if lane.terminal_composition is not None:
             if tuple(w.geometry_id for w in lane.terminal_composition.windows) != tuple(
                     row.geometry_id for row in lane.output_footprints):
                 raise ValueError("end balance changed the selected photo identities")
-            return lane.terminal_composition
-        plan = (target.delivery_composition(registered_contacts(lane.prepared)) if isinstance(target, CommonHOutput)
-                else target.composition if isinstance(target, CommonPhaseOutput)
-                else lane.placement_proposal.composition)
+            plan = lane.terminal_composition
+        else:
+            plan = (target.delivery_composition(registered_contacts(lane.prepared)) if isinstance(target, CommonHOutput)
+                    else target.composition if isinstance(target, CommonPhaseOutput)
+                    else lane.placement_proposal.composition)
         if lane.raster_exterior is not None:
             from .native_raster_exterior import compose_raster_material
 
-            plan = compose_raster_material(plan, lane.output_footprints, lane.raster_exterior,
+            return compose_raster_material(plan, lane.output_footprints, lane.raster_exterior,
                 lane.prepared.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum,
                 phase=target if isinstance(target, CommonPhaseOutput) else None,
                 common=target if isinstance(target, CommonHOutput) else None,
                 native=(lane.prepared.native_optical_ordinals, lane.primary_output_qualification.evidence)
-                if isinstance(target, FormatPlacement) and lane.primary_output_qualification is not None
-                and lane.primary_output_qualification.state == EvidenceState.SUPPORTED else None)
-        elif isinstance(target, CommonPhaseOutput):
-            plan = target.delivery_composition
-        elif (isinstance(target, FormatPlacement) and lane.primary_output_qualification is not None
-                and lane.primary_output_qualification.state == EvidenceState.SUPPORTED):
+                if primary else None)
+        if isinstance(target, CommonPhaseOutput):
+            return target.delivery_composition
+        if primary and lane.terminal_composition is None:
             plan = measured_transport_windows(target, plan, primary_rows=lane.output_footprints)
+        if isinstance(target, CommonHOutput) or primary:
+            return measured_height_windows(target, lane.output_footprints, plan)
         return plan
     rows = tuple(row for lane in lanes for row in lane.output_footprints)
     cycle = max((inferred_cycle(lane.selected_placement.sequence_fit) for lane in lanes

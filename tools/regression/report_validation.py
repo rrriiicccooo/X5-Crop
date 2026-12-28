@@ -3018,15 +3018,9 @@ def _replay_source_composition(geometry, phase_selections, development, layout):
                           qualification.evidence)
             expected = compose_raster_material(expected, rows, read, scale, phase=phase if phase_plan else None,
                                                native=native)
-    if expected is not None and phase_plan is None and any(
-            w.get("terminal_pair") is not None for w in (geometry.get("source_composition") or {}).get("windows", ())):
-        expected = _replay_terminal_pairs(expected, rows, geometry, development)
-    elif common_plan is not None and geometry["lanes"][0].get("raster_exterior") is None:
-        expected = common_plan.delivery_composition(_replay_contacts(geometry, development))
-    elif (expected is not None and phase_plan is None and len(geometry["lanes"]) == 1
-          and geometry["lanes"][0].get("raster_exterior") is None):
-        from x5crop.detection.photo_geometry.measured_transport import measured_transport_windows
-
+    ordinary = None
+    if (expected is not None and phase_plan is None and common_plan is None and len(geometry["lanes"]) == 1
+            and geometry["lanes"][0].get("raster_exterior") is None):
         lane = geometry["lanes"][0]
         qualification = lane["primary_output_qualification"]
         if qualification is not None and qualification["state"] == EvidenceState.SUPPORTED.value:
@@ -3034,8 +3028,20 @@ def _replay_source_composition(geometry, phase_selections, development, layout):
             if (parent["placement_id"] != lane["selected_placement_id"]
                     or lane["phase_status"] != PhaseFitStatus.RESOLVED.value):
                 raise ValueError("measured placement must reproduce the resolved source phase")
-            expected = measured_transport_windows(_read_common_proof(parent, FormatPlacement), expected,
-                                                   primary_rows=tuple(rows))
+            ordinary = _read_common_proof(parent, FormatPlacement)
+    if expected is not None and phase_plan is None and any(
+            w.get("terminal_pair") is not None for w in (geometry.get("source_composition") or {}).get("windows", ())):
+        expected = _replay_terminal_pairs(expected, rows, geometry, development)
+    elif common_plan is not None and geometry["lanes"][0].get("raster_exterior") is None:
+        expected = common_plan.delivery_composition(_replay_contacts(geometry, development))
+    elif ordinary is not None:
+        from x5crop.detection.photo_geometry.measured_transport import measured_transport_windows
+
+        expected = measured_transport_windows(ordinary, expected, primary_rows=tuple(rows))
+    if (common_plan is not None or ordinary is not None) and geometry["lanes"][0].get("raster_exterior") is None:
+        from x5crop.detection.photo_geometry.aperture_height_margin import measured_height_windows
+
+        expected = measured_height_windows(common_plan or ordinary, rows, expected)
     if "source_composition" not in geometry or geometry["source_composition"] != typed_read_model(expected):
         raise ValueError("source composition does not reproduce the selected physical obligations")
     return expected

@@ -42,37 +42,14 @@ run reports an output error.
 
 ## Read the result
 
-X5 Crop writes TIFFs directly from the scan, aiming for about 3% on each side while preserving the full
-photo. Margins and pixel dimensions can vary between photos on the same strip. Where the edges are
-clear, the program can trim excess space on one side, including confirmed scanner background.
-If the edges vary or only part of the film shows at an end, it checks both edges of each photo
-and keeps the transition at the first color change.
-X5 Crop can follow both film edges from a neighboring photo. If the film ends before the scan
-does, it checks where the strip ends. It can trim equal amounts of confirmed background from
-both sides while keeping the photo centered.
-If the background varies in color, X5 Crop checks the film edges at both ends and between
-photos, then trims the wider margin first when those measurements agree.
-For an angled strip, it can follow the film edges between two gaps to check which side of each photo
-has extra scanner background.
-If a border includes extra background at the end of the scan, X5 Crop checks both ends of
-the photo and the position and tilt of its edges before trimming just the wider side.
-To reduce uneven borders, it checks the photo size against other frames and follows slanted gaps
-at several points. A photo with two clear edges can have less extra space for variations in film
-advance even if other photos have estimated positions. When only one end is clear, X5 Crop can
-check both edges of a gap and compare widths across complete photos. It can trim both ends
-equally while keeping the widest possible frame. For a photo with an estimated position,
-two complete neighbors and clear gaps on both sides can also help identify excess space.
-If the scan confirms an unusually wide gap on one side, X5 Crop can trim that border alone
-and leave the opposite edge in place.
-Where several edges appear near a gap, the program checks colors on both sides to identify which
-edges belong to each photo. If a slanted edge leaves a wider border on one side, it also checks
-the film base column by column and keeps any area that could belong to the photo.
-If a photo reaches the end of the scan, X5 Crop keeps that edge in place and trims excess space
-on the opposite side only when it can verify that the photo stays intact.
-The crop retains the transition between
-film and scanner background at either end. When a continuous band of film base separates a photo
-from an end marking, the crop keeps the band and can trim excess space toward the marking.
-An uncertain edge can keep a wider margin without widening the borders of other photos.
+X5 Crop writes each TIFF directly from the scan, aiming for about 3% on each side while preserving
+the full photo. It measures the frame size across the strip and sets margins for each photo separately,
+so TIFFs from the same strip may have different pixel dimensions.
+
+The program checks both edges at several points on each photo and compares measurements across photos.
+If both sides have extra space, it can trim them equally and keep the photo centered. If only one side
+has confirmed extra space, it can trim that side alone. A photo reaching the end of the scan keeps that
+edge intact. Uncertain edges may need wider margins without affecting other photos.
 
 ```text
 x5_crop_output/

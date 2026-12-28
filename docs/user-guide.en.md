@@ -849,6 +849,11 @@ each photo before trimming equal amounts of extra background from both sides. Th
 center in place and leaves the other pair of margins unchanged. A photo with uncertain edges
 keeps the extra space it needs.
 
+X5 Crop checks the distance between the two long edges of the image near the start, middle, and end
+of a photo and compares it with other photos on the strip. When both edges are clear, the measurements
+agree, and there is extra space on both sides, it can trim both margins equally. The photo stays centered
+and the other two margins stay in place. On a vertical scan, this trims the left and right margins.
+
 If the film ends before the scan does, X5 Crop checks the actual end of the strip and the film edges
 beside each photo. It can follow both edges from a neighboring frame and check the background column
 by column. Along the strip, it checks both ends of the photo at several points, both faces of each

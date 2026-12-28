@@ -749,6 +749,14 @@ def _validate_fixed_size_outputs(
                 # The report replay has rejoined both measured faces and
                 # recomputed this exact single-axis reduction before scoring.
                 minimum = width, minimum[1]
+            if output.get("aperture_height") is not None:
+                from x5crop.detection.photo_geometry.direct_composition import DirectPhotoWindow
+                from .report_validation import _read_common_proof
+
+                window = _read_common_proof(output, DirectPhotoWindow)
+                minimum = window.expected_dimensions(0., minimum)
+                if minimum != window.joint_spans_px or window.paired_rail_trim_px is not None:
+                    raise ValueError(f"{sample_id} measured aperture changed the original width allocation")
             if output.get("paired_rail_trim_px") is not None:
                 from x5crop.detection.photo_geometry.direct_composition import DirectPhotoWindow
                 from .report_validation import _read_common_proof
