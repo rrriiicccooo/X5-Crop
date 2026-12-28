@@ -1,7 +1,7 @@
 """Solve the delivered source windows from physical obligations, before CandidateGate."""
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import groupby
 
 from ...domain import Box, EvidenceState, FiniteInterval, WorkspaceExtent
@@ -92,9 +92,44 @@ class DirectPhotoWindow:
     measured_transport: MeasuredTransportPair | AnchoredWidthReserve | SeparatedMargin | PartitionEndMargin | None = None
     field_source_footprint: ConvexPolygon | None = None
     prior_strip_normal_px: FiniteInterval | None = None
+    paired_rail_trim_px: tuple[int, int] | None = None
+
+    def before_rail_trim(self):
+        """Rebuild the full-axis geometry used by the original transport proof."""
+        if self.paired_rail_trim_px is None:
+            return self
+        k = int(self.width_axis == BoundaryAxis.Y)
+        height = self.source_extent.width if k else self.source_extent.height
+        a, b = self.paired_rail_trim_px
+        low, high = a-.5, height-.5-b
+        prior = self.raster_source_footprint
+        if (any(type(n) is not int or n < 0 for n in (a, b)) or not 0 < a+b < height
+                or prior is None or height <= self.fixed_size.output_height_px
+                or high-low < raster_target(self)[1] or self.joint_spans_px[1] != high-low
+                or self.required_source_footprint != self.requested_source_footprint
+                or self.guard.cross is not None or self.saturation_facts or self.terminal_pair is not None
+                or self.prior_strip_normal_px is not None or self.field_source_footprint is not None
+                or self.veto_position_basis is not None
+                or {p[1-k] for p in self.required_source_footprint} != {low, high}
+                or min(p[1-k] for p in prior) != -.5 or max(p[1-k] for p in prior) != height-.5):
+            raise ValueError("paired exterior changed the original full-axis obligation")
+        start, end = min(p[k] for p in prior), max(p[k] for p in prior)
+        bounds = (start, low, end, high) if not k else (low, start, high, end)
+        if clip_convex_polygon_to_bounds(prior, bounds) != self.mandatory_source_footprint:
+            raise ValueError("paired exterior changed the protected material")
+        original = tuple(tuple(x if j == k else (-.5 if x == low else height-.5) for j, x in enumerate(p))
+                         for p in self.required_source_footprint)
+        return replace(self, mandatory_source_footprint=prior, raster_source_footprint=None, paired_rail_trim_px=None,
+                       requested_source_footprint=original, required_source_footprint=original,
+                       joint_spans_px=(self.joint_spans_px[0], float(height)))
 
     def expected_dimensions(self, cycle, target):
         """Reconstruct local limits without trusting the requested size or centre."""
+        if self.paired_rail_trim_px is not None:
+            prior = self.before_rail_trim()
+            if cycle or prior.expected_dimensions(cycle, target) != prior.joint_spans_px:
+                raise ValueError("paired exterior changed the original transport or height allowance")
+            return prior.joint_spans_px[0], prior.joint_spans_px[1]-sum(self.paired_rail_trim_px)
         requirement = (self.mandatory_source_footprint if self.guard == WindowGuard()
                        else self.guard.include_visible(self))
         if self.measured_transport is not None and self.field_source_footprint is not None:
@@ -135,7 +170,8 @@ class SourceComposition:
     def supported(self):
         return bool(self.windows) and all(
             w.supported and (w.joint_spans_px[0] >= self.inferred_cycle_px if w.measured_transport is None
-                             else w.measured_transport.covers(w, self.inferred_cycle_px)) for w in self.windows)
+                             else w.measured_transport.covers(w.before_rail_trim(), self.inferred_cycle_px))
+            for w in self.windows)
 
     @classmethod
     def from_windows(cls, cycle, windows):
@@ -346,7 +382,10 @@ def compose_selected(lanes):
             plan = compose_raster_material(plan, lane.output_footprints, lane.raster_exterior,
                 lane.prepared.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum,
                 phase=target if isinstance(target, CommonPhaseOutput) else None,
-                common=target if isinstance(target, CommonHOutput) else None)
+                common=target if isinstance(target, CommonHOutput) else None,
+                native=(lane.prepared.native_optical_ordinals, lane.primary_output_qualification.evidence)
+                if isinstance(target, FormatPlacement) and lane.primary_output_qualification is not None
+                and lane.primary_output_qualification.state == EvidenceState.SUPPORTED else None)
         elif isinstance(target, CommonPhaseOutput):
             plan = target.delivery_composition
         elif (isinstance(target, FormatPlacement) and lane.primary_output_qualification is not None

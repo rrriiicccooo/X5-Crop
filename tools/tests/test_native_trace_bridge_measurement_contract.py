@@ -103,6 +103,22 @@ class NativeTraceBridgeMeasurementContractTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'signal-only'):
             replace(complete,plans=(plan,))
 
+    def test_uncached_signal_blocks_do_not_create_peak_rows_or_lose_tail_bits(self):
+        field = _field(_steps())
+        plan = _plan(field, record_peaks=False, record_gradient_tail=True)
+        with (
+            patch.object(owner, "_corridor_signals", side_effect=AssertionError("unused peak row")),
+            patch.object(owner, "transition_signal_support", wraps=owner.transition_signal_support) as support,
+        ):
+            batch = _measure(field, (plan,))
+        self.assertEqual(len(batch.strips), support.call_count)
+        self.assert_scalar_rows(field, batch)
+        complete = _measure(field, (replace(plan, record_peaks=True),))
+        for strip, full in zip(batch.strips, complete.strips, strict=True):
+            for name in ("positive_mask_hex", "negative_mask_hex", "credible_mask_hex",
+                         "gradient_tail_mask_hex", "original_trace_sources"):
+                self.assertEqual(getattr(strip, name), getattr(full, name))
+
     def test_overlapping_corridors_share_each_full_normalization_row_once(self):
         field = _field(_steps())
         first = _plan(field, trace_intervals_px=((2, 10),))

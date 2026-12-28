@@ -79,7 +79,12 @@ _MAX_SHARED_ENCODING_BYTES = 64 * 1024 * 1024
 # from proof sharing so a large raster cannot consume that budget.
 _OPTICAL = ("native_divider_ordinals", "connected_optical")
 _GUARDED = ("guarded_raster_ordinals",)
+_ORDINALS = ("native_optical_ordinals",)
+_SUPPORT = ("photo_frame_output_work", "support_connection_evidence")
+_PARENT_WORK = ("independent_phase_review", "cross_runner_parent_context", "measurement_work")
 _LANE_RASTER_PATHS = (
+    ("raster_exterior", "optical", "prefixes", None),
+    ("raster_exterior", "optical", "signed_masks", None),
     (*_OPTICAL, "divider_rgb_hex", None),
     (*_OPTICAL, "strip_scan", "entry_hex"),
     (*_OPTICAL, "first_strip_scene", "original_rgb_hex"),
@@ -104,6 +109,29 @@ _LANE_RASTER_PATHS = (
                   (*_GUARDED, "terminal_rim_height"))
       for rays in ("rays", "original_rays", "supplemental_rays")
       for side in ("top", "bottom")),
+    (*_ORDINALS, "strip_terminals", None, "original_rgb_hex"),
+    (*_ORDINALS, "wall_reads", None, None, "original_rail_rgb_hex"),
+    (*_ORDINALS, "film_registration", "original_median_stripes", None, None),
+    (*_ORDINALS, "terminal_interfaces", None, "original_window_rgb_hex"),
+    (*_ORDINALS, "interface_photo_edges", None, None, "original_window_rgb_hex"),
+    (*_ORDINALS, "stripes_rgb_hex"),
+    (*_ORDINALS, "rail_rgb_medians", None, None),
+    ("native_divider_ordinals", "registered_strip", "ends", "remaining_rgb_hex", None),
+    (*_OPTICAL, "tapered_stock", "original_cells", None),
+    *((*_OPTICAL, *band, "borders", None, face, None)
+      for band in (("tapered_stock", "closing_field"), ("paired_texture", "projected_band"))
+      for face in ("exterior", "interior")),
+    *((*batch, "strips", None, field)
+      for batch in (("sequence_connections", "signal_batch"), ("sequence_connections", "batch"),
+                    (*_SUPPORT, "batch"), (*_SUPPORT, "interior_batch"))
+      for field in ("peak_records_hex", "positive_mask_hex", "negative_mask_hex",
+                    "credible_mask_hex", "gradient_tail_mask_hex", "localization_widths_hex")),
+    (*_PARENT_WORK, "contact_material_stage", "photo_span_reads", None, "twice_tiled_median_rgb_hex"),
+    *((*parent, "contact_material_stage", "photo_span_reads", None, field)
+      for parent in ((), _PARENT_WORK) for field in ("possible_stock_hex", "stock_mask_hex")),
+    *(("common_h_output", "exterior_cross_stage", "reads", None, "observation", side, "non_exterior_mask_hex")
+      for side in ("top", "bottom")),
+    ("common_h_output", "exterior_cross_stage", "reads", None, "observation", "first_changes_hex"),
 )
 _MAX_RASTER_LIST_ENTRIES = 8192
 _MAX_RASTER_PATHS = 1024

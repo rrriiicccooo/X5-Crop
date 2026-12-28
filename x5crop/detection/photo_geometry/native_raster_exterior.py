@@ -1,7 +1,7 @@
 """Identify connected scanner background without changing photo identity.
 
-Only an exact source-colour run from the perimeter can be outside the
-film. A clipped highlight, a textureless patch or a fitted line alone
+Use an exact perimeter colour or two registered optical rails. A
+clipped highlight, a textureless patch or a fitted line alone
 cannot show where film starts. No photo identity or H comes from this.
 """
 
@@ -16,6 +16,9 @@ from ...geometry.convex import clip_convex_polygon_to_bounds
 from .model import BoundaryAxis, BoundaryRole, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_anchored_margin import (
     AnchoredMarginPlan, anchored_limits, anchored_margin_plan, read_anchored_margins,
+)
+from .native_optical_margin import (
+    OpticalMarginPlan, OpticalMarginRead, optical_margin_limits, optical_margin_plan, read_optical_margin,
 )
 from .output_model import CommonOutputFootprint, OutputBoundaryUse, fixed_output_coverage, measured_output_coverage
 
@@ -80,7 +83,7 @@ class RasterExteriorPlan:
 
 @dataclass(frozen=True, slots=True)
 class RasterExteriorRead:
-    plan: RasterExteriorPlan | AnchoredMarginPlan
+    plan: RasterExteriorPlan | AnchoredMarginPlan | OpticalMarginPlan
     available_visits: int
     live_bytes: int
     maximum_bytes: int
@@ -88,17 +91,26 @@ class RasterExteriorRead:
     high: bool | None = None
     profiles_hex: str = ""
     rail_runs_hex: str = ""
+    optical: OpticalMarginRead | None = None
 
     @property
     def peak_bytes(self):
         return self.live_bytes + self.plan.temporary_bytes
 
     def __post_init__(self):
-        if (not isinstance(self.plan, (RasterExteriorPlan, AnchoredMarginPlan)) or not isinstance(self.profiles_hex, str)
+        if (not isinstance(self.plan, (RasterExteriorPlan, AnchoredMarginPlan, OpticalMarginPlan))
+                or not isinstance(self.profiles_hex, str)
                 or not isinstance(self.rail_runs_hex, str)
                 or any(type(v) is not int or v < 0 for v in (self.live_bytes, self.maximum_bytes, self.available_visits))
                 or self.plan.visits > self.available_visits or self.peak_bytes > self.maximum_bytes):
             raise ValueError("invalid scanner exterior work reserve")
+        if isinstance(self.plan, OpticalMarginPlan):
+            if (self.exterior_rgb is not None or self.high is not None or self.profiles_hex or self.rail_runs_hex
+                    or self.optical is not None and not isinstance(self.optical, OpticalMarginRead)):
+                raise ValueError("paired optical contacts cannot use a single-colour exterior")
+            return
+        if self.optical is not None:
+            raise ValueError("optical exterior observation requires its original paired contacts")
         if isinstance(self.plan, AnchoredMarginPlan):
             if self.exterior_rgb is not None or self.high is not None or self.rail_runs_hex:
                 raise ValueError("local scanner margins cannot use a whole-strip profile")
@@ -233,7 +245,7 @@ def _padding_plan(phase, composition, rows, scale, common):
         sum(len(r.members) for r in rows), depth, gap, local, tilt, high, tuple(probes), count)
 
 
-def raster_exterior_plan(composition, rows, scale, *, phase=None, common=None):
+def raster_exterior_plan(composition, rows, scale, *, phase=None, common=None, native=None):
     """Whole-axis coverage and optional padding use disjoint read contracts."""
     if (composition is None or not composition.supported or len(rows) < 2
             or len(rows) != len(composition.windows)):
@@ -252,6 +264,7 @@ def raster_exterior_plan(composition, rows, scale, *, phase=None, common=None):
         return None
     full = (-.5, height-.5)
     authority = Box(0, 0, extent.width, extent.height)
+    projected = True
     for ordinal, (w, row) in enumerate(zip(composition.windows, rows, strict=True), 1):
         if (w.geometry_id != row.geometry_id or w.lane_id != head.lane_id or w.lane_ordinal != ordinal
                 or w.source_extent != extent or w.fixed_size != head.fixed_size
@@ -262,11 +275,22 @@ def raster_exterior_plan(composition, rows, scale, *, phase=None, common=None):
                 or _range(w.required_source_footprint, 1-k) != full
                 or _range(w.mandatory_source_footprint, 1-k) != full
                 or _range(w.requested_source_footprint, k) != _range(w.required_source_footprint, k)
-                or any(m.raster_axis_long_start_px is None or m.sampling_authority_box != authority
+                or any(m.sampling_authority_box != authority
                        or _range(m.mandatory_source_footprint, 1-k) != full for m in _members(row))):
             return None
+        projected &= all(m.raster_axis_long_start_px is not None for m in _members(row))
     tilt = math.ceil(height*math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees)))
     members = sum(len(_members(row)) for row in rows)
+    if (not composition.inferred_cycle_px and (phase is not None and projected or phase is None and native is not None)
+            and all(not w.saturation_facts and w.required_source_footprint == w.requested_source_footprint
+                    and w.measured_transport is None and w.field_source_footprint is None
+                    and w.prior_strip_normal_px is None for w in composition.windows)):
+        windows = tuple(_scanner_columns(w, k, length, tilt+gap) for w in composition.windows)
+        optical = optical_margin_plan(phase, native, rows, length, height, windows, members)
+        if optical is not None:
+            return optical
+    if not projected:
+        return None
     return RasterExteriorPlan(head.lane_id, head.width_axis, length, height, len(rows), members,
                               depth, gap, local, tilt)
 
@@ -287,14 +311,16 @@ def _rail_runs(source, plan, color):
     return runs.tobytes().hex()
 
 
-def read_raster_exterior(rgb, reserve):
+def read_raster_exterior(rgb, reserve, *, original_medians=None):
     """One bounded original read. The first departure always ends a prefix."""
-    if reserve.high is not None or reserve.profiles_hex:
+    if reserve.high is not None or reserve.profiles_hex or reserve.optical is not None:
         raise ValueError("scanner exterior must start with an unused work reserve")
     plan = reserve.plan
     source = rgb if plan.width_axis == BoundaryAxis.X else rgb.transpose(1, 0, 2)
     if source.shape != (plan.height, plan.length, 3) or source.dtype != np.uint16:
         raise ValueError("raster exterior requires native RGB and its registered extent")
+    if isinstance(plan, OpticalMarginPlan):
+        return replace(reserve, optical=read_optical_margin(source, plan, original_medians))
     if isinstance(plan, AnchoredMarginPlan):
         if not rgb.flags.c_contiguous:
             return reserve
@@ -456,11 +482,11 @@ def _remove_padding(w, row, plan, limit, witnesses, padding_high):
     return trial if trial.supported else w
 
 
-def compose_raster_material(original, rows, read, scale, *, phase=None, common=None):
+def compose_raster_material(original, rows, read, scale, *, phase=None, common=None, native=None):
     """Recheck each original member on the full visible material interval."""
     if read is None:
         return original
-    plan = raster_exterior_plan(original, rows, scale, phase=phase, common=common)
+    plan = raster_exterior_plan(original, rows, scale, phase=phase, common=common, native=native)
     if plan is None or plan != read.plan:
         raise ValueError("scanner exterior does not describe all original members and probes")
     k = int(plan.width_axis == BoundaryAxis.Y)
@@ -469,17 +495,27 @@ def compose_raster_material(original, rows, read, scale, *, phase=None, common=N
         for i, high, cut in anchored_limits(original, plan, read.profiles_hex):
             windows[i] = _remove_padding(windows[i], rows[i], plan, cut, phase.anchored_witness_ranges[i], high)
         return original.from_windows(original.inferred_cycle_px, tuple(windows))
-    for i, cut in _trim_depths(original, read):
-        w, row = windows[i], rows[i]
-        if plan.padding_high is not None:
+    if isinstance(plan, OpticalMarginPlan):
+        if plan.reused:
+            from .measured_transport import measured_transport_windows
+            parent = measured_transport_windows(native[1].placement, original, primary_rows=tuple(rows))
+            windows = list(parent.windows)
+        limits = optical_margin_limits(plan, read.optical, phase, native, rows)
+    elif plan.padding_high is not None:
+        for i, cut in _trim_depths(original, read):
             witnesses = (phase.native_witness_ranges[i] if common is None
-                         else _global_witnesses(common, row, plan, i))
+                         else _global_witnesses(common, rows[i], plan, i))
             if witnesses is not None:
-                windows[i] = _remove_padding(w, row, plan, cut, witnesses, plan.padding_high)
+                windows[i] = _remove_padding(windows[i], rows[i], plan, cut, witnesses, plan.padding_high)
+        return original.from_windows(original.inferred_cycle_px, tuple(windows))
+    else:
+        limits = ((i, -.5, plan.height-.5-cut) if read.high else (i, cut-.5, plan.height-.5)
+                  for i, cut in _trim_depths(original, read))
+    for i, low, high in limits:
+        w, row = windows[i], rows[i]
+        paired = isinstance(plan, OpticalMarginPlan)
+        if high-low < w.fixed_size.frame_height_px or w.measured_transport is not None and not paired:
             continue
-        if plan.height-cut < w.fixed_size.frame_height_px:
-            continue
-        low, high = (-.5, plan.height-.5-cut) if read.high else (cut-.5, plan.height-.5)
 
         def protect(item):
             start, end = _range(item.mandatory_source_footprint, k)
@@ -496,23 +532,34 @@ def compose_raster_material(original, rows, read, scale, *, phase=None, common=N
 
         trial = replace(w, mandatory_source_footprint=protect(row),
             raster_source_footprint=w.mandatory_source_footprint,
+            paired_rail_trim_px=(int(low+.5), int(plan.height-.5-high)) if paired else None,
             requested_source_footprint=requested, required_source_footprint=requested, saturation_facts=(),
             joint_spans_px=(w.joint_spans_px[0], high-low), coverage=budget(row),
             member_budgets=tuple(budget(m) for m in _members(row)))
+        if paired and trial.expected_dimensions(0., w.fixed_size.raster_target(plan.length)) != trial.joint_spans_px:
+            raise ValueError("paired exterior did not preserve the original width")
         if trial.supported:
             windows[i] = trial
+    if isinstance(plan, OpticalMarginPlan) and plan.reused:
+        from .native_compartment_output import _optical_windows_clear
+        proof = native[1]
+        if not _optical_windows_clear(windows, proof.optical_ordinal_protection.for_placement(proof.placement)):
+            return parent
     return original.from_windows(original.inferred_cycle_px, tuple(windows))
 
 
 def measure_raster_exterior(original, rows, lane, rgb, qualification, frame, complete, complete_live, *,
-                            phase=None, common=None):
+                            phase=None, common=None, native=None):
     plan = raster_exterior_plan(original, rows, lane.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum,
-                                phase=phase, common=common)
+                                phase=phase, common=common, native=native)
     if plan is None:
         return None
     reserve = raster_exterior_reserve(plan, lane, qualification, frame,
         0 if complete is None else complete_live + complete.peak_temporary_bytes, common=common)
-    return None if reserve is None else read_raster_exterior(rgb, reserve)
+    if reserve is None:
+        return None
+    medians = native[0].rail_rgb_medians if isinstance(plan, OpticalMarginPlan) and plan.reused else None
+    return read_raster_exterior(rgb, reserve, original_medians=medians)
 
 
 def raster_exterior_reserve(plan, lane, qualification, frame, complete_peak, *, common=None):

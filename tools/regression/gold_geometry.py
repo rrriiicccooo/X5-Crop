@@ -749,9 +749,20 @@ def _validate_fixed_size_outputs(
                 # The report replay has rejoined both measured faces and
                 # recomputed this exact single-axis reduction before scoring.
                 minimum = width, minimum[1]
-            if output.get("raster_source_footprint") is not None:
+            if output.get("paired_rail_trim_px") is not None:
+                from x5crop.detection.photo_geometry.direct_composition import DirectPhotoWindow
+                from .report_validation import _read_common_proof
+
+                # The registered rails can remove scanner background without
+                # spending the recovered area on length. Reproduce both the old
+                # full-height allocation and any measured long-axis correction.
+                window = _read_common_proof(output, DirectPhotoWindow)
+                minimum = window.expected_dimensions(0., minimum)
+                if window.joint_spans_px != minimum:
+                    raise ValueError(f"{sample_id} optical rails changed the original width allocation")
+            elif output.get("raster_source_footprint") is not None:
                 minimum = minimum[0], height
-            if output.get("measured_transport") is not None:
+            if output.get("measured_transport") is not None and output.get("paired_rail_trim_px") is None:
                 from x5crop.detection.photo_geometry.direct_composition import DirectPhotoWindow
                 from .report_validation import _read_common_proof
 

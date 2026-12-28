@@ -50,7 +50,7 @@ class NativeTraceResponseReuseContractTest(unittest.TestCase):
                 self.assertEqual(matrix.nbytes,32*matrix.shape[1])
             with (patch.object(owner,'measure_trace_rows',side_effect=AssertionError('duplicate normalization')),
                   patch.object(owner,'_source',side_effect=AssertionError('duplicate full-domain hash')),
-                  patch.object(owner,'transition_peak_support',side_effect=AssertionError('duplicate mask construction'))):
+                  patch.object(owner,'transition_signal_support',side_effect=AssertionError('duplicate mask construction'))):
                 reused = owner.refine_native_trace_responses(signal,cache,(plan,),**LIMITS)
             self.assertEqual(payload(reused),payload(original))
             self.assertEqual(reused.pixel_query_count,0)

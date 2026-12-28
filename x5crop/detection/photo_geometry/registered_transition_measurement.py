@@ -1003,8 +1003,13 @@ def _group_local_noise(
 
 def transition_peak_support(measurement: TraceMeasurement | TracePeakSignals, spec: PhotoBoundaryMeasurementSpec):
     """The original OR grouping support, separate from a connected step mask."""
-    gradient_supported = measurement.gradient_z >= spec.gradient_z_minimum
-    secondary = np.maximum(measurement.tone_z, measurement.texture_z)
+    return transition_signal_support(measurement.gradient_z, measurement.tone_z, measurement.texture_z, spec)
+
+
+def transition_signal_support(gradient_z, tone_z, texture_z, spec):
+    """Identical pointwise support for one registered trace or a block of them."""
+    gradient_supported = gradient_z >= spec.gradient_z_minimum
+    secondary = np.maximum(tone_z, texture_z)
     credible = gradient_supported | (secondary >= spec.tone_or_texture_z_minimum)
     return gradient_supported, secondary, credible
 

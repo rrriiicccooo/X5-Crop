@@ -490,6 +490,27 @@ class ReportWriteViewContractTest(unittest.TestCase):
             with patch.object(outputs, setting, 1):
                 self.assertEqual(b"".join(outputs._encode_shared_report_sections(record)), expected)
 
+    def test_ordinal_and_bridge_rasters_are_bounded_and_escaped_independently(self):
+        text = "a0b3" * (outputs._MIN_RASTER_LENGTH // 4)
+        strips = [{"positive_mask_hex": text, "negative_mask_hex": text+'"',
+                   "credible_mask_hex": text+"\n", "gradient_tail_mask_hex": text}]
+        lane = {
+            "native_optical_ordinals": {"strip_terminals": [{"original_rgb_hex": text}],
+                                        "wall_reads": [[{"original_rail_rgb_hex": text}]],
+                                        "rail_rgb_medians": [[text, text+"图"]]},
+            "photo_frame_output_work": {"support_connection_evidence": {
+                "interior_batch": {"strips": [{"peak_records_hex": text}]}}},
+            "sequence_connections": {"signal_batch": {"strips": strips}},
+        }
+        record = {"photo_geometry": {"lanes": [lane]}}
+        chunks = outputs._encode_shared_report_sections(record)
+        self.assertEqual(b"".join(chunks), _json_text(record).encode("utf-8"))
+        self.assertEqual(chunks.count(text.encode("ascii")), 6)
+        with patch.object(outputs, "_MAX_RASTER_PATHS", 2):
+            limited = outputs._encode_shared_report_sections(record)
+        self.assertEqual(b"".join(limited), b"".join(chunks))
+        self.assertEqual(limited.count(text.encode("ascii")), 2)
+
     def test_interior_stock_reads_keep_exact_json_including_failed_and_escaped_reads(self):
         text = "a03b" * outputs._MIN_RASTER_LENGTH
         optical = {"interior_pair": {"scan": {"terminal_rgb_hex": text}},

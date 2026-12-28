@@ -3004,7 +3004,20 @@ def _replay_source_composition(geometry, phase_selections, development, layout):
             expected = delivery if common_plan is not None else None
         elif expected is not None:
             scale = lane["source_scan_geometry"]["scale_authority"]["height_axis_px_per_mm"]["maximum"]
-            expected = compose_raster_material(expected, rows, read, scale, phase=phase if phase_plan else None)
+            native = None
+            if phase_plan is None and lane.get("native_optical_ordinals") is not None:
+                from x5crop.detection.photo_geometry.native_optical_aperture_ordinals import OpticalApertureOrdinalRead
+                from .current_output_validation import read_current_output_records
+
+                _, qualification = read_current_output_records(lane, read_proof=_read_common_proof)
+                if (qualification is None or qualification.state != EvidenceState.SUPPORTED
+                        or qualification.evidence.placement.placement_id != lane["selected_placement_id"]
+                        or lane["phase_status"] != PhaseFitStatus.RESOLVED.value):
+                    raise ValueError("optical exterior lost the resolved primary placement")
+                native = (_read_common_proof(lane["native_optical_ordinals"], OpticalApertureOrdinalRead),
+                          qualification.evidence)
+            expected = compose_raster_material(expected, rows, read, scale, phase=phase if phase_plan else None,
+                                               native=native)
     if expected is not None and phase_plan is None and any(
             w.get("terminal_pair") is not None for w in (geometry.get("source_composition") or {}).get("windows", ())):
         expected = _replay_terminal_pairs(expected, rows, geometry, development)

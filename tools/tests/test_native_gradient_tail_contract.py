@@ -245,7 +245,7 @@ class NativeGradientTailContractTest(unittest.TestCase):
         with (
             patch.object(bridge, "measure_trace_rows", side_effect=AssertionError("duplicate normalization")),
             patch.object(bridge, "_source", side_effect=AssertionError("duplicate source SHA")),
-            patch.object(bridge, "transition_peak_support", side_effect=AssertionError("rebuilt masks")),
+            patch.object(bridge, "transition_signal_support", side_effect=AssertionError("rebuilt masks")),
         ):
             refined = bridge.refine_native_trace_responses(signal, cache, (plan,), **LIMITS)
         self.assertEqual(_row_payload(refined, include_tail=True), _row_payload(direct, include_tail=True))

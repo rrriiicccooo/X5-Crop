@@ -208,51 +208,38 @@ def merge_sequence_edge_families(
                 merged.append(fitted[0])
         return tuple(merged)
 
-    # Multiple trace/window fits may express the same physical edge.  Merge
-    # them before any role is generated, but only when pixel identity,
-    # position, direction and continuous support all agree.  No coordinate
-    # distance threshold participates.
-    directions = tuple(
-        sequence_run_direction_measurement(
-            run,
-            transitions,
-            queried_trace_coordinates_px=profile.trace_coordinates_px,
-            boundary_axis_scale_px_per_mm=(
-                boundary_axis_scale_px_per_mm.maximum
-            ),
-            spec=spec,
-        )
-        for run in runs
-    )
-    duplicate_pairs = {
-        (left_index, right_index)
-        for left_index, left in enumerate(runs)
-        for right_index, right in enumerate(runs[left_index + 1 :], start=left_index + 1)
-        if set(left.transition_ids) & set(right.transition_ids)
-        and intersect(
-            left.coordinate_interval_px,
-            right.coordinate_interval_px,
-        )
-        is not None
-        and directions[left_index] is not None
-        and directions[right_index] is not None
-        and intersect(
-            directions[left_index][1],  # type: ignore[index]
-            directions[right_index][1],  # type: ignore[index]
-        )
-        is not None
-        and trace_support_is_one_connected_run(
-            profile.trace_coordinates_px,
-            tuple(
-                sorted(
-                    set(left.trace_coordinates_px)
-                    | set(right.trace_coordinates_px)
-                )
-            ),
-            spec=spec,
-        )
-        and fit_members((left_index, right_index)) is not None
-    }
+    # Only runs sharing an original peak and a coordinate can be duplicates.
+    # Cache failures too, and discard the index before any component merge.
+    directions = {}
+
+    def direction(index):
+        if index not in directions:
+            fit = sequence_run_direction_measurement(
+                runs[index], transitions, queried_trace_coordinates_px=profile.trace_coordinates_px,
+                boundary_axis_scale_px_per_mm=boundary_axis_scale_px_per_mm.maximum, spec=spec,
+            )
+            directions[index] = None if fit is None else fit[1]
+        return directions[index]
+
+    duplicate_pairs = set()
+    for i, left in enumerate(runs):
+        original_ids = frozenset(left.transition_ids)
+        for j in range(i + 1, len(runs)):
+            right = runs[j]
+            if (original_ids.isdisjoint(right.transition_ids)
+                    or intersect(left.coordinate_interval_px, right.coordinate_interval_px) is None):
+                continue
+            first = direction(i)
+            if first is None:
+                break
+            second = direction(j)
+            if second is None or intersect(first, second) is None:
+                continue
+            traces = tuple(sorted(set(left.trace_coordinates_px) | set(right.trace_coordinates_px)))
+            if (trace_support_is_one_connected_run(profile.trace_coordinates_px, traces, spec=spec)
+                    and fit_members((i, j)) is not None):
+                duplicate_pairs.add((i, j))
+    directions.clear()
     if duplicate_pairs:
         runs = merge_components(duplicate_pairs)
         fit_cache.clear()

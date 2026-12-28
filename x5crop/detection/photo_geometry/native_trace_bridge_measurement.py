@@ -21,7 +21,7 @@ from ...domain import FiniteInterval, WorkspaceExtent
 from .measurement_model import PhotoBoundaryMeasurementField
 from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .registered_transition_measurement import (
-    TraceMeasurement, TracePeakSignals, measure_trace_rows, measured_transition_peak_geometry, transition_peak_support,
+    TraceMeasurement, TracePeakSignals, measure_trace_rows, measured_transition_peak_geometry, transition_signal_support,
     PEAK_LOCALIZATION_PROMINENCE_FRACTION,
 )
 from .transition_peak_source import TransitionPeakTraceSource
@@ -740,37 +740,37 @@ def _append_peak_records(view,plan,peak_records,localization_widths,*,prepared_s
 
 def _strip(measured, block_start, start, stop, index, plan, sources, response_cache=None):
     left, right = _corridor_domain(plan)
-    positive = np.empty((stop-start, right-left), dtype=np.uint8)
-    negative = np.empty_like(positive)
-    credible = np.empty_like(positive)
-    tail = np.empty_like(positive) if plan.record_gradient_tail else None
-    peak_records = bytearray()
-    localization_widths = bytearray()
-    row_offsets = [0]
     # Rows in a normalized block share one coordinate vector. Hash the
     # full originals upstream and slice only the four bridge responses.
     columns = slice(measured.coordinates.searchsorted(left, side="left"),
                     measured.coordinates.searchsorted(right-1, side="right"))
-    for trace in range(start, stop):
-        view = _corridor_signals(measured, trace-block_start, columns)
-        if response_cache is not None:
-            response_cache.capture(index,trace,view,sources.get(trace))
-        gradient, secondary, group_support = transition_peak_support(view, SPEC)
-        connected = gradient & (secondary >= SPEC.tone_or_texture_z_minimum)
-        positive[trace-start] = connected & (view.signed_gradient > 0.0)
-        negative[trace-start] = connected & (view.signed_gradient < 0.0)
-        credible[trace-start] = group_support
-        if tail is not None:
-            if not np.all(np.isfinite(view.gradient_z)) or np.any(view.gradient_z < 0.):
-                raise ValueError('gradient-tail observation requires finite nonnegative gradient scores')
-            # local_noise >= 0 implies half_height >= fraction*peak_score.
-            # This is an observability bound, not a detection threshold.
-            tail[trace-start] = (view.gradient_z >=
-                SPEC.gradient_z_minimum*PEAK_LOCALIZATION_PROMINENCE_FRACTION)
-        if plan.record_peaks:
-            _append_peak_records(view,plan,peak_records,localization_widths,
-                                 prepared_support=(gradient, secondary, group_support))
-        row_offsets.append(len(peak_records) // _PEAK_RECORD.size)
+    rows = slice(start-block_start, stop-block_start)
+    scores = measured.gradient_z[rows, columns]
+    signed = measured.signed_gradient[rows, columns]
+    gradient, secondary, credible = transition_signal_support(
+        scores, measured.tone_z[rows, columns], measured.texture_z[rows, columns], SPEC)
+    connected = gradient & (secondary >= SPEC.tone_or_texture_z_minimum)
+    positive = connected & (signed > 0.)
+    negative = connected & (signed < 0.)
+    tail = None
+    if plan.record_gradient_tail:
+        if not np.all(np.isfinite(scores)) or np.any(scores < 0.):
+            raise ValueError('gradient-tail observation requires finite nonnegative gradient scores')
+        # local_noise >= 0 implies half_height >= fraction*peak_score.
+        # This is an observability bound, not a detection threshold.
+        tail = scores >= SPEC.gradient_z_minimum*PEAK_LOCALIZATION_PROMINENCE_FRACTION
+    peak_records = bytearray()
+    localization_widths = bytearray()
+    row_offsets = [0] * (stop-start+1)
+    if plan.record_peaks or response_cache is not None:
+        for offset, trace in enumerate(range(start, stop)):
+            view = _corridor_signals(measured, trace-block_start, columns)
+            if response_cache is not None:
+                response_cache.capture(index, trace, view, sources.get(trace))
+            if plan.record_peaks:
+                _append_peak_records(view, plan, peak_records, localization_widths,
+                                     prepared_support=(gradient[offset], secondary[offset], credible[offset]))
+                row_offsets[offset+1] = len(peak_records) // _PEAK_RECORD.size
     masks = tuple(np.packbits(mask,bitorder='little').tobytes().hex() for mask in (positive,negative,credible))
     encoded_peaks, encoded_widths = peak_records.hex(), localization_widths.hex()
     del peak_records, localization_widths

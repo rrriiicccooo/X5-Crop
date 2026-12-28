@@ -231,9 +231,11 @@ class BoundaryMeasurementContractTest(unittest.TestCase):
             (0, 10, 20, 30),
             (run("family:left", (0, 1)), run("family:right", (2, 3))),
         )
-        with patch(
-            "x5crop.detection.photo_geometry.sequence_edge_families.fit_transition_line"
-        ) as robust_refit:
+        with (
+            patch("x5crop.detection.photo_geometry.sequence_edge_families.fit_transition_line") as robust_refit,
+            patch("x5crop.detection.photo_geometry.sequence_edge_families.sequence_run_direction_measurement",
+                  side_effect=AssertionError("disjoint peaks do not need duplicate directions")),
+        ):
             merged = merge_sequence_edge_families(
                 profile,
                 transitions,

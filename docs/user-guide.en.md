@@ -849,6 +849,11 @@ each photo before trimming equal amounts of extra background from both sides. Th
 center in place and leaves the other pair of margins unchanged. A photo with uncertain edges
 keeps the extra space it needs.
 
+The scanner background can change color along a strip. X5 Crop checks the film edges at both ends
+and at the gaps between photos, then checks the background column by column. When the measurements
+agree across a photo, it trims the wider margin first. If the scan itself is narrow, X5 Crop preserves
+the visible image without adding space to reach 3%.
+
 If the film edges vary along the strip, the program checks the scanner background on both sides of
 each photo, column by column. It keeps the earliest color change and its transition, even if only one
 column shows it. When the measured image edges, tilt and local film edges agree on which margin is
