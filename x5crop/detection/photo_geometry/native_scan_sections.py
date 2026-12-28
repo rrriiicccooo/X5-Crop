@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 import math
 
+import numpy as np
+
 from ...domain import FiniteInterval
 from ...formats import OUTPUT_PROTECTION_SPEC
 from .model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
@@ -91,8 +93,25 @@ def _profile_centers(profiles, runs, depths, first, past, normal, gap):
     return FiniteInterval(low, high)
 
 
+@dataclass(frozen=True, slots=True)
+class ConnectedRailCells:
+    """The contiguous cells reached by both walls, in original trace coordinates."""
+
+    first: int
+    past: int
+    stride: int
+    cuts: tuple[np.ndarray, np.ndarray]
+
+    def minima(self, first, past):
+        if not self.first <= first < past <= self.past:
+            return None
+        # Keep a whole cell even when the tilted window only touches its tip.
+        cells = slice(first // self.stride, (past-1) // self.stride + 1)
+        return tuple(int(c[cells].min()) for c in self.cuts)
+
+
 def scan_sections(work, template, shape, spans, profiles, gap, *, joined=(), depths=None, ends=(), reach=0,
-                  profile_runs=None):
+                  profile_runs=None, rails=None):
     """No new pixel reads. Keep the shallowest departure even at an isolated defect."""
     length, normal = shape
     n = len(spans)
@@ -100,6 +119,8 @@ def scan_sections(work, template, shape, spans, profiles, gap, *, joined=(), dep
             or any(i < 0 or i >= n for i in joined)):
         return ()
     visits = 8192 + 128*n*(length+16)
+    if rails is not None:
+        visits += 64*n*(length+16)
     retained = 4096 + 1024*n + section_storage(length, n)
     peak = retained + 16384 + 64*length + 512*n
     if visits > work.remaining_visits or peak > work.remaining_bytes:
@@ -120,10 +141,21 @@ def scan_sections(work, template, shape, spans, profiles, gap, *, joined=(), dep
         if first >= past:
             return ()
         a, b = (int(p[first:past].min()) for p in profiles)
+        if rails is not None:
+            # Prefix lengths are zero outside the actual read. A missing end
+            # cannot lend its neighbour a cut or veto a fully covered interior.
+            cuts = rails.minima(first, past)
+            if cuts is None or min(a, b) <= gap:
+                result.append(None)
+                continue
+            a, b = min(a, cuts[0]), min(b, cuts[1])
         if min(a, b) < gap or a+b >= normal:
             return ()
         centers = None
-        if profile_runs is not None:
+        if rails is not None:
+            # A first signed cut need not be the centre of the stock contact.
+            centers = None
+        elif profile_runs is not None:
             centers = _profile_centers(profiles, profile_runs, depths, first, past, normal, gap)
         elif depths is not None and all(p[first:past].max() < d for p, d in zip(profiles, depths, strict=True)):
             # A direction veto only. Include both transition errors and every
@@ -137,4 +169,4 @@ def scan_sections(work, template, shape, spans, profiles, gap, *, joined=(), dep
             end = ends[0] if i == 0 else ends[1]
             centers = _terminal_centers(top, bottom, depths, normal, gap, template, end, reach)
         result.append(ScanSection(first, past, guard, FiniteInterval(a-.5-gap, normal-.5-b+gap), centers))
-    return tuple(result)
+    return tuple(result) if any(result) else ()

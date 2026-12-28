@@ -15,6 +15,7 @@ from .native_optical_compartments import optical_compartment_rail_plan
 from .native_optical_exterior import (
     _signed_cuts, connected_rail_ranges, decode_optical_prefixes, read_optical_prefixes, replay_optical_signed_cuts,
 )
+from .native_scan_sections import ConnectedRailCells, ScanSection, scan_sections
 from .native_separated_coverage import FullScanProtection
 from .observation_types import BoundaryEdgeMeasurementBasis
 
@@ -67,6 +68,7 @@ class StripScanRead:
     entry_hex: str = ""
     prefixes: tuple[tuple[str, ...], ...] = ()
     protection: StripScanProtection | None = None
+    sections: tuple[ScanSection | None, ...] = ()
 
 
 def _anchored_rails(pixels, plan, first, walls, saved):
@@ -90,7 +92,8 @@ def _anchored_rails(pixels, plan, first, walls, saved):
     # Both rails must reach every cell from the opaque barrier to the same terminal.
     if last < first+1 or any(np.any(c[first+1:last+1] >= rows) for c, rows in zip(cuts, plan.row_counts, strict=True)):
         return tuple(groups), None
-    return tuple(groups), ((last+1)*plan.cell_stride, tuple(int(c[first+1:last+1].min()) for c in cuts))
+    stride = plan.cell_stride
+    return tuple(groups), ConnectedRailCells((first+1)*stride, (last+1)*stride, stride, cuts)
 
 
 def _terminal(edges, role, traces, bounds):
@@ -216,7 +219,7 @@ def strip_background(walls):
     return floor, ceiling, depth
 
 
-def strip_prefixes(pixels, length, floor, ceiling, depth, begin, past, cuts, gap, saved_masks):
+def strip_prefixes(pixels, length, floor, ceiling, depth, begin, past, cuts, gap, saved_masks, *, profiles=None):
     groups, inset = [], []
     span = ((begin, past),)
     for i, n in enumerate(depth):
@@ -227,6 +230,8 @@ def strip_prefixes(pixels, length, floor, ceiling, depth, begin, past, cuts, gap
             blocks = []
             counts = read_optical_prefixes(pixels, floor, ceiling, n, span, bool(i), observed_masks=blocks)
         groups.append(tuple(blocks))
+        if profiles is not None:
+            profiles.append(counts)
         inset.append(min(cuts[i], int(counts[begin:past].min()))-gap)
     return tuple(groups), tuple(inset)
 
@@ -263,7 +268,7 @@ def measure_strip_scan(source, shape, query, template, strip, texture, rim, part
     read = StripScanRead(rails)
     if anchored is None:
         return read
-    stop, cuts = anchored
+    stop, cuts = anchored.past, anchored.minima(anchored.first, anchored.past)
     floor, ceiling, depth = strip_background(walls)
     tail = length-stop
     low = stop-plan.cell_stride
@@ -310,8 +315,9 @@ def measure_strip_scan(source, shape, query, template, strip, texture, rim, part
     visits = 8192+(10 if query.boundary_axis == BoundaryAxis.X else 16)*sites+64*length+512*len(walls)
     if not work.reserve(Stage.STOCK_OPTICAL_PREFIX, visits, keep+plan.temporary_byte_bound+64*length, retain=keep):
         return read
+    profiles = []
     groups, inset = strip_prefixes(pixels, length, floor, ceiling, depth, begin, past, cuts, gap,
-                                  None if saved is None else saved.prefixes)
+                                  None if saved is None else saved.prefixes, profiles=profiles)
     read = StripScanRead(rails, read.tail_ranges_hex, read.tail_traces_hex, read.leader_hex, read.entry_hex,
                          groups)
     if min(inset) <= 0 or sum(inset) >= width:
@@ -336,5 +342,6 @@ def measure_strip_scan(source, shape, query, template, strip, texture, rim, part
     protection = StripScanProtection(work.source_id, query.lane_id, query.boundary_axis, shape, tuple(intervals),
         (start.observation_id, end.observation_id), strip.band_ids, rim.observation_ids, rim.measured_height_px,
         apertures, gap)
+    sections = scan_sections(work, template, shape, tuple(x for x, _ in intervals), profiles, gap, rails=anchored)
     return StripScanRead(rails, read.tail_ranges_hex, read.tail_traces_hex, read.leader_hex, read.entry_hex,
-                         read.prefixes, protection)
+                         read.prefixes, protection, sections)

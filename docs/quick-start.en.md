@@ -47,6 +47,7 @@ the full photo. It measures the frame size across the strip and sets margins for
 so TIFFs from the same strip may have different pixel dimensions.
 
 The program checks both edges at several points on each photo and compares measurements across photos.
+If the scanner background varies in brightness, it rechecks the film edges in the original scan.
 If both sides have extra space, it can trim them equally and keep the photo centered. If only one side
 has confirmed extra space, it can trim that side alone. A photo reaching the end of the scan keeps that
 edge intact. Uncertain edges may need wider margins without affecting other photos.

@@ -392,12 +392,15 @@ def compose_selected(lanes):
                     else lane.placement_proposal.composition)
         if lane.raster_exterior is not None:
             from .native_raster_exterior import compose_raster_material
+            from .native_registered_margin import primary_exterior_parent
 
             return compose_raster_material(plan, lane.output_footprints, lane.raster_exterior,
                 lane.prepared.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum,
                 phase=target if isinstance(target, CommonPhaseOutput) else None,
                 common=target if isinstance(target, CommonHOutput) else None,
-                native=(lane.prepared.native_optical_ordinals, lane.primary_output_qualification.evidence)
+                native=primary_exterior_parent(lane.primary_output_qualification.evidence,
+                    lane.prepared.native_optical_ordinals, lane.prepared.optical_stock_topology,
+                    lane.prepared.native_divider_ordinals)
                 if primary else None)
         if isinstance(target, CommonPhaseOutput):
             return target.delivery_composition

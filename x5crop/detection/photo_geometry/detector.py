@@ -717,11 +717,13 @@ def reconstruct_photo_geometry(
                 and (joint_plan is None and common_h_output is None or global_pair)
                 and photo_frame_output_attempt is None and global_size_recovery is None and plan is not None):
             from .native_raster_exterior import compose_raster_material, measure_raster_exterior
+            from .native_registered_margin import primary_exterior_parent
 
             rows = tuple(physical_rows)
             parent = joint_plan if global_pair else plan
-            native = ((lane.native_optical_ordinals, primary_qualification.evidence)
-                      if isinstance(target, FormatPlacement) and lane.native_optical_ordinals is not None
+            native = (primary_exterior_parent(primary_qualification.evidence, lane.native_optical_ordinals,
+                                              lane.optical_stock_topology, lane.native_divider_ordinals)
+                      if isinstance(target, FormatPlacement)
                       and lane.phase_competition.status == PhaseFitStatus.RESOLVED
                       and primary_qualification.state == EvidenceState.SUPPORTED else None)
             raster_exterior = measure_raster_exterior(parent, rows, lane, field.source_rgb,

@@ -14,6 +14,7 @@ from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_optical_compartments import optical_compartment_rail_plan
 from .native_photo_material_membership import _pack, _unpack
 from .native_registered_contacts import contact_extent
+from .native_scan_sections import ScanSection, scan_sections
 from .native_separated_coverage import FullScanProtection
 from .native_strip_scan import _anchored_rails, strip_background, strip_prefixes
 
@@ -60,6 +61,7 @@ class ExteriorStripRead:
     tail_ranges_hex: str = ""
     prefixes: tuple[tuple[str, ...], ...] = ()
     protection: ExteriorStripProtection | None = None
+    sections: tuple[ScanSection | None, ...] = ()
 
 
 def _through(mask):
@@ -187,7 +189,7 @@ def measure_exterior_strip(source, shape, query, template, stock, walls, scene, 
     read = replace(read, rail_blocks=rails)
     if anchored is None:
         return read
-    stop, cuts = anchored
+    stop, cuts = anchored.past, anchored.minima(anchored.first, anchored.past)
     tail = length-stop
     exit_span = contact_extent(end.face.contact, width)
     if (not local <= tail <= plan.maximum_terminal_columns
@@ -210,8 +212,9 @@ def measure_exterior_strip(source, shape, query, template, stock, walls, scene, 
     if not work.reserve(Stage.STOCK_OPTICAL_PREFIX, 16384+16*sites+128*area+64*length,
                         keep+plan.temporary_byte_bound+64*length+64*area, retain=keep):
         return read
+    profiles = []
     groups, inset = strip_prefixes(pixels, length, floor, ceiling, depth, begin, past, cuts, gap,
-                                  None if saved is None else saved.prefixes)
+                                  None if saved is None else saved.prefixes, profiles=profiles)
     read = replace(read, prefixes=groups)
     if min(inset) <= 0 or sum(inset) >= width:
         return read
@@ -230,4 +233,5 @@ def measure_exterior_strip(source, shape, query, template, stock, walls, scene, 
     protection = ExteriorStripProtection(work.source_id, query.lane_id, query.boundary_axis, shape, tuple(intervals),
         rim.observation_ids, rim.measured_height_px, gap, entry.barrier, exit_span, tuple(w.support for w in walls),
         outer, divided)
-    return replace(read, protection=protection)
+    sections = scan_sections(work, template, shape, tuple(x for x, _ in intervals), profiles, gap, rails=anchored)
+    return replace(read, protection=protection, sections=sections)

@@ -11,10 +11,12 @@ from ...domain import Box, FiniteInterval
 from ...geometry.convex import clip_convex_polygon_to_bounds
 from .model import BoundaryAxis
 from .native_closing_field import ClosingFieldProtection
+from .native_exterior_strip import ExteriorStripProtection
 from .native_interior_field import InteriorFieldProtection
 from .native_profile_scan import ProfileScanProtection
 from .native_profile_tail import TailScanProtection
 from .native_scan_sections import section_storage
+from .native_strip_scan import StripScanProtection
 from .output_model import measured_output_coverage
 from .template_bracketed_output import InteriorScanProtection
 from .template_strip_output import strip_scan
@@ -25,6 +27,10 @@ def _read(evidence):
     if optical is None or evidence.roles.direction != 1:
         return None, ()
     scan = strip_scan(evidence)
+    if isinstance(scan, StripScanProtection):
+        return scan, optical.strip_scan.sections
+    if isinstance(scan, ExteriorStripProtection):
+        return scan, optical.exterior_strip.sections
     if isinstance(scan, ClosingFieldProtection):
         return scan, optical.tapered_stock.closing_field.sections
     if isinstance(scan, InteriorFieldProtection):
@@ -44,7 +50,9 @@ class _Witnesses:
     def __init__(self, scan, sections):
         self.scan = scan
         self.sections = sections
-        self.ranges = [[s.material.minimum, s.material.maximum] for s in sections]
+        self.ranges = [[s.material.minimum, s.material.maximum] if s is not None
+                       else [scan.intervals[i][1].minimum, scan.intervals[i][1].maximum]
+                       for i, s in enumerate(sections)]
         self.ends = [math.inf, -math.inf]
         self.remaining = 0
 
@@ -196,6 +204,8 @@ def _terminal_span(w, members, long, current, terminal):
 
 
 def _local_window(w, row, members, scan, section, axes, limits, terminal=None):
+    if section is None:
+        return w
     i = w.lane_ordinal-1
     k = int(w.width_axis == BoundaryAxis.Y)
     length, normal = scan.source_shape
@@ -316,11 +326,11 @@ def field_delivery(selection, field):
     if (not original.supported or original.inferred_cycle_px or n != len(original.windows)
             or any(w.lane_ordinal != i for i, w in enumerate(original.windows, 1))):
         return original
-    work = 4096 + 64*len(proof.members) + 512*n + 256*n*len(proof.common_member_keys)
+    work = 4096 + 512*n + (64+256*n)*len(proof.common_member_keys)
     if work > remaining:
         return original
-    members = tuple(m for m in proof.members if m.physical_refutation is None)
-    if not members or len(members) != len(proof.common_member_keys):
+    members = selection._section_members
+    if (not members or tuple((m.scope_id, m.record_ordinal) for m in members) != proof.common_member_keys):
         return original
     vertices = sum(len(o.mandatory_source_footprint) + len(o.envelope.canonical_source_footprint)
                    for m in members for o in m.optical_original_outputs)

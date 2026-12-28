@@ -3169,8 +3169,16 @@ class CommonPhaseOutput:
             native_ranges=ranges, anchored_ranges=anchored, partition_budget=partition_budget)
         if counts is None:
             raise _MissingOrdinalWitness("common phase selection must contain every original aperture witness in its own ordinal")
-        placements = (proof.guarded_enclosing.placements if proof.guarded_enclosing is not None else
-                      tuple(member.placement for member in proof.members if member.physical_refutation is None))
+        if proof.guarded_enclosing is not None:
+            placements = proof.guarded_enclosing.placements
+        else:
+            active = (member for member in proof.members if member.physical_refutation is None)
+            if field is not None:
+                # The same ordered members must veto both the original selection
+                # and the delivered windows. Do not rescan rejected histories.
+                active = tuple(active)
+                object.__setattr__(self, '_section_members', active)
+            placements = tuple(member.placement for member in active)
         if is_enclosing_strip(strip_scan(compartments)) and (
                 not placements or any(p.cross_fit.boundary_use != use
                     or p.enclosing_support_aperture_authority.state != EvidenceState.SUPPORTED for p in placements)):
@@ -3485,7 +3493,7 @@ def _contained_ordinal_witness_counts(proof, evidence, windows, *, field=None, n
                 or size.measured_compartment_width is not None or not size.width_pairs
                 or direction != 1 or any(not part.witness_indices for part in compartments)
                 or any(m.strip_protection is None for m in proof.members if m.physical_refutation is None)
-                or not strip_witnesses_covered(strip, evidence)):
+                or not strip_witnesses_covered(strip, evidence, field=field)):
             return None
     elif bracketed is not None:
         size = proof.source_size_proof

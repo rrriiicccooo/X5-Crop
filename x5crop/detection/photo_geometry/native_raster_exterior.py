@@ -20,6 +20,10 @@ from .native_anchored_margin import (
 from .native_optical_margin import (
     OpticalMarginPlan, OpticalMarginRead, optical_margin_limits, optical_margin_plan, read_optical_margin,
 )
+from .native_registered_margin import (
+    RegisteredMarginPlan, read_registered_profiles, registered_margin_plan, registered_masks, registered_windows,
+)
+from .native_scoped_optical_coverage import ConnectedOpticalRails
 from .output_model import CommonOutputFootprint, OutputBoundaryUse, fixed_output_coverage, measured_output_coverage
 
 
@@ -83,7 +87,7 @@ class RasterExteriorPlan:
 
 @dataclass(frozen=True, slots=True)
 class RasterExteriorRead:
-    plan: RasterExteriorPlan | AnchoredMarginPlan | OpticalMarginPlan
+    plan: RasterExteriorPlan | AnchoredMarginPlan | OpticalMarginPlan | RegisteredMarginPlan
     available_visits: int
     live_bytes: int
     maximum_bytes: int
@@ -98,7 +102,7 @@ class RasterExteriorRead:
         return self.live_bytes + self.plan.temporary_bytes
 
     def __post_init__(self):
-        if (not isinstance(self.plan, (RasterExteriorPlan, AnchoredMarginPlan, OpticalMarginPlan))
+        if (not isinstance(self.plan, (RasterExteriorPlan, AnchoredMarginPlan, OpticalMarginPlan, RegisteredMarginPlan))
                 or not isinstance(self.profiles_hex, str)
                 or not isinstance(self.rail_runs_hex, str)
                 or any(type(v) is not int or v < 0 for v in (self.live_bytes, self.maximum_bytes, self.available_visits))
@@ -111,6 +115,11 @@ class RasterExteriorRead:
             return
         if self.optical is not None:
             raise ValueError("optical exterior observation requires its original paired contacts")
+        if isinstance(self.plan, RegisteredMarginPlan):
+            if (self.exterior_rgb is not None or self.high is not None or self.rail_runs_hex
+                    or len(self.profiles_hex) not in (0, 48*self.plan.length)):
+                raise ValueError("registered exterior lost its source profiles")
+            return
         if isinstance(self.plan, AnchoredMarginPlan):
             if self.exterior_rgb is not None or self.high is not None or self.rail_runs_hex:
                 raise ValueError("local scanner margins cannot use a whole-strip profile")
@@ -254,6 +263,8 @@ def raster_exterior_plan(composition, rows, scale, *, phase=None, common=None, n
         return anchored_margin_plan(phase, composition, rows, scale)
     if common is not None or phase is not None and phase.native_witness_ranges:
         return _padding_plan(phase, composition, rows, scale, common)
+    if phase is None and native is not None and isinstance(native[0], ConnectedOpticalRails):
+        return registered_margin_plan(composition, rows, native)
     head = composition.windows[0]
     extent = head.source_extent
     k = int(head.width_axis == BoundaryAxis.Y)
@@ -311,7 +322,7 @@ def _rail_runs(source, plan, color):
     return runs.tobytes().hex()
 
 
-def read_raster_exterior(rgb, reserve, *, original_medians=None):
+def read_raster_exterior(rgb, reserve, *, original_medians=None, original_masks=None):
     """One bounded original read. The first departure always ends a prefix."""
     if reserve.high is not None or reserve.profiles_hex or reserve.optical is not None:
         raise ValueError("scanner exterior must start with an unused work reserve")
@@ -321,6 +332,8 @@ def read_raster_exterior(rgb, reserve, *, original_medians=None):
         raise ValueError("raster exterior requires native RGB and its registered extent")
     if isinstance(plan, OpticalMarginPlan):
         return replace(reserve, optical=read_optical_margin(source, plan, original_medians))
+    if isinstance(plan, RegisteredMarginPlan):
+        return replace(reserve, profiles_hex=read_registered_profiles(source, plan, original_masks))
     if isinstance(plan, AnchoredMarginPlan):
         if not rgb.flags.c_contiguous:
             return reserve
@@ -489,6 +502,8 @@ def compose_raster_material(original, rows, read, scale, *, phase=None, common=N
     plan = raster_exterior_plan(original, rows, scale, phase=phase, common=common, native=native)
     if plan is None or plan != read.plan:
         raise ValueError("scanner exterior does not describe all original members and probes")
+    if isinstance(plan, RegisteredMarginPlan):
+        return registered_windows(original, rows, plan, read.profiles_hex)
     k = int(plan.width_axis == BoundaryAxis.Y)
     windows = list(original.windows)
     if isinstance(plan, AnchoredMarginPlan):
@@ -559,7 +574,8 @@ def measure_raster_exterior(original, rows, lane, rgb, qualification, frame, com
     if reserve is None:
         return None
     medians = native[0].rail_rgb_medians if isinstance(plan, OpticalMarginPlan) and plan.reused else None
-    return read_raster_exterior(rgb, reserve, original_medians=medians)
+    masks = registered_masks(lane, native[1], plan) if isinstance(plan, RegisteredMarginPlan) else None
+    return read_raster_exterior(rgb, reserve, original_medians=medians, original_masks=masks)
 
 
 def raster_exterior_reserve(plan, lane, qualification, frame, complete_peak, *, common=None):

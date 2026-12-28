@@ -3005,8 +3005,10 @@ def _replay_source_composition(geometry, phase_selections, development, layout):
         elif expected is not None:
             scale = lane["source_scan_geometry"]["scale_authority"]["height_axis_px_per_mm"]["maximum"]
             native = None
-            if phase_plan is None and lane.get("native_optical_ordinals") is not None:
+            if phase_plan is None:
                 from x5crop.detection.photo_geometry.native_optical_aperture_ordinals import OpticalApertureOrdinalRead
+                from x5crop.detection.photo_geometry.native_optical_compartments import NativeOpticalCompartmentProtection
+                from x5crop.detection.photo_geometry.native_registered_margin import primary_exterior_parent
                 from .current_output_validation import read_current_output_records
 
                 _, qualification = read_current_output_records(lane, read_proof=_read_common_proof)
@@ -3014,8 +3016,12 @@ def _replay_source_composition(geometry, phase_selections, development, layout):
                         or qualification.evidence.placement.placement_id != lane["selected_placement_id"]
                         or lane["phase_status"] != PhaseFitStatus.RESOLVED.value):
                     raise ValueError("optical exterior lost the resolved primary placement")
-                native = (_read_common_proof(lane["native_optical_ordinals"], OpticalApertureOrdinalRead),
-                          qualification.evidence)
+                ordinal = lane.get("native_optical_ordinals")
+                stock = lane.get("optical_stock_topology")
+                native = primary_exterior_parent(qualification.evidence,
+                    _read_common_proof(ordinal, OpticalApertureOrdinalRead) if ordinal else None,
+                    _read_common_proof(stock, NativeOpticalCompartmentProtection) if stock else None,
+                    _read_divider_ordinals(lane))
             expected = compose_raster_material(expected, rows, read, scale, phase=phase if phase_plan else None,
                                                native=native)
     ordinary = None

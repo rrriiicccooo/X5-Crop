@@ -1,0 +1,125 @@
+"""A change of scanner colour alone cannot identify the film edge."""
+
+from dataclasses import replace
+from types import SimpleNamespace as Row
+import unittest
+
+import numpy as np
+
+from tools.tests.test_direct_composition import rectangle
+from tools.tests.test_raster_exterior import strip
+from x5crop.domain import FiniteInterval as Span
+from x5crop.detection.photo_geometry.direct_composition import SourceComposition
+from x5crop.detection.photo_geometry.model import BoundaryAxis
+from x5crop.detection.photo_geometry.native_contact_separator_model import NativeOpticalRailSide
+from x5crop.detection.photo_geometry.native_optical_exterior import OpticalExteriorPlan
+from x5crop.detection.photo_geometry.native_raster_exterior import RasterExteriorRead, read_raster_exterior
+from x5crop.detection.photo_geometry.native_registered_margin import (
+    RegisteredMarginPlan, _first_unresolved, _signed_depths, registered_margin_plan, registered_windows,
+)
+from x5crop.detection.photo_geometry.native_scoped_optical_coverage import ConnectedOpticalRails
+from x5crop.detection.photo_geometry.output_model import fixed_output_coverage
+from x5crop.detection.photo_geometry.source_geometry import SourceFixedOutputSize
+
+
+def scanner(vertical):
+    source = np.full((200, 400, 3), 62000, np.uint16)
+    source[19:-19] = 1000
+    side = NativeOpticalRailSide((19, 21), 17, (61000,)*3, (62000,)*3)
+    rail = OpticalExteriorPlan('field', 'lane:0', BoundaryAxis.Y if vertical else BoundaryAxis.X,
+        'wall', 200, 400, Span(90., 108.), Span(50., 345.), (), (4, 8, 2), (side, side), 40)
+    pair = ConnectedOpticalRails(rail, (np.full(rail.cell_count, 19, '<u4').tobytes().hex(),)*2)
+    plan = RegisteredMarginPlan(pair, ((1, 20, 165, 17, 17),), 2)
+    return source, RasterExteriorRead(plan, plan.visits, 0, plan.temporary_bytes)
+
+
+def photos(vertical):
+    base, rows, _ = strip(vertical)
+    windows, originals = [], []
+    for index, (w, row) in enumerate(zip(base.windows, rows, strict=True), 1):
+        def area(start, height):
+            x = 40. if index == 1 else 260.
+            return rectangle(start, x, height, 106.) if vertical else rectangle(x, start, 106., height)
+
+        row.fixed_size = SourceFixedOutputSize("strip", 100., 160.)
+        row.lane_id, row.lane_ordinal = w.lane_id, index
+        row.raster_axis_long_start_px = None
+        row.native_compartment_protection = None
+        row.mandatory_source_footprint = row.requested_source_footprint = area(12.5, 174.)
+        row.envelope = Row(canonical_source_footprint=area(20., 160.), feasible_source_footprint=area(19., 162.))
+        original = Row(**vars(row))
+        original.mandatory_source_footprint = area(18., 164.)
+        originals.append(original)
+        budget = fixed_output_coverage(row)
+        windows.append(replace(w, fixed_size=row.fixed_size, joint_spans_px=(106., 174.),
+                               mandatory_source_footprint=area(12.5, 174.), required_source_footprint=area(12.5, 174.),
+                               requested_source_footprint=area(12.5, 174.), coverage=budget, member_budgets=(budget,)))
+    edge = Row(trace_position_intervals_px=(Span(19., 20.), Span(180., 181.)), observation_id='trace',
+               native_continuity_constraint=None, coarse_native_constraint=None)
+    fit = Row(boundary_use=rows[0].boundary_use, direct_bindings=(edge,))
+    owner = Row(cross_fit=fit, support_connection_for=lambda k: None, support_protection_for=lambda k: None,
+                lane_id='lane:0', width_axis=rows[0].width_axis, output_slot_count=2)
+    proof = Row(placement=owner, optical_original_outputs=originals, outputs=tuple(rows),
+                measured_optical_windows=None, optical_ordinal_protection=None,
+                cross_context=Row(competition=Row(runner_up=None)))
+    return SourceComposition.from_windows(0., tuple(windows)), rows, proof
+
+
+class RegisteredMarginTest(unittest.TestCase):
+    def test_reversal_needs_both_windows_all_channels_and_another_signed_step(self):
+        raw = np.full((60, 16, 3), 50000, np.uint16)
+        hits = np.zeros((60, 1), bool)
+        hits[[7, 9, 28], 0] = True
+        def first():
+            return _first_unresolved(raw, hits, np.array([28]), 16, 3)[0]
+        self.assertEqual(first(), 7)
+        raw[12:15, :, :2] = 10000
+        self.assertEqual(first(), 7)
+        raw[12:15, :, 2] = 10000
+        self.assertEqual(first(), 28)
+        hits[23] = True
+        self.assertEqual(first(), 23)
+
+    def test_delayed_literal_contact_has_to_belong_to_the_attached_component(self):
+        original = np.full((50, 2, 3), 62000, np.uint16)
+        original[:28] = 1000
+        attached = np.zeros(50, bool)
+        attached[19] = True
+        self.assertFalse(_signed_depths(original, 19, (4, 8, 2), attached).any())
+        attached[22] = True
+        original[-1, 1, 2] = 0
+        self.assertEqual(_signed_depths(original, 19, (4, 8, 2), attached).tolist(), [19, 0])
+
+    def test_both_orientations_keep_the_centre_ordinal_and_pre_scan_obligations(self):
+        for vertical in (False, True):
+            source, reserve = scanner(vertical)
+            windows, rows, proof = photos(vertical)
+            parent = reserve.plan.rails, proof
+            plan = registered_margin_plan(windows, rows, parent)
+            self.assertEqual([q[0] for q in plan.requests], [1, 2])
+            self.assertIsNone(registered_margin_plan(replace(windows, inferred_cycle_px=100.), rows, parent))
+            source[10, 115, :] = 32000
+            def deliver():
+                pixels = source.transpose(1, 0, 2) if vertical else source
+                read = read_raster_exterior(pixels, reserve)
+                return registered_windows(windows, rows, reserve.plan, read.profiles_hex)
+            result = deliver()
+            before, after = windows.windows[0], result.windows[0]
+            self.assertTrue(result.supported)
+            self.assertEqual(after.joint_spans_px, (106., 170.))
+            self.assertEqual(after.prior_strip_normal_px, Span(12.5, 186.5))
+            self.assertEqual(after.field_source_footprint, before.mandatory_source_footprint)
+            self.assertIs(result.windows[1], windows.windows[1])
+            # A single unknown column stops the whole pair, including its opposite side.
+            source[10, 115, 1] = 0
+            self.assertEqual(deliver(), windows)
+            proof.cross_context.competition.runner_up = Row(direct_bindings=(
+                Row(trace_position_intervals_px=(Span(13., 14.),), native_continuity_constraint=None,
+                    coarse_native_constraint=None),))
+            self.assertIsNone(registered_margin_plan(windows, rows, parent))
+            with self.assertRaises(ValueError):
+                replace(reserve, available_visits=reserve.plan.visits-1)
+            with self.assertRaises(ValueError):
+                registered_windows(windows, rows, reserve.plan, '00')
+            with self.assertRaises(ValueError):
+                registered_windows(windows, rows, reserve.plan, 'ff'*(24*reserve.plan.length))

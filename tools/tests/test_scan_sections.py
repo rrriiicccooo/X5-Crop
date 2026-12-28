@@ -12,7 +12,7 @@ from tools.tests.test_direct_composition import rectangle
 from tools.tests.test_raster_exterior import strip
 from x5crop.domain import Box, FiniteInterval as Span
 from x5crop.detection.photo_geometry.native_profile_scan import ProfileScanProtection, _with_sections
-from x5crop.detection.photo_geometry.native_scan_sections import ScanSection, scan_sections
+from x5crop.detection.photo_geometry.native_scan_sections import ConnectedRailCells, ScanSection, scan_sections
 from x5crop.detection.photo_geometry.source_geometry import SourceFixedOutputSize
 from x5crop.detection.photo_geometry.template_bracketed_output import InteriorScanProtection
 from x5crop.detection.photo_geometry.template_scan_delivery import (
@@ -22,6 +22,34 @@ from x5crop.detection.photo_geometry.template_scan_delivery import (
 
 
 class ScannerSectionTest(unittest.TestCase):
+    def test_each_interior_keeps_the_whole_connected_cell_and_every_original_column(self):
+        work = Row(remaining_visits=10**8, remaining_bytes=10**8, reserve=lambda *a, **k: True)
+        template = Row(frame_width_px=Span(80., 100.))
+        spans = tuple(Span(x, x+100.) for x in (10., 155., 300., 485.))
+        cuts = np.full((2, 30), 40, dtype=np.uint32)
+        rails = ConnectedRailCells(80, 560, 20, tuple(cuts))
+        columns = np.full((2, 600), 30, dtype=np.uint32)
+        columns[1, 204] = 14
+        columns[0, 337] = 0
+        self.assertIsNone(rails.minima(79, 100))
+        self.assertIsNone(rails.minima(518, 561))
+        cuts[0, 6] = 11
+        self.assertEqual(rails.minima(139, 180), (11, 40))
+        self.assertEqual(rails.minima(140, 180), (40, 40))
+        sections = scan_sections(work, template, (600, 200), spans, columns, 2, rails=rails)
+        self.assertIsNone(sections[0])
+        self.assertIsNone(sections[-1])
+        self.assertIsNone(sections[2])
+        self.assertEqual(sections[1].material, Span(8.5, 187.5))
+        self.assertIsNone(sections[1].scanner_center_sum)
+        scan = Row(intervals=tuple((x, Span(5., 190.)) for x in spans))
+        witnesses = _Witnesses(scan, sections)
+        witnesses.include(2, Box(7, 193, 188, 209))
+        self.assertEqual(witnesses.freeze()[2][:2], (Span(5., 190.), Span(6.5, 187.5)))
+        self.assertIsNone(_local_window(None, None, (), scan, None, (), None))
+        work.remaining_visits = 8192+128*len(spans)*616
+        self.assertFalse(scan_sections(work, template, (600, 200), spans, columns, 2, rails=rails))
+
     def test_short_roll_keeps_even_unbonded_columns_beyond_the_last_wall(self):
         work = Row(remaining_visits=10**8, remaining_bytes=10**8, reserve=lambda *a, **k: True)
         template = Row(frame_width_px=Span(80., 100.))
