@@ -49,8 +49,8 @@ If the edges vary or only part of the film shows at an end, it checks both edges
 and keeps the transition at the first color change.
 For an angled strip, it can follow the film edges between two gaps to check which side of each photo
 has extra scanner background.
-If a border includes extra uniform background at the end of the scan, X5 Crop checks both
-ends of the photo before trimming just the wider side.
+If a border includes extra background at the end of the scan, X5 Crop checks both ends of
+the photo and the position and tilt of its edges before trimming just the wider side.
 To reduce uneven borders, it checks the photo size against other frames and follows slanted gaps
 at several points. A photo with two clear edges can have less extra space for variations in film
 advance even if other photos have estimated positions. When only one end is clear, X5 Crop can

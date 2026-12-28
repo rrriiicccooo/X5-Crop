@@ -14,8 +14,10 @@ from x5crop.domain import Box, FiniteInterval as Span
 from x5crop.detection.photo_geometry.native_profile_scan import ProfileScanProtection
 from x5crop.detection.photo_geometry.native_scan_sections import ScanSection, scan_sections
 from x5crop.detection.photo_geometry.source_geometry import SourceFixedOutputSize
+from x5crop.detection.photo_geometry.template_bracketed_output import InteriorScanProtection
 from x5crop.detection.photo_geometry.template_scan_delivery import (
-    _Witnesses, _local_window, _peak_limits, _reductions, _rim_axes, _rim_centers, field_delivery,
+    _Witnesses, _local_window, _peak_limits, _reductions, _rim_axes, _rim_centers, _terminal_span,
+    _reduced_window, field_delivery,
 )
 
 
@@ -74,6 +76,7 @@ class ScannerSectionTest(unittest.TestCase):
         ledger.include(1, Box(3, 5, 16, 10))
         ledger.include(2, Box(20, 55, 61, 63))
         ranges = ledger.freeze()[2]
+        self.assertEqual(ledger.freeze()[4], (4.5, 62.5))
         self.assertEqual(ranges, (Span(2.5, 50.), Span(11., 60.5)))
         self.assertEqual(_peak_limits(sections, ranges, {(35, Span(9., 55.)), (35, Span(4., 56.))}),
                          (Span(2.5, 56.), Span(4., 60.5)))
@@ -187,7 +190,7 @@ class ScannerSectionTest(unittest.TestCase):
             self.assertIs(deliver(orphan), w)
             only = replace(plan, inferred_cycle_px=0.)
             selection = Row(composition=only, proof=Row(members=(), common_member_keys=()), compartments=None)
-            self.assertIs(field_delivery(selection, (scan, (section, section), (), 0)), only)
+            self.assertIs(field_delivery(selection, (scan, (section, section), (), 0, ())), only)
 
             scan = ProfileScanProtection("source", "lane:0", w.width_axis, (400, 200),
                 tuple((Span(a, b), Span(1., 199.)) for a, b in ((40, 140), (130, 210), (200, 290), (280, 375))),
@@ -210,6 +213,57 @@ class ScannerSectionTest(unittest.TestCase):
             self.assertIs(deliver_pair(paired(1.), paired(10.)), w)
             section = replace(section, scanner_center_sum=None)
             self.assertIs(deliver_pair(paired(1.), paired(1.)), w)
+
+    def test_terminal_replay_keeps_both_scanner_ends_and_the_history_of_all_other_roles(self):
+        cells = tuple(Span(i+10., i+90.) for i in range(0, 400, 100))
+        limits = tuple((Span(x.minimum-2., x.maximum+2.), Span(1., 198.)) for x in cells)
+        scan = InteriorScanProtection("s", "l", strip()[0].windows[0].width_axis, (400, 200), limits,
+            Row(source_id="s", lane_id="l", pairs=(1, 2)), (2, 3), ("t", "b"), Span(174., 180.), cells, 2)
+        fit = Row(role_bindings=(True,)*8)
+        held = Row(registered=((0, "start", Span(3., 15.)), (1, "inner", Span(83., 97.)),
+                               (7, "end", Span(380., 397.))),
+                   terminal_support=(Span(11., 14.), Span(381., 393.)), held_role=3,
+                   edges=(("light", Span(190., 197.)), ("other", Span(189., 191.))))
+        original = scan._include_history(list(limits), (fit, None), held, held.registered)
+        reduced = scan.terminal_delivery_intervals((fit, None), held)
+        self.assertEqual((original[0][0], original[-1][0]), (Span(1., 99.), Span(308., 399.)))
+        self.assertEqual((reduced[0][0], reduced[-1][0]), (Span(8., 99.), Span(308., 395.)))
+        self.assertEqual(reduced[1:3], original[1:3])
+        self.assertEqual(reduced[1][0].maximum, 199.)
+
+    def test_only_the_outer_end_moves_and_a_single_original_member_can_veto(self):
+        for vertical in (False, True):
+            plan, rows, _ = strip(vertical)
+            for i, w in enumerate(plan.windows):
+                def polygon(a, b):
+                    return rectangle(2., a, 196., b-a) if vertical else rectangle(a, 2., b-a, 196.)
+                first = 260. if i else 40.
+                initial = polygon(first, first+100.)
+                w = replace(w, fixed_size=SourceFixedOutputSize("strip", 91., 180.),
+                            joint_spans_px=(100., 196.), mandatory_source_footprint=initial,
+                            requested_source_footprint=initial, required_source_footprint=initial)
+                row = rows[i]
+                row.mandatory_source_footprint = initial
+                row.members = (row,)
+                long, short = Span(first, first+100.), Span(2., 198.)
+                photo = polygon(260., 352.) if i else polygon(48., 140.)
+                envelope = Row(canonical_source_footprint=photo, feasible_source_footprint=photo)
+                source = Row(envelope=envelope, mandatory_source_footprint=photo)
+                member = Row(optical_original_outputs=(source, source))
+                limit = 355.2 if i else 44.8
+                narrowed = _terminal_span(w, (member,), long, short, limit)
+                self.assertEqual(narrowed, Span(260., 356.) if i else Span(44., 140.))
+                trial = _reduced_window(w, row, int(vertical), long, narrowed.minimum, narrowed.maximum)
+                self.assertTrue(trial.supported)
+                self.assertEqual(trial.field_source_footprint, initial)
+                self.assertEqual(trial.joint_spans_px, (96., 196.))
+                self.assertEqual(trial.required_source_footprint, polygon(narrowed.minimum, narrowed.maximum))
+                self.assertEqual(trial.expected_dimensions(0., w.fixed_size.raster_target(400)), trial.joint_spans_px)
+                veto = Row(optical_original_outputs=(Row(envelope=envelope, mandatory_source_footprint=initial),)*2)
+                self.assertEqual(_terminal_span(w, (member, veto), long, short, limit), long)
+                self.assertEqual(_terminal_span(w, (member,), long, short, 359.1 if i else 40.9), long)
+                self.assertEqual(_terminal_span(replace(w, guard=w.guard.include(length=long)),
+                                                (member,), long, short, limit), long)
 
     def test_replay_veto_sees_exact_final_window(self):
         def plan(edge):

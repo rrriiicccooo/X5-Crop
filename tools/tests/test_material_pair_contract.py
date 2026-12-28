@@ -9,7 +9,7 @@ from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryEvidence
 from x5crop.detection.photo_geometry.observation_types import (
     SeparatorMaterialPolarity, SeparatorMaterialRegionState,
 )
-from x5crop.detection.photo_geometry.template_material_pair import measure_material_pair
+from x5crop.detection.photo_geometry.template_material_pair import _domains, measure_material_pair
 from x5crop.detection.photo_geometry.template_initial_projection import material_pair_candidate
 from x5crop.detection.photo_geometry.template_model import SequenceBindingUse
 from x5crop.detection.photo_geometry.template_phase_model import PhaseCandidateProjectionOutcome
@@ -66,6 +66,23 @@ def _strip(direction=1):
 
 
 class MaterialPairContractTest(unittest.TestCase):
+    def test_terminal_keeps_the_full_sensor_line_and_every_raw_peak_separately_from_the_product(self):
+        _, _, divider, edges, _, extent = _strip()
+        roles = divider.roles
+        edge = replace(edges[0], full_direction_interval_degrees=FiniteInterval(-3., 3.),
+                       physical_line_region=PhysicalLineRegion(10., ((188., .02), (188., -.02))))
+        # An isolated measured peak outside the joint line still has priority.
+        key = edge.transition_ids[-1]
+        roles.positions_by_transition[key] = (20, FiniteInterval(188., 188.6))
+        for axis, shape in ((BoundaryAxis.X, extent), (BoundaryAxis.Y, WorkspaceExtent(21, 400))):
+            full, joint = _domains(edge, roles, shape, axis, terminal=True)
+            self.assertEqual(joint, FiniteInterval(187.3, 189.1))
+            self.assertGreater(full.maximum, joint.maximum)
+            self.assertLess(full.minimum, joint.minimum)
+            self.assertEqual(_domains(edge, roles, shape, axis), (full, None))
+        del roles.positions_by_transition[key]
+        self.assertEqual(_domains(edge, roles, extent, BoundaryAxis.X, terminal=True), (None, None))
+
     def test_hold_out_both_photos_but_retain_both_light_faces_and_the_dark_wall(self):
         for direction in (-1, 1):
             args = _strip(direction)

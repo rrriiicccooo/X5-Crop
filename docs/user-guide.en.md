@@ -853,6 +853,10 @@ can prevent it from trimming more on one side.
 If only part of the film shows at an end, X5 Crop can check the extent of that part from a second
 direction. It keeps the transition and compares the margins where both edges are continuously
 visible. A conflicting reading on even one side can prevent an uneven trim.
+If an estimated edge extends into the scanner background, X5 Crop can check which positions
+and angles fit the measured edge together. Complete photos farther along the strip help confirm
+the frame size. It trims the outer margin only when all possible photo positions agree that
+it is wider, keeping the transition and the opposite edge in place.
 When bright scanner background shows on both sides, X5 Crop also checks for continuous edges
 from inside the film outward. If several photo heights fit the scan, it protects the area required by
 each one. It trims only confirmed excess background on the wider side, keeping even isolated color

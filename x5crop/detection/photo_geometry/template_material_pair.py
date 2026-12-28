@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
-from .model import BoundaryEvidenceState, SPATIAL_SUPPORT_REGION_COUNT
+from .model import BoundaryAxis, BoundaryEvidenceState, SPATIAL_SUPPORT_REGION_COUNT
 from .observation_types import BoundaryEdgeMeasurementBasis, SeparatorBandMeasurementBasis, SeparatorMaterialPolarity
 from .template_direct_role_authority import DirectRoleBindingAuthority
 from .template_model import SequenceBindingUse
@@ -16,27 +16,36 @@ def pair_check_bounds(registered, observations, bands, cells, *, interior=False)
     roles = 2 * registered.template.count
     traces = len(registered.source_domain.native_ordinal_roles.compartments[0].original_trace_bounds)
     rows = observations + bands + roles
-    extra = roles*(64*(traces+1)+rows) if interior else 0
+    # Both outer registrations also retain their coupled projections and peaks.
+    extra = roles*(64*(traces+1)+rows) + 128*(traces+1) if interior else 0
     return 1024 + 2*roles*rows + 8*64*(1+traces) + 16*cells + extra, 16384 + 512*rows + 4096*roles + 512*traces
 
 
-def _domain(edge, roles, extent, axis):
+def _domains(edge, roles, extent, axis, *, terminal=False):
     """Protect every original line state and every measured peak at its own trace."""
     if (edge is None or edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE
             or edge.evidence_state != BoundaryEvidenceState.SUPPORT
             or edge.sequence_connection_constraint is not None or edge.physical_line_region is None
             or edge.full_direction_interval_degrees is None or not edge.transition_ids
             or len(edge.transition_ids) != len(edge.trace_coordinates_px)):
-        return None
+        return None, None
     peaks = tuple(roles.positions_by_transition.get(key) for key in edge.transition_ids)
     if (any(p is None for p in peaks) or tuple(t for t, _ in peaks) != edge.trace_coordinates_px
             or len(peaks) > len(roles.compartments[0].original_trace_bounds)
             or len(edge.physical_line_region.vertices) > 4 * len(peaks) + 4):
-        return None
+        return None, None
     span = full_native_sequence_projection(edge.full_position_interval_px, edge.full_direction_interval_degrees,
         edge.reference_trace_px, edge.physical_line_region, extent, axis)
-    return FiniteInterval(min(span.minimum, *(r.minimum for _, r in peaks)) - .5,
-                          max(span.maximum, *(r.maximum for _, r in peaks)) + .5)
+    low = min(r.minimum for _, r in peaks)
+    high = max(r.maximum for _, r in peaks)
+    joint = None
+    if terminal:
+        # Keep all the actual peaks, even those off the physical line. The
+        # independent angle/position product still governs initial admission.
+        last = (extent.height if axis == BoundaryAxis.X else extent.width)-1
+        a, b = (edge.physical_line_region.project(t) for t in (0., float(last)))
+        joint = FiniteInterval(min(low, a.minimum, b.minimum)-.5, max(high, a.maximum, b.maximum)+.5)
+    return FiniteInterval(min(span.minimum, low) - .5, max(span.maximum, high) + .5), joint
 
 
 @dataclass(frozen=True)
@@ -114,6 +123,7 @@ class InteriorMaterialHoldout:
     anchor_roles: tuple[int, int]
     registered: tuple[tuple[int, ObservationId, FiniteInterval], ...]
     grid_limits: tuple[FiniteInterval, ...]
+    terminal_support: tuple[FiniteInterval, FiniteInterval]
 
     def __post_init__(self):
         facts = [f for f in self.original_authority.facts if f.state == EvidenceState.CONTRADICTED]
@@ -126,6 +136,11 @@ class InteriorMaterialHoldout:
                 or tuple((i, key) for i, key, _ in self.registered) != tuple(
                     (f.role_index, f.observation_id) for f in self.original_authority.facts)
                 or not self.grid_limits or any(not 0 <= i < 2*len(self.grid_limits) for i, _, _ in self.registered)
+                or not self.registered or self.registered[0][0] != 0
+                or self.registered[-1][0] != 2*len(self.grid_limits)-1
+                or len(self.terminal_support) != 2 or any(
+                    not row[2].minimum <= span.minimum < span.maximum <= row[2].maximum
+                    for row, span in zip((self.registered[0], self.registered[-1]), self.terminal_support))
                 or any(a.maximum >= b.minimum for a, b in zip(self.grid_limits, self.grid_limits[1:]))
                 or len({self.light_band_id, self.outer_id, *(key for key, _ in self.edges)}) != 4
                 or facts[0].observation_id not in {key for key, _ in self.edges}
@@ -221,7 +236,7 @@ def _interior_holdout(fit, authority, conflict, divider, observations, bands, ex
         if item is None or item.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE:
             return None
         parent = _registered_direct_parent(item, baseline)
-        span = _domain(parent, divider.roles, extent, divider.width_axis)
+        span, _ = _domains(parent, divider.roles, extent, divider.width_axis)
         if span is None or parent.observation_id != key:
             return None
         limits.append((key, span))
@@ -230,7 +245,7 @@ def _interior_holdout(fit, authority, conflict, divider, observations, bands, ex
             or any(a.maximum >= rim.position.minimum if high else a.minimum <= rim.position.maximum
                    for a in (original, *(s for _, s in limits)))):
         return None
-    registered = []
+    registered, terminals = [], []
     chains = divider.connected_optical.sustained_stock.chains
     for i, item in enumerate(fit.role_bindings):
         if item is None:
@@ -244,7 +259,8 @@ def _interior_holdout(fit, authority, conflict, divider, observations, bands, ex
                 or line.physical_position_offset_px != FiniteInterval.exact(0.)):
             return None
         parent = _registered_direct_parent(edge, baseline)
-        bound = _domain(parent, divider.roles, extent, divider.width_axis)
+        outer = i in (0, 2*n-1)
+        bound, joint = _domains(parent, divider.roles, extent, divider.width_axis, terminal=outer)
         if bound is None or not scan.grid_limits[i//2].contains(item.canonical_position_px):
             return None
         # No held line votes for the grid. Protect the full original model,
@@ -253,6 +269,9 @@ def _interior_holdout(fit, authority, conflict, divider, observations, bands, ex
         position = item.full_position_interval_px
         span = FiniteInterval(min(bound.minimum, model.minimum-.5, position.minimum-.5),
                               max(bound.maximum, model.maximum+.5, position.maximum+.5))
+        if joint is not None:
+            terminals.append(FiniteInterval(min(joint.minimum, model.minimum-.5, position.minimum-.5),
+                                            max(joint.maximum, model.maximum+.5, position.maximum+.5)))
         cell = scan.grid_limits[i//2]
         if (span.maximum < cell.minimum or span.minimum > cell.maximum
                 or any(item.canonical_position_px <= chain[i//2].cell.bottom-.5 if i%2
@@ -270,7 +289,8 @@ def _interior_holdout(fit, authority, conflict, divider, observations, bands, ex
             return None
     support = sum(observed[fit.role_bindings[i].observation_id].support_fraction for i in anchors)
     return InteriorMaterialHoldout(authority, first, role, band.observation_id, rim.observation_id,
-        support, tuple(limits), original, inner, rim.position, tuple(anchors), tuple(registered), scan.grid_limits)
+        support, tuple(limits), original, inner, rim.position, tuple(anchors), tuple(registered), scan.grid_limits,
+        tuple(terminals))
 
 
 def measure_material_pair(fit, authority, divider, observations, bands, extent, *, baseline=None):
@@ -365,7 +385,7 @@ def measure_material_pair(fit, authority, divider, observations, bands, extent, 
         if edge is None or edge.measurement_basis not in (
                 BoundaryEdgeMeasurementBasis.DIRECT_TRACE, BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE):
             return None
-        span = _domain(_registered_direct_parent(edge, baseline), divider.roles, extent, divider.width_axis)
+        span, _ = _domains(_registered_direct_parent(edge, baseline), divider.roles, extent, divider.width_axis)
         if span is None:
             return None
         bound = fit.role_bindings[index]

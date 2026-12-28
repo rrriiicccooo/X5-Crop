@@ -334,13 +334,25 @@ class InteriorScanProtection(FullScanProtection):
         original = tuple((i, b.observation_id) for i, b in enumerate(fits[0].role_bindings) if b is not None)
         if original != tuple((i, key) for i, key, _ in holdout.registered):
             return ()
+        return self._include_history(bounds, fits, holdout, holdout.registered)
 
+    def terminal_delivery_intervals(self, fits, holdout):
+        """Use only after the member passed with all independent projections."""
+        first, last = holdout.registered[0], holdout.registered[-1]
+        a, b = holdout.terminal_support
+        # No inward-facing side of a terminal or internal registration changes.
+        start = (first[0], first[1], FiniteInterval(a.minimum, first[2].maximum))
+        end = (last[0], last[1], FiniteInterval(last[2].minimum, b.maximum))
+        return self._include_history(list(self.intervals), fits, holdout,
+                                     (start, *holdout.registered[1:-1], end))
+
+    def _include_history(self, bounds, fits, holdout, registered):
         def include(i, span):
             x, y = bounds[i//2]
             bounds[i//2] = FiniteInterval(min(x.minimum, span.minimum-self.guard),
                                          max(x.maximum, span.maximum+self.guard)), y
 
-        for i, _, span in holdout.registered:
+        for i, _, span in registered:
             include(i, span)
         for i, binding in enumerate(fits[0].role_bindings):
             if binding is None:

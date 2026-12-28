@@ -1,4 +1,4 @@
-"""Remove only scanner padding that belongs to distant parts of the strip.
+"""Remove only independently measured scanner padding from the delivered photo.
 
 The acquisition proofs stay whole. They still own registration, the full
 longitudinal projections and every original member's eligibility.
@@ -44,15 +44,20 @@ class _Witnesses:
         self.scan = scan
         self.sections = sections
         self.ranges = [[s.material.minimum, s.material.maximum] for s in sections]
+        self.ends = [math.inf, -math.inf]
         self.remaining = 0
 
     def include(self, ordinal, box):
         row = self.ranges[ordinal-1]
         row[0] = min(row[0], box.left-.5)
         row[1] = max(row[1], box.right-.5)
+        if ordinal == 1:
+            self.ends[0] = min(self.ends[0], box.top-.5)
+        if ordinal == len(self.sections):
+            self.ends[1] = max(self.ends[1], box.bottom-.5)
 
     def freeze(self):
-        return self.scan, self.sections, tuple(FiniteInterval(*r) for r in self.ranges), self.remaining
+        return self.scan, self.sections, tuple(FiniteInterval(*r) for r in self.ranges), self.remaining, tuple(self.ends)
 
 
 def section_witnesses(evidence):
@@ -156,7 +161,40 @@ def _rim_centers(section, long, axes):
             for s, low, high in axes for t in (long.minimum, long.maximum)))
 
 
-def _local_window(w, row, members, scan, section, axes, limits):
+def _terminal_span(w, members, long, current, terminal):
+    """Trim only beyond the scanner, all joint evidence and every photo centre."""
+    if w.guard.length is not None or w.sequence_direction != 1:
+        return long
+    k = int(w.width_axis == BoundaryAxis.Y)
+    if long != _span(w.mandatory_source_footprint, k):
+        return long
+    i = w.lane_ordinal-1
+    high = i != 0
+    sign = 1 if high else -1
+    # Both camera-axis obligations and all original scene witnesses are
+    # already in terminal. Keep the complete pre-scan member polygons too.
+    outer = long.maximum if high else long.minimum
+    allowance = min(sign*(outer-terminal), long.width-w.fixed_size.frame_width_px)
+    for member in members:
+        original = member.optical_original_outputs[i]
+        for polygon in (original.mandatory_source_footprint, original.envelope.canonical_source_footprint,
+                        original.envelope.feasible_source_footprint):
+            span = _span(polygon, k)
+            allowance = min(allowance, long.maximum-span.maximum if high else span.minimum-long.minimum,
+                            sign*(long.minimum+long.maximum-span.minimum-span.maximum))
+    shift = math.floor(allowance)
+    if shift < 1:
+        return long
+    revised = (FiniteInterval(long.minimum, long.maximum-shift) if high
+               else FiniteInterval(long.minimum+shift, long.maximum))
+    target = w.fixed_size.raster_target((w.source_extent.width, w.source_extent.height)[k])
+    if (sign*(outer-(revised.maximum if high else revised.minimum)) > allowance
+            or w.fixed_size.composition_dimensions(revised.width, current.width, target) != (revised.width, current.width)):
+        return long
+    return revised
+
+
+def _local_window(w, row, members, scan, section, axes, limits, terminal=None):
     i = w.lane_ordinal-1
     k = int(w.width_axis == BoundaryAxis.Y)
     length, normal = scan.source_shape
@@ -200,23 +238,34 @@ def _local_window(w, row, members, scan, section, axes, limits):
     if w.joint_spans_px[0] < x:
         floor = max(floor, w.fixed_size.output_width_px*w.fixed_size.output_height_px/w.joint_spans_px[0])
     a, b = _reductions(current, FiniteInterval(low, high), floor, centers)
-    if not a and not b:
+    if a or b:
+        start, end = current.minimum+a, current.maximum-b
+        if end-start < floor:
+            return w
+        return _reduced_window(w, row, 1-k, current, start, end)
+    if terminal is None or not isinstance(scan, InteriorScanProtection) or i not in (0, len(scan.intervals)-1):
         return w
-    start, end = current.minimum+a, current.maximum-b
-    if end-start < floor:
+    revised = _terminal_span(w, members, long, current, terminal)
+    if revised == long:
         return w
-    requested = tuple(tuple(t if j == k else start if t == current.minimum else end
+    return _reduced_window(w, row, k, long, revised.minimum, revised.maximum)
+
+
+def _reduced_window(w, row, axis, current, start, end):
+    requested = tuple(tuple(t if j != axis else start if t == current.minimum else end
                             for j, t in enumerate(p)) for p in w.required_source_footprint)
     def protect(item):
-        span = _span(item.mandatory_source_footprint, k)
-        limits = ((span.minimum, start, span.maximum, end) if not k else
+        span = _span(item.mandatory_source_footprint, 1-axis)
+        limits = ((span.minimum, start, span.maximum, end) if axis else
                   (start, span.minimum, end, span.maximum))
         return clip_convex_polygon_to_bounds(item.mandatory_source_footprint, limits)
 
     mandatory = protect(row)
+    spans = list(w.joint_spans_px)
+    spans[0 if axis == int(w.width_axis == BoundaryAxis.Y) else 1] = end-start
     trial = replace(w, field_source_footprint=w.mandatory_source_footprint,
                     mandatory_source_footprint=mandatory, requested_source_footprint=requested,
-                    required_source_footprint=requested, joint_spans_px=(w.joint_spans_px[0], end-start),
+                    required_source_footprint=requested, joint_spans_px=tuple(spans),
                     coverage=measured_output_coverage(row, requested, mandatory),
                     member_budgets=tuple(measured_output_coverage(o, requested, protect(o)) for o in row.members))
     return trial if trial.supported else w
@@ -235,10 +284,33 @@ def _peak_limits(sections, limits, tracks):
     return tuple(FiniteInterval(*v) for v in bounds)
 
 
+def _terminal_limits(proof, scan, ends):
+    # The outer scan intervals contain even isolated non-background pixels
+    # and both transition guards. Do not substitute a fitted film outline.
+    if not all(map(math.isfinite, ends)):
+        return {}
+    low, high = ends
+    producers = (p for scope in proof.scopes for p in scope.members)
+    for member, producer in zip(proof.members, producers, strict=True):
+        if member.physical_refutation is not None:
+            continue
+        initial = member.initial_projection
+        if member.bracketed_protection != scan or initial is None or initial.protected_pair is None:
+            return {}
+        fits = scan.history(producer, initial, member.local_fit, member.projection_snapshot,
+                            member.adjacency_propagation, member.phase_assessment.best)
+        bounds = scan.terminal_delivery_intervals(fits, initial.protected_pair)
+        if not bounds:
+            return {}
+        low = min(low, bounds[0][0].minimum)
+        high = max(high, bounds[-1][0].maximum)
+    return {1: low, len(scan.intervals): high}
+
+
 def field_delivery(selection, field):
     original = selection.composition
     evidence, proof = selection.compartments, selection.proof
-    scan, sections, limits, remaining = field
+    scan, sections, limits, remaining, ends = field
     n = len(sections)
     if (not original.supported or original.inferred_cycle_px or n != len(original.windows)
             or any(w.lane_ordinal != i for i, w in enumerate(original.windows, 1))):
@@ -275,7 +347,14 @@ def field_delivery(selection, field):
         axes = _rim_axes(rim, scan, members)
     if work > remaining or space > capacity:
         return original
-    windows = tuple(_local_window(w, row, members, scan, s, axes, span)
+    terminals = {}
+    if isinstance(scan, InteriorScanProtection):
+        # At most eight history stages, each with 2n bindings. A failed
+        # reservation cannot suppress the existing transverse scan proof.
+        extra = 4096 + 64*len(proof.members) + (4096+4096*n)*len(members) + 32*vertices
+        if work+extra <= remaining and space+16384+2048*n <= capacity:
+            terminals = _terminal_limits(proof, scan, ends)
+    windows = tuple(_local_window(w, row, members, scan, s, axes, span, terminals.get(w.lane_ordinal))
                     for w, row, s, span in zip(original.windows, proof.common_outputs, sections, limits, strict=True))
     if all(a is b for a, b in zip(windows, original.windows, strict=True)):
         return original
