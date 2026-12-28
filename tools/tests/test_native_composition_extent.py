@@ -47,8 +47,10 @@ class CompositionExtentTest(unittest.TestCase):
             patch.object(owner, "common_photo_output_work_bound", return_value=160),
             patch.object(owner, "_rebuild", side_effect=changes),
         ):
-            return owner.refine_common_height(batch, placements, projections, tuple((i,) for i in range(len(items))),
-                                              items, None, visits, memory, observe)
+            reads, applied = [], set()
+            owner.refine_common_height(batch, placements, projections, tuple((i,) for i in range(len(items))),
+                                        items, None, visits, memory, observe, reads, applied)
+            return reads, applied
 
     def test_both_scan_directions_recheck_only_successive_limits(self):
         for self.axis in (BoundaryAxis.X, BoundaryAxis.Y):

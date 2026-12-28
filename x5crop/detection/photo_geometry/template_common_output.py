@@ -446,6 +446,12 @@ class CommonHOutput:
             read = stage.reads[-1]
             original = {s.ordinal: s.original_normal for s in read.plan.slots if s.ordinal in read.applied_frame_ordinals}
             priors = tuple(original.get(o.lane_ordinal) for o in self.output_footprints)
+        elif stage is not None:
+            original = {r.frame_ordinal: r.plan.height_continuation.original_normal for r in stage.reads
+                        if isinstance(r, ScopedCarrierExtentRead) and r.plan.height_continuation is not None
+                        and r.frame_ordinal in stage.applied_frame_ordinals}
+            if original:
+                priors = tuple(original.get(o.lane_ordinal) for o in self.output_footprints)
         return compose_source(self.output_footprints, inferred_cycle(self.sequence_fit), prior_normals=priors)
 
     def delivery_composition(self, contacts):

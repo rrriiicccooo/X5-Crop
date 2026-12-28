@@ -10,12 +10,12 @@ from x5crop.detection.photo_geometry.direct_composition import (
     WindowGuard, compose_source, _contain_contour_centers,
 )
 from x5crop.detection.photo_geometry.inferred_contact import (
-    InferredContact, _contacts, contacts_from_measurements, stock_corridor,
+    InferredContact, _contacts, aperture_contacts, contacts_from_measurements, stock_corridor,
 )
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.measured_transport import (
     MeasuredTransportPair, _anchored_reserve, _bracketed_edges, _guarded_window, _separated_margin,
-    _paired_reserve, _scanner_window, measured_transport_windows,
+    ApertureMargin, _balanced_window, _paired_reserve, _scanner_window, measured_transport_windows,
 )
 from x5crop.detection.photo_geometry.measurement_model import BroadMaterialTraceObservation, MaterialBackgroundSide
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, PositionSource
@@ -53,6 +53,24 @@ class MeasuredTransportTest(unittest.TestCase):
         self.row = photo(1, 20., 100., 50.)
         self.plan = compose_source((self.row,), cycle=109.)
         self.pair = (anchor(20.), anchor(120.))
+
+    def test_measured_aperture_retains_both_ends_and_needs_an_independent_width(self):
+        original, = self.plan.windows
+        points = [x for x, _ in original.required_source_footprint]
+        prior = Span(min(points), max(points))
+        target = original.fixed_size.raster_target(400)[0]
+        proof = ApertureMargin(3, ('p', 'q'), (('a', 'b'), ('c', 'd')),
+                               Span(prior.minimum+2, prior.maximum-3), Span(96., 103.), 1,
+                               (self.row.geometry_id,), self.plan.inferred_cycle_px, prior)
+        trial = _balanced_window(self.row, original, (self.row,), proof, target)
+        self.assertTrue(proof.covers(trial, self.plan.inferred_cycle_px))
+        self.assertLess(trial.joint_spans_px[0], prior.width)
+        self.assertEqual(trial.mandatory_source_footprint, original.mandatory_source_footprint)
+        self.assertEqual(trial.joint_spans_px[1], original.joint_spans_px[1])
+        self.assertEqual(proof.balanced_span(original, target).center, prior.center)
+        for bad in (dict(peer_ordinal=2), dict(peer_ids=('p', 'p')), dict(contact_ids=(('a',), ('a',))),
+                    dict(member_ids=('wrong',)), dict(limits_px=prior)):
+            self.assertFalse(replace(proof, **bad).covers(trial, self.plan.inferred_cycle_px))
 
     def test_common_and_ordinary_windows_balance_only_the_wider_side(self):
         base = compose_source((self.row,))
@@ -307,6 +325,29 @@ class InferredContactTest(unittest.TestCase):
         self.assertIsNone(_contacts(mismatch, True, self.cross, 5))
         bent = self.samples[:6]+(self.sample(127, 60, -1),)+self.samples[7:]
         self.assertIsNone(_contacts(bent, True, self.cross, 5))
+
+    def test_one_common_width_across_both_contacts_and_both_neighbor_gaps(self):
+        other = tuple(self.sample(x, t, sign) for t in range(0, 101, 20)
+                      for x, sign in ((250, -1), (280, 1)))
+        samples = self.samples + other
+        bounds = Span(148., 153.), Span(246., 256.)
+        peers = Span(118., 123.), Span(278., 283.)
+        def check(rows, width=Span(95., 105.)):
+            return aperture_contacts(rows, bounds, peers, self.cross, width, 20.)
+        limits, ids = check(samples)
+        self.assertLess(limits[0].minimum, 148.)
+        self.assertGreater(limits[1].maximum, 256.)
+        self.assertEqual(set(ids[0]+ids[1]), {t.transition_id for t in samples})
+        self.assertIsNone(check(samples, Span(103., 105.)))
+        self.assertIsNone(check(samples + samples[:1]))
+        self.assertIsNone(check(self.samples + other[::2]))
+        self.assertIsNone(check(self.samples[4:] + other))
+        # Each station fits separately, but they cannot share a physical W.
+        self.assertIsNone(check(self.samples + (self.sample(255, 0, -1),) + other[1:]))
+        # A second peak on one ray cannot be dropped to clear a separator.
+        conflict = samples + (self.sample(149, 20, -1),)
+        self.assertIsNone(aperture_contacts(conflict, bounds, (Span(118., 150.), peers[1]),
+                                            self.cross, Span(95., 105.), 20.))
 
     def test_corroboration_preserves_measured_side_and_full_target(self):
         window, = compose_source((photo(1, 20., 100., 50.),), 109.).windows

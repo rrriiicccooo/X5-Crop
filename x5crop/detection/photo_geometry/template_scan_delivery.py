@@ -13,6 +13,7 @@ from .model import BoundaryAxis
 from .native_closing_field import ClosingFieldProtection
 from .native_interior_field import InteriorFieldProtection
 from .native_profile_scan import ProfileScanProtection
+from .native_profile_tail import TailScanProtection
 from .native_scan_sections import section_storage
 from .output_model import measured_output_coverage
 from .template_bracketed_output import InteriorScanProtection
@@ -28,7 +29,7 @@ def _read(evidence):
         return scan, optical.tapered_stock.closing_field.sections
     if isinstance(scan, InteriorFieldProtection):
         return scan, optical.interior_order.field.sections
-    if isinstance(scan, ProfileScanProtection):
+    if isinstance(scan, (ProfileScanProtection, TailScanProtection)):
         return scan, optical.profile_stock.scan.sections
     if scan is None and evidence.interior_size is not None and optical.interior_pair.transverse is None:
         scan = InteriorScanProtection.from_divider(evidence)
@@ -216,7 +217,7 @@ def _local_window(w, row, members, scan, section, axes, limits, terminal=None):
             or current != _span(w.mandatory_source_footprint, 1-k)):
         return w
     low, high = limits.minimum, limits.maximum
-    profile = isinstance(scan, ProfileScanProtection) and section.scanner_center_sum is not None
+    profile = isinstance(scan, (ProfileScanProtection, TailScanProtection)) and section.scanner_center_sum is not None
     centers = [section.scanner_center_sum] if profile else list(_rim_centers(section, long, axes))
     for member, item in zip(members, row.members, strict=True):
         bounds = _member_limits(member, item, i, scan)

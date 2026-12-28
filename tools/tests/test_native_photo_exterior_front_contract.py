@@ -15,7 +15,7 @@ from x5crop.detection.photo_geometry.native_photo_exterior_front import (
 from x5crop.detection.photo_geometry.native_photo_material_membership import _pack, _unpack
 from x5crop.detection.photo_geometry.native_scoped_carrier_extent import (
     ScopedCarrierExtentPlan, ScopedCarrierExtentRead, ScopedCarrierSide, observe_scoped_carrier_extent,
-    validate_scoped_carrier_extent,
+    HeightContinuation, continued_height_trace, validate_scoped_carrier_extent,
 )
 
 
@@ -109,6 +109,34 @@ class NativePhotoExteriorFrontTest(unittest.TestCase):
             sides.append(ScopedCarrierSide(plan, front.channel_direction, front.exterior_rgb_bound,
                                            front.classified_front_mask_sha256))
         return tuple(sides)
+
+    def test_continued_height_retains_each_deviation_and_reserves_the_complete_rebuild(self):
+        sides = self._paired_carrier_fronts()
+        donor = ScopedCarrierExtentPlan(FiniteInterval(4.5, 76.5), 90, (4, 77), sides)
+        pixels = np.pad(self.pixels, ((0, 0), (0, 100), (0, 0)), mode='edge')
+        prior = observe_scoped_carrier_extent(pixels, donor)
+        span = FiniteInterval(93.25, 151.5)
+        trace = continued_height_trace(span, SimpleNamespace(maximum_width_px=63.), prior)
+        extra = 5 + max(s.original.gap for s in sides)
+        self.assertEqual(trace, FiniteInterval(93.25-extra, 151.5+extra))
+        plan = ScopedCarrierExtentPlan(trace, 90, (76, 152+extra), sides, 76, True)
+        height = HeightContinuation(FiniteInterval(8., 81.), 32768, 65536)
+        continued = replace(plan, height_continuation=height)
+        self.assertEqual(continued.value_visit_bound, plan.value_visit_bound+32768)
+        self.assertEqual(continued.temporary_byte_bound, plan.temporary_byte_bound+65536)
+        for invalid in (dict(preserve_all_non_exterior=False),
+                        dict(height_continuation=replace(height, composition_work=0)),
+                        dict(height_continuation=replace(height, original_normal=FiniteInterval(-1., 81.)))):
+            with self.assertRaises(ValueError):
+                replace(continued, **invalid)
+        clean = observe_scoped_carrier_extent(pixels, continued, prior=prior)
+        pixels[16, 151+extra] = pixels[31, 40]
+        altered = observe_scoped_carrier_extent(pixels, continued, prior=prior)
+        self.assertLess(altered.protected_normal_interval_px.minimum, clean.protected_normal_interval_px.minimum)
+        validate_scoped_carrier_extent(altered, continued, prior=prior)
+        pixels[:, 80] = pixels[0, 0]
+        broken = observe_scoped_carrier_extent(pixels, continued, prior=prior)
+        self.assertIsNone(broken.protected_normal_interval_px)
 
     def test_adjacent_carrier_reuses_exact_overlap_and_requires_connected_new_material(self):
         self.pixels[22:30, 5:8] = self.pixels[30, 30]

@@ -6,6 +6,9 @@ import math
 from ...domain import FiniteInterval
 from .model import BoundaryAxis
 from .native_carrier_extent import CarrierExteriorRead, carrier_exterior_plan
+from .native_scoped_carrier_extent import (
+    HeightContinuation, ScopedCarrierExtentRead, continued_height_trace, scoped_carrier_extent_plan,
+)
 from .native_strip_height import (
     StripFrameProtection, StripHeightPlan, StripHeightRead, StripSlot, strip_protections, strip_reference,
 )
@@ -68,6 +71,65 @@ def _reserve(plan, group, projections, item, ordinal):
     return replace(plan, composition_work=work, composition_scratch_bytes=scratch)
 
 
+def _narrowed_output(group, projected, item, carrier, size_proof, axis, trace, normal):
+    result = _rebuild(group, projected, item, carrier, size_proof, 1-axis)
+    if result is None or _span(result.mandatory_source_footprint, axis) != trace:
+        return None
+    revised = _span(result.mandatory_source_footprint, 1-axis)
+    if (revised.minimum <= normal.minimum or revised.maximum >= normal.maximum
+            or revised.width < item.fixed_size.frame_height_px):
+        return None
+    return result
+
+
+def _continue_height(batch, placements, projections, frame_indices, outputs, size_proof, visits, memory,
+                     observe, reads, applied, dims, spans, normals):
+    """Only extend already verified bodies into adjacent, previously unmeasured slots."""
+    donors = {r.frame_ordinal: r.observation for r in reads if isinstance(r, ScopedCarrierExtentRead)
+              and r.frame_ordinal in applied and r.observation.protected_normal_interval_px is not None}
+    attempted = applied.union(r.frame_ordinal for r in reads)
+    first = outputs[0]
+    size, axis = first.fixed_size, int(first.width_axis == BoundaryAxis.Y)
+    for i in sorted(range(len(outputs)), key=lambda i: -normals[i].width):
+        ordinal = i + 1
+        if normals[i].width <= size.output_height_px:
+            break
+        if ordinal in attempted or outputs[i].fixed_size != size or outputs[i].width_axis != first.width_axis:
+            continue
+        anchor = next((j for j in (ordinal-1, ordinal+1) if j in donors), None)
+        if anchor is None:
+            continue
+        prior = donors[anchor]
+        target = continued_height_trace(spans[i], size, prior)
+        if target.minimum < -.5 or target.maximum > dims[1]-.5:
+            continue
+        plan = scoped_carrier_extent_plan(dims, target, batch.assessments[i], batch.scoped_exterior,
+                                         neighbor=batch.assessments[anchor-1], prior=prior)
+        if plan is None:
+            continue
+        group = tuple(placements[j] for j in frame_indices[i])
+        if any(p.photo_frame_measurement_scope != batch.frame_scopes[i] for p in group):
+            continue
+        projected = tuple(projections[j] for j in frame_indices[i])
+        cost = _composition_cost(group, projected, outputs[i], ordinal)
+        plan = replace(plan, preserve_all_non_exterior=True,
+                       height_continuation=HeightContinuation(normals[i], *cost))
+        if plan.value_visit_bound > visits or plan.temporary_byte_bound > memory:
+            continue
+        observed = observe(first.width_axis, ordinal, anchor, plan, prior=prior)
+        read = ScopedCarrierExtentRead(ordinal, anchor, plan, observed)
+        reads.append(read)
+        visits -= plan.value_visit_bound
+        memory -= read.retained_byte_bound
+        if observed.protected_normal_interval_px is None:
+            continue
+        carrier = StripFrameProtection(spans[i], observed.protected_normal_interval_px)
+        result = _narrowed_output(group, projected, outputs[i], carrier, size_proof, axis, spans[i], normals[i])
+        if result is not None:
+            outputs[i] = result
+            applied.add(ordinal)
+
+
 def _refine_strip(batch, placements, projections, frame_indices, outputs, size_proof, visits, memory,
                   observe, reads, applied, dims, spans, normals):
     """A paid two-sided carrier locates the rails, never the other photos' limits."""
@@ -117,13 +179,9 @@ def _refine_strip(batch, placements, projections, frame_indices, outputs, size_p
     axis = int(first.width_axis == BoundaryAxis.Y)
     for slot, carrier in strip_protections(plan, measurement):
         i = slot.ordinal - 1
-        result = _rebuild(*groups[slot.ordinal], outputs[i], carrier, size_proof, 1-axis)
-        if result is None or _span(result.mandatory_source_footprint, axis) != slot.trace:
-            continue
-        revised = _span(result.mandatory_source_footprint, 1-axis)
-        prior = slot.original_normal
-        if (revised.minimum <= prior.minimum or revised.maximum >= prior.maximum
-                or revised.width < size.frame_height_px):
+        result = _narrowed_output(*groups[slot.ordinal], outputs[i], carrier, size_proof, axis,
+                                  slot.trace, slot.original_normal)
+        if result is None:
             continue
         outputs[i] = result
         used.append(slot.ordinal)
@@ -132,15 +190,14 @@ def _refine_strip(batch, placements, projections, frame_indices, outputs, size_p
 
 
 def refine_common_height(batch, placements, projections, frame_indices, outputs, size_proof,
-                         visits, memory, observe):
+                         visits, memory, observe, reads, applied):
     """Measure the tallest excesses first. A failed read cannot change another photo."""
     from .direct_composition import inferred_cycle, raster_target
     from .template_photo_frame_collection import PhotoFrameInterpretationScope
 
-    reads, applied = [], set()
     if (batch.interpretation_scope != PhotoFrameInterpretationScope.RESOLVED_PHASE
             or any(o.enclosing_veto_indices or o.compartment_window is not None for o in outputs)):
-        return reads, applied
+        return
     first = outputs[0]
     axis = int(first.width_axis == BoundaryAxis.Y)
     extent, size = first.source_extent, first.fixed_size
@@ -149,12 +206,16 @@ def refine_common_height(batch, placements, projections, frame_indices, outputs,
     normals = [_span(o.mandatory_source_footprint, 1-axis) for o in outputs]
     if any(not -.5 <= span.minimum < span.maximum <= length-.5
            for length, bounds in zip(dims, (normals, spans), strict=True) for span in bounds):
-        return reads, applied
+        return
     cycle = inferred_cycle(placements[0].sequence_fit)
     target = raster_target(first)
     if (max(cycle, max(v.width for v in spans)) > size.maximum_width_px
             or max(v.width for v in normals) > size.maximum_height_px):
-        return reads, applied
+        return
+    if reads:
+        _continue_height(batch, placements, projections, frame_indices, outputs, size_proof, visits, memory,
+                         observe, reads, applied, dims, spans, normals)
+        return
 
     for i in sorted(range(len(outputs)), key=lambda i: -normals[i].width):
         if normals[i].width <= target[1]:
@@ -188,4 +249,3 @@ def refine_common_height(batch, placements, projections, frame_indices, outputs,
             continue
         outputs[i] = rebuilt
         applied.add(i+1)
-    return reads, applied

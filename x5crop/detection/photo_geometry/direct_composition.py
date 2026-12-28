@@ -7,7 +7,9 @@ from itertools import groupby
 from ...domain import Box, EvidenceState, FiniteInterval, WorkspaceExtent
 from ...geometry.convex import ConvexPolygon, clip_convex_polygon_to_bounds
 from .inferred_contact import registered_contacts
-from .measured_transport import AnchoredWidthReserve, MeasuredTransportPair, SeparatedMargin, measured_transport_windows
+from .measured_transport import (
+    AnchoredWidthReserve, ApertureMargin, MeasuredTransportPair, SeparatedMargin, measured_transport_windows,
+)
 from .model import BoundaryAxis
 from .native_terminal_balance import TerminalPair
 from .template_partition_delivery import PartitionEndMargin
@@ -89,7 +91,7 @@ class DirectPhotoWindow:
     veto_position_basis: ConvexPolygon | None = None
     terminal_pair: TerminalPair | None = None
     raster_source_footprint: ConvexPolygon | None = None
-    measured_transport: MeasuredTransportPair | AnchoredWidthReserve | SeparatedMargin | PartitionEndMargin | None = None
+    measured_transport: MeasuredTransportPair | AnchoredWidthReserve | SeparatedMargin | ApertureMargin | PartitionEndMargin | None = None
     field_source_footprint: ConvexPolygon | None = None
     prior_strip_normal_px: FiniteInterval | None = None
     paired_rail_trim_px: tuple[int, int] | None = None

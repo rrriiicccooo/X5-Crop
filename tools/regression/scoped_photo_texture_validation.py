@@ -11,7 +11,8 @@ from x5crop.detection.photo_geometry.native_scoped_photo_texture import (
 )
 from x5crop.detection.photo_geometry.native_scoped_texture_stage import build_scoped_photo_texture
 from x5crop.detection.photo_geometry.native_scoped_carrier_extent import (
-    ScopedCarrierExtentRead, scoped_carrier_extent_plan, validate_scoped_carrier_extent,
+    ScopedCarrierExtentRead, continued_height_trace, observe_scoped_carrier_extent,
+    scoped_carrier_extent_plan, validate_scoped_carrier_extent,
 )
 from x5crop.domain import FiniteInterval
 from x5crop.detection.photo_geometry.observation_types import SeparatorBandObservation
@@ -195,10 +196,14 @@ def validate_reused_carrier_support(collection, attempt, source_id, source_exten
             traces = tuple(point[axis] for point in footprint.mandatory_source_footprint)
             neighbor = None if read.anchor_ordinal == read.frame_ordinal else collection.assessments[read.anchor_ordinal - 1]
             prior = None if neighbor is None else verified_scoped_carriers[read.anchor_ordinal]
-            expected = scoped_carrier_extent_plan(dimensions, FiniteInterval(min(traces), max(traces)),
+            span = FiniteInterval(min(traces), max(traces))
+            if read.plan.height_continuation is not None:
+                span = continued_height_trace(span, footprint.fixed_size, prior)
+            expected = scoped_carrier_extent_plan(dimensions, span,
                                                    assessment, collection.scoped_exterior, neighbor=neighbor, prior=prior)
             if expected is not None and read.plan.preserve_all_non_exterior:
-                expected = replace(expected, preserve_all_non_exterior=True)
+                expected = replace(expected, preserve_all_non_exterior=True,
+                                   height_continuation=read.plan.height_continuation)
             if expected is None or read.plan != expected:
                 raise ValueError('scoped carrier protection changed its original photo fronts or width')
             validate_scoped_carrier_extent(read.observation, expected, prior=prior)
@@ -237,6 +242,7 @@ def validate_scoped_source_pixels(source, lane, *, read_proof):
     batch = common.get("photo_frame_cross") or lane.get("photo_frame_cross_attempt")
     exterior = common.get("exterior_cross_stage") or {}
     remeasure = any("measured_peaks" in item["plan"] or "rail_depths" in item["plan"]
+                    or item["plan"].get("height_continuation") is not None
                     for item in exterior.get("reads", ()))
     if not batch or not (batch.get("scoped_texture") or remeasure):
         return
@@ -246,7 +252,15 @@ def validate_scoped_source_pixels(source, lane, *, read_proof):
     if remeasure:
         stage = read_proof(common, CommonHOutput).exterior_cross_stage
         ordered = pixels if domain.width_axis == BoundaryAxis.X else pixels.transpose(1, 0, 2)
+        bodies = {}
         for read in stage.reads:
+            if isinstance(read, ScopedCarrierExtentRead):
+                prior = None if read.frame_ordinal == read.anchor_ordinal else bodies.get(read.anchor_ordinal)
+                observed = observe_scoped_carrier_extent(ordered, read.plan, prior=prior)
+                if observed != read.observation:
+                    raise ValueError("continued height or donor differs from the original RGB16 strip")
+                if observed.protected_normal_interval_px is not None:
+                    bodies[read.frame_ordinal] = observed
             if isinstance(read, StripHeightRead):
                 donors = [r for r in stage.reads if isinstance(r, CarrierExteriorRead)
                           and r.frame_ordinal == read.anchor_ordinal]

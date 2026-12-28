@@ -11,7 +11,7 @@ from tools.regression.phase_output_validation import validate_common_phase_conte
 from tools.tests.test_direct_composition import rectangle
 from tools.tests.test_raster_exterior import strip
 from x5crop.domain import Box, FiniteInterval as Span
-from x5crop.detection.photo_geometry.native_profile_scan import ProfileScanProtection
+from x5crop.detection.photo_geometry.native_profile_scan import ProfileScanProtection, _with_sections
 from x5crop.detection.photo_geometry.native_scan_sections import ScanSection, scan_sections
 from x5crop.detection.photo_geometry.source_geometry import SourceFixedOutputSize
 from x5crop.detection.photo_geometry.template_bracketed_output import InteriorScanProtection
@@ -22,6 +22,29 @@ from x5crop.detection.photo_geometry.template_scan_delivery import (
 
 
 class ScannerSectionTest(unittest.TestCase):
+    def test_short_roll_keeps_even_unbonded_columns_beyond_the_last_wall(self):
+        work = Row(remaining_visits=10**8, remaining_bytes=10**8, reserve=lambda *a, **k: True)
+        template = Row(frame_width_px=Span(80., 100.))
+        intervals = tuple((Span(x, x+100.), Span(6., 190.)) for x in (50., 190., 330.))
+        tail = Row(protection=Row(intervals=intervals))
+        first = np.full((2, 600), 20, dtype=np.int32)
+        runs = first.copy()
+        first[0, 432] = 9
+        runs[:, 431:] = -1
+        def read():
+            return _with_sections((), None, tail, work, template, (600, 200),
+                                  tuple(zip(first, runs, strict=True)), 2, (0, 0, 50, 50), 60, 431)
+        result = read()
+        self.assertIs(result.tail, tail)
+        self.assertIsNone(result.protection)
+        a, b, c = result.sections
+        self.assertIsNone(a.scanner_center_sum)
+        self.assertIsNotNone(b.scanner_center_sum)
+        self.assertIsNone(c.scanner_center_sum)
+        self.assertEqual((b.material.minimum, c.material.minimum), (17.5, 6.5))
+        work.remaining_visits = 0
+        self.assertEqual(read().sections, ())
+
     def test_bonded_profiles_require_complete_column_pairs_and_retain_each_transition(self):
         work = Row(remaining_visits=10**8, remaining_bytes=10**8, reserve=lambda *a, **k: True)
         template = Row(frame_width_px=Span(80., 100.))

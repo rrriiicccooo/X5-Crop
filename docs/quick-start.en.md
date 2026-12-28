@@ -47,8 +47,9 @@ photo. Margins and pixel dimensions can vary between photos on the same strip. W
 clear, the program can trim excess space on one side, including confirmed scanner background.
 If the edges vary or only part of the film shows at an end, it checks both edges of each photo
 and keeps the transition at the first color change.
-Where both film edges are clear across several photos, it can trim equal amounts of confirmed
-scanner background from both sides of each photo while keeping its center in place.
+X5 Crop can follow both film edges from a neighboring photo. If the film ends before the scan
+does, it checks where the strip ends. It can trim equal amounts of confirmed background from
+both sides while keeping the photo centered.
 If the background varies in color, X5 Crop checks the film edges at both ends and between
 photos, then trims the wider margin first when those measurements agree.
 For an angled strip, it can follow the film edges between two gaps to check which side of each photo

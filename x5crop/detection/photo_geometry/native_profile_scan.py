@@ -173,7 +173,12 @@ def measure_profile_scan(source, shape, query, template, walls, height, kernels,
         sides.append((first, runs))
         limits.append(margin)
     if not complete:
-        return ProfileScanRead(tuple(borders), None, read_tail(floor, limits[0], sides))
+        tail = read_tail(floor, limits[0], sides)
+        if tail is None or tail.protection is None:
+            return ProfileScanRead(tuple(borders), None, tail)
+        # Both measured rails reach the terminal wall, but need not continue
+        # through the unused scanner area. Keep *all* columns for protection.
+        return _with_sections(borders, None, tail, work, template, shape, sides, gap, depths, start, tail.core[1])
     band = FiniteInterval(limits[2]-gap-.5, normal-limits[3]+gap-.5)
     spans = tuple(w.support for w in walls)
     left = (limits[0]-gap-.5, *(w.minimum for w in spans))
@@ -184,7 +189,12 @@ def measure_profile_scan(source, shape, query, template, walls, height, kernels,
     intervals = tuple((FiniteInterval(a, b), band) for a, b in zip(left, right, strict=True))
     scan = ProfileScanProtection(work.source_id, query.lane_id, query.boundary_axis, shape, intervals,
                                  spans, height.observation_ids, height.measured_height_px, local//2)
-    sections = scan_sections(work, template, shape, tuple(x for x, _ in intervals),
+    return _with_sections(borders, scan, None, work, template, shape, sides, gap, depths, start, stop)
+
+
+def _with_sections(borders, scan, tail, work, template, shape, sides, gap, depths, start, stop):
+    protection = scan if tail is None else tail.protection
+    sections = scan_sections(work, template, shape, tuple(x for x, _ in protection.intervals),
                              tuple(first for first, _ in sides), gap, depths=depths[2:],
                              profile_runs=(start, stop, sides[0][1], sides[1][1]))
-    return ProfileScanRead(tuple(borders), scan, sections=sections)
+    return ProfileScanRead(tuple(borders), scan, tail, sections)

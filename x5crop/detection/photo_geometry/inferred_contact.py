@@ -44,6 +44,15 @@ def signed_broad_contact(t):
             and t.window_scales_mm == (SPEC.local_window_mm, SPEC.broad_material_window_mm))
 
 
+def _supported_rays(rays, domain):
+    ordered = sorted(rays)
+    ordinals = [rays[t][0].trace_ordinal for t in ordered]
+    return (independent_spatial_support_count(domain, ordered) == SPATIAL_SUPPORT_REGION_COUNT
+            and all(s.trace_ordinal == ordinal for t, ordinal in zip(ordered, ordinals, strict=True)
+                    for s in rays[t])
+            and all(1 <= b-a <= 1+SPEC.maximum_missing_lattice_steps for a, b in zip(ordinals, ordinals[1:])))
+
+
 def _contact_rays(samples, high, cross, local, *, continuous_pair=False):
     """Check opposite signed transitions and keep every registered peak on each side."""
     if (not samples or len({t.transition_id for t in samples}) != len(samples)
@@ -65,25 +74,74 @@ def _contact_rays(samples, high, cross, local, *, continuous_pair=False):
             pairs.append(trace)
     domain = (cross.minimum, cross.maximum)
 
-    def supported(rays):
-        ordered = sorted(rays)
-        ordinals = [rays[t][0].trace_ordinal for t in ordered]
-        return (independent_spatial_support_count(domain, ordered) == SPATIAL_SUPPORT_REGION_COUNT
-                and all(s.trace_ordinal == ordinal for t, ordinal in zip(ordered, ordinals, strict=True)
-                        for s in rays[t])
-                and all(1 <= b-a <= 1+SPEC.maximum_missing_lattice_steps for a, b in zip(ordinals, ordinals[1:])))
-
     own, other = (left, right) if high else (right, left)
-    if not supported(own) or independent_spatial_support_count(domain, pairs) < 2:
+    if not _supported_rays(own, domain) or independent_spatial_support_count(domain, pairs) < 2:
         return None
     if continuous_pair:
         # A bracket needs both flanks at every shared station, over all three
         # regions. Do not bridge failed tests with a line through other rows.
-        if (not supported(other) or len(pairs) != len(left.keys() & right.keys())
+        if (not _supported_rays(other, domain) or len(pairs) != len(left.keys() & right.keys())
                 or independent_spatial_support_count(domain, pairs) != SPATIAL_SUPPORT_REGION_COUNT
                 or any(len({v.trace_ordinal for v in (*left[t], *right[t])}) != 1 for t in pairs)):
             return None
     return own, other, sorted(pairs)
+
+
+def aperture_contacts(samples, bounds, neighbors, cross, width, scale):
+    """Check both photo faces on the same rays, with a separate test across each gap.
+
+    A bound only identifies the registered slot to check. Never intersect
+    a peak with it or choose the most convenient peak on a trace.
+    """
+    faces, groups, limits = [], [], []
+    gap = SPEC.transition_gap_px(scale)
+    slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    for high, (bound, neighbor) in enumerate(zip(bounds, neighbors, strict=True)):
+        sign = -1 if high else 1
+        rays, selected = {}, []
+        for t in samples:
+            if not cross.contains(t.trace_coordinate_px) or not signed_broad_contact(t):
+                continue
+            span = bound if t.polarity == sign else neighbor
+            peak = t.physical_position_interval_px
+            if span is None or peak.maximum < span.minimum or peak.minimum > span.maximum:
+                continue
+            selected.append(t)
+            if t.polarity == sign:
+                rays.setdefault(t.trace_coordinate_px, []).append(t)
+        if len({t.query_id for t in selected}) != 1:
+            return None
+        if neighbor is not None:
+            if _contact_rays(selected, high, cross, SPEC.local_window_px(scale), continuous_pair=True) is None:
+                return None
+        elif not _supported_rays(rays, (cross.minimum, cross.maximum)):
+            return None
+        ordered = sorted(rays)
+        reach = max(ordered[0]-cross.minimum, cross.maximum-ordered[-1],
+                    max(b-a for a, b in zip(ordered, ordered[1:]))/2)
+        guard = gap + math.ceil(reach*slope)
+        peaks = [t.physical_position_interval_px for group in rays.values() for t in group]
+        limits.append(FiniteInterval(min(bound.minimum-gap, min(p.minimum for p in peaks)-guard),
+                                     max(bound.maximum+gap, max(p.maximum for p in peaks)+guard)))
+        groups.append(tuple(t.transition_id for t in selected))
+        faces.append(rays)
+    low, high = faces
+    shared = sorted(low.keys() & high.keys())
+    ids = groups[0]+groups[1]
+    if (len(set(ids)) != len(ids) or limits[0].maximum >= limits[1].minimum
+            or independent_spatial_support_count((cross.minimum, cross.maximum), shared) != SPATIAL_SUPPORT_REGION_COUNT):
+        return None
+    # A curved face need not fit a single straight line. A common aperture
+    # width must still be possible across *all* paired stations.
+    minimum, maximum = width.minimum, width.maximum
+    for x in shared:
+        a = [t.physical_position_interval_px for t in low[x]]
+        b = [t.physical_position_interval_px for t in high[x]]
+        minimum = max(minimum, min(p.minimum for p in b)-max(p.maximum for p in a))
+        maximum = min(maximum, max(p.maximum for p in b)-min(p.minimum for p in a))
+    if minimum > maximum:
+        return None
+    return tuple(limits), tuple(groups)
 
 
 def _contacts(samples, high, cross, local):
@@ -205,6 +263,13 @@ def displaced_stock(samples, high, cross, peer, limit, scale):
     return flank, tuple(t.transition_id for t in selected)
 
 
+def sequence_edge_identity(edge):
+    # Cross members can have different display-line reference traces. The
+    # original evidence and its own reference trace must still agree in full.
+    return (edge.role, edge.position_source, edge.position_observation_ids, edge.canonical_position_px,
+            edge.full_position_interval_px, edge.named_position_inference, edge.line_evidence)
+
+
 def confirm_inferred_end(common, placements, index, role, cross, anchor, source, scale):
     """Validate an interior contact against the unchanged strip and the adjacent slot."""
     fit = common.sequence_fit
@@ -222,13 +287,7 @@ def confirm_inferred_end(common, placements, index, role, cross, anchor, source,
         frame, other = p.frames[index], p.frames[neighbor]
         return ((frame.end, other.start) if role else (frame.start, other.end))
 
-    def identity(edge):
-        # Cross members have different support spans and thus different
-        # display-line reference traces. Their original sequence evidence
-        # (including its own reference trace) must agree in full.
-        return (edge.role, edge.position_source, edge.position_observation_ids, edge.canonical_position_px,
-                edge.full_position_interval_px, edge.named_position_inference, edge.line_evidence)
-
+    identity = sequence_edge_identity
     own, peer = ends(placements[0])
     line = own.line_evidence
     adjacent = common.output_footprints[neighbor].members

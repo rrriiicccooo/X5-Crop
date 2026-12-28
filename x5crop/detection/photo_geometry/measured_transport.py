@@ -13,8 +13,8 @@ import math
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from .inferred_contact import (
-    InferredContact, TransportBracket, confirm_inferred_end, contact_samples, displaced_stock, signed_broad_contact,
-    registered_separator_contacts, stock_corridor,
+    InferredContact, TransportBracket, aperture_contacts, confirm_inferred_end, contact_samples, displaced_stock, signed_broad_contact,
+    registered_separator_contacts, sequence_edge_identity, stock_corridor,
 )
 from .model import BoundaryAxis, BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, PositionSource
 from .native_terminal_stock_protection import TerminalStockProtection, terminal_stock_protections
@@ -299,6 +299,37 @@ class SeparatedMargin:
                 and _reserve_covers(self, window, cycle))
 
 
+@dataclass(frozen=True, slots=True)
+class ApertureMargin:
+    """A symmetric reduction corroborated at both ends, without a new location."""
+    peer_ordinal: int
+    peer_ids: tuple[ObservationId, ObservationId]
+    contact_ids: tuple[tuple[ObservationId, ...], tuple[ObservationId, ...]]
+    limits_px: FiniteInterval
+    width_px: FiniteInterval
+    guard_px: int
+    member_ids: tuple[str, ...]
+    cycle_px: float
+    original_span_px: FiniteInterval
+
+    def balanced_span(self, window, target):
+        protected = _span(window.mandatory_source_footprint, int(window.width_axis == BoundaryAxis.Y))
+        original = self.original_span_px
+        left = min(protected.minimum, self.limits_px.minimum)
+        right = max(protected.maximum, self.limits_px.maximum)
+        shift = math.floor(min(left-original.minimum, original.maximum-right,
+                               (original.width-max(target, self.width_px.maximum))/2))
+        if shift > 0:
+            return FiniteInterval(original.minimum+shift, original.maximum-shift)
+        return None
+
+    def covers(self, window, cycle):
+        ids = self.contact_ids[0]+self.contact_ids[1]
+        return (self.peer_ordinal > 0 and abs(self.peer_ordinal-window.lane_ordinal) > 1
+                and len(set(self.peer_ids)) == 2 and all(self.contact_ids) and len(set(ids)) == len(ids)
+                and self.limits_px.width >= self.width_px.minimum and _reserve_covers(self, window, cycle))
+
+
 def _independent_groups(bindings):
     if not bindings or any(b is None
             or b.line_evidence is None or b.line_evidence.physical_line_region is None
@@ -509,6 +540,133 @@ def _registered_slot(owner, j):
     placements = (tuple(owner.placements[k] for k in owner.frame_member_indices[j])
                   if owner.frame_member_indices else owner.placements)
     return bool(placements) and _same_grid(owner, placements, (j,))
+
+
+def _registered_edges(owner, index):
+    """Resolve a slot from its own complete member list, including inferred positions."""
+    if not _registered_slot(owner, index):
+        return None
+    indices = owner.frame_member_indices[index] if owner.frame_member_indices else range(len(owner.placements))
+    frames = [owner.placements[i].frames[index] for i in indices]
+    first = frames[0]
+    identity = sequence_edge_identity(first.start), sequence_edge_identity(first.end)
+    if any(identity != (sequence_edge_identity(f.start), sequence_edge_identity(f.end)) for f in frames[1:]):
+        return None
+    return first.start, first.end
+
+
+def _width_reference(owner, index, width):
+    """A nonadjacent, fully observed frame checks the common calibration independently."""
+    fit = owner.sequence_fit
+    used = set()
+    for b in fit.role_bindings[2*index:2*index+2]:
+        if b is None:
+            continue
+        group = {b.observation_id, b.evidence_group_id, b.binding_support_id, *b.correlated_binding_group_ids}
+        if not used.isdisjoint(group) or b.use != SequenceBindingUse.PHASE_ANCHOR:
+            return None
+        if b.line_evidence is not None and not _independent_groups((b,)):
+            return None
+        used.update(group)
+    for j in range(len(owner.output_footprints)):
+        if abs(index-j) <= 1:
+            continue
+        pair = fit.role_bindings[2*j:2*j+2]
+        groups = _independent_groups(pair)
+        if (not groups or not groups.isdisjoint(used) or any(b.use != SequenceBindingUse.PHASE_ANCHOR for b in pair)
+                or pair[0].line_evidence.reference_trace_px != pair[1].line_evidence.reference_trace_px):
+            continue
+        a, b = (v.full_position_interval_px for v in pair[::fit.template.direction])
+        low, high = b.minimum-a.maximum, b.maximum-a.minimum
+        if 0 < low <= width <= high and _registered_slot(owner, j):
+            return j+1, tuple(b.observation_id for b in pair), FiniteInterval(low, high)
+    return None
+
+
+def _aperture_margin(owner, placements, index, window, cycle, contacts):
+    """Retain the full registered positions, the calibrated W envelope and all rival peaks."""
+    fit = owner.sequence_fit
+    count = len(owner.output_footprints)
+    direction = window.sequence_direction
+    k = int(window.width_axis == BoundaryAxis.Y)
+    if (not cycle or window.joint_spans_px[0] != cycle or contacts is None or count < 3
+            or direction != fit.template.direction or window.prior_strip_normal_px is not None
+            or window.field_source_footprint is not None or window.raster_source_footprint is not None
+            or window.terminal_pair is not None or window.guard.length is not None or window.guard.cross is not None
+            or window.veto_position_basis is not None or window.saturation_facts
+            or window.required_source_footprint != window.requested_source_footprint):
+        return None
+    row = owner.output_footprints[index]
+    roles = (2*index, 2*index+1)
+    width = fit.frame_width_inference
+    if (row.compartment_window is not None or any(m.compartment_window is not None
+            or m.raster_axis_long_start_px is not None or m.native_compartment_protection is not None
+            or m.balanced_review_width for m in row.members)
+            or width is not None and any(j in width.validation_only_role_indices for j in roles)):
+        return None
+    registered = _registered_edges(owner, index)
+    if registered is None:
+        return None
+    edges = registered[::direction]
+    scale = placements[0].source_scan_geometry.scale_authority.width_axis_px_per_mm.maximum
+    gap = SPEC.transition_gap_px(scale)
+    current = _span(window.required_source_footprint, k)
+    cross = _span(window.required_source_footprint, 1-k)
+    bounds = tuple(e.full_position_interval_px for e in edges)
+    if (bounds[0].minimum <= current.minimum+gap or bounds[1].maximum >= current.maximum-gap
+            or bounds[0].maximum >= bounds[1].minimum):
+        return None
+    reference = _width_reference(owner, index, window.fixed_size.frame_width_px)
+    if reference is None:
+        return None
+    peer_ordinal, peer_ids, reference_width = reference
+    allowed = [fit.template.frame_width_px, fit.pitch_fit.frame_width_px, reference_width]
+    if width is not None and width.state == EvidenceState.SUPPORTED:
+        allowed.append(width.width_px)
+    lower, upper = max(v.minimum for v in allowed), min(v.maximum for v in allowed)
+    if lower > upper:
+        return None
+    neighbors = []
+    for high in (False, True):
+        j = index + (direction if high else -direction)
+        if not 0 <= j < count:
+            neighbors.append(None)
+            continue
+        relations = [r for r in fit.adjacency_relations if r.relation_ordinal == max(index, j)]
+        peer = _registered_edges(owner, j)
+        if len(relations) != 1 or not isinstance(relations[0], SeparatorRelation) or peer is None:
+            return None
+        neighbor = peer[0] if j > index else peer[1]
+        neighbors.append(neighbor.full_position_interval_px)
+    length = window.source_extent.height if k else window.source_extent.width
+    samples = tuple(t for t in contacts(index, *edges, length) if cross.contains(t.trace_coordinate_px))
+    observed = aperture_contacts(samples, bounds, neighbors, cross, FiniteInterval(lower, upper), scale)
+    if observed is None:
+        return None
+    limits, groups = observed
+    # Never use these contacts to replace a model interval or to promote a
+    # validation-only edge. Even a weak peak in a discarded strip is a veto.
+    aperture = FiniteInterval(min(a.minimum for a in allowed), max(a.maximum for a in allowed))
+    low, high = limits[0].minimum, limits[1].maximum
+    for side, edge in enumerate(edges):
+        if edge.line_evidence is not None:
+            extent = _extent(edge, cross)
+            low, high = min(low, extent.minimum-gap), max(high, extent.maximum+gap)
+            if edges[1-side].position_source == PositionSource.INFERRED_SEQUENCE:
+                if side:
+                    low = min(low, extent.minimum-aperture.maximum-gap)
+                else:
+                    high = max(high, extent.maximum+aperture.maximum+gap)
+    for t in samples:
+        v = t.physical_position_interval_px
+        if v.maximum < math.ceil(current.minimum-.5)-.5 or v.minimum > math.floor(current.maximum+.5)+.5:
+            continue
+        if t.polarity > 0:
+            low = min(low, v.minimum-gap)
+        else:
+            high = max(high, v.maximum+gap)
+    return ApertureMargin(peer_ordinal, peer_ids, groups, FiniteInterval(low, high), aperture, gap,
+                          tuple(m.geometry_id for m in row.members), cycle, current)
 
 
 def _paired_widths(owner, index, neighbor, anchor, physical):
@@ -983,8 +1141,13 @@ def measured_transport_windows(owner, plan, *, primary_rows=None, contacts=None)
             members = row.members
             placements = (tuple(owner.placements[j] for j in owner.frame_member_indices[i])
                           if owner.frame_member_indices else owner.placements)
-        windows.append(_measured_window(owner, row, members, placements, i, original,
-                                        plan.inferred_cycle_px, target, contacts))
+        revised = _measured_window(owner, row, members, placements, i, original,
+                                   plan.inferred_cycle_px, target, contacts)
+        if revised is original and not primary and plan.inferred_cycle_px and contacts is not None:
+            proof = _aperture_margin(owner, placements, i, original, plan.inferred_cycle_px, contacts)
+            if proof is not None:
+                revised = _balanced_window(row, original, members, proof, target)
+        windows.append(revised)
     if all(old is new for old, new in zip(plan.windows, windows, strict=True)):
         return plan
     return plan.from_windows(plan.inferred_cycle_px, tuple(windows))

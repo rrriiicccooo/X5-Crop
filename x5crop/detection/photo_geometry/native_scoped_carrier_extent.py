@@ -27,6 +27,21 @@ class ScopedCarrierSide:
 
 
 @dataclass(frozen=True, slots=True)
+class HeightContinuation:
+    """Cost of rebuilding all interpretations after the original budget passed."""
+    original_normal: FiniteInterval
+    composition_work: int
+    composition_scratch_bytes: int
+
+
+def continued_height_trace(span, size, prior):
+    # The whole window can move to either end of the mandatory width.
+    # Retain the original front kernel even at the outermost legal column.
+    extra = math.ceil(size.maximum_width_px - span.width) + max(side.original.gap for side in prior.plan.sides)
+    return FiniteInterval(span.minimum - extra, span.maximum + extra)
+
+
+@dataclass(frozen=True, slots=True)
 class ScopedCarrierExtentPlan:
     protected_trace_interval_px: FiniteInterval
     source_normal_length: int
@@ -34,6 +49,7 @@ class ScopedCarrierExtentPlan:
     sides: tuple[ScopedCarrierSide, ScopedCarrierSide]
     previous_body_column: int | None = None
     preserve_all_non_exterior: bool = False
+    height_continuation: HeightContinuation | None = None
 
     def __post_init__(self):
         first, past = self.source_trace_interval
@@ -42,6 +58,11 @@ class ScopedCarrierExtentPlan:
         joint = self.previous_body_column
         if joint is not None and (type(joint) is not int or joint < 0):
             raise ValueError('carrier continuation requires a source column')
+        height = self.height_continuation
+        if height is not None and (joint is None or not self.preserve_all_non_exterior
+                or not -.5 <= height.original_normal.minimum < height.original_normal.maximum <= self.source_normal_length-.5
+                or min(height.composition_work, height.composition_scratch_bytes) <= 0):
+            raise ValueError("height continuation requires both original fronts and a full reconstruction reserve")
         expected = (target_first, target_past) if joint is None else (
             min(target_first, joint), max(target_past, joint + 1))
         if (tuple(item.role for item in originals) != (BoundaryRole.TOP, BoundaryRole.BOTTOM)
@@ -57,13 +78,15 @@ class ScopedCarrierExtentPlan:
     def value_visit_bound(self):
         width = self.source_trace_interval[1] - self.source_trace_interval[0]
         per_site = 128 if self.preserve_all_non_exterior else 256
-        return per_site * width * sum(item.original.front_read_rows for item in self.sides)
+        work = self.height_continuation.composition_work if self.height_continuation else 0
+        return work + per_site * width * sum(item.original.front_read_rows for item in self.sides)
 
     @property
     def temporary_byte_bound(self):
         width = self.source_trace_interval[1] - self.source_trace_interval[0]
         rows = tuple(item.original.front_read_rows for item in self.sides)
-        return 128 * width * max(rows) + width * sum(rows) + 65536
+        scratch = self.height_continuation.composition_scratch_bytes if self.height_continuation else 0
+        return scratch + 128 * width * max(rows) + width * sum(rows) + 65536
 
 
 @dataclass(frozen=True, slots=True)
