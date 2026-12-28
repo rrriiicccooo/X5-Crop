@@ -225,7 +225,9 @@ def validate_scoped_source_pixels(source, lane, *, read_proof):
     """Remeasure both the donor and the original source strips before scoring a golden result."""
     from types import SimpleNamespace
     from x5crop.detection.photo_geometry.model import BoundaryAxis
+    from x5crop.detection.photo_geometry.native_carrier_extent import CarrierExteriorRead, observe_carrier_extent
     from x5crop.detection.photo_geometry.native_dark_carrier import DarkCarrierRead, observe_dark_carrier
+    from x5crop.detection.photo_geometry.native_strip_height import StripHeightRead, observe_strip_height
     from x5crop.detection.photo_geometry.native_scoped_texture_stage import SourceTextureMeasurement
     from x5crop.detection.photo_geometry.template_common_output import CommonHOutput
     from x5crop.detection.photo_geometry.template_photo_frame_collection import PhotoFrameCrossCollection
@@ -234,16 +236,23 @@ def validate_scoped_source_pixels(source, lane, *, read_proof):
     common = lane.get("common_h_output") or {}
     batch = common.get("photo_frame_cross") or lane.get("photo_frame_cross_attempt")
     exterior = common.get("exterior_cross_stage") or {}
-    dark = any("measured_peaks" in item["plan"] for item in exterior.get("reads", ()))
-    if not batch or not (batch.get("scoped_texture") or dark):
+    remeasure = any("measured_peaks" in item["plan"] or "rail_depths" in item["plan"]
+                    for item in exterior.get("reads", ()))
+    if not batch or not (batch.get("scoped_texture") or remeasure):
         return
     collection = read_proof(batch, PhotoFrameCrossCollection)
     pixels, _, _ = read_tiff(source)
     domain = collection.frame_scopes[0].domain
-    if dark:
+    if remeasure:
         stage = read_proof(common, CommonHOutput).exterior_cross_stage
         ordered = pixels if domain.width_axis == BoundaryAxis.X else pixels.transpose(1, 0, 2)
         for read in stage.reads:
+            if isinstance(read, StripHeightRead):
+                donors = [r for r in stage.reads if isinstance(r, CarrierExteriorRead)
+                          and r.frame_ordinal == read.anchor_ordinal]
+                if (len(donors) != 1 or observe_carrier_extent(ordered, donors[0].plan) != donors[0].observation
+                        or observe_strip_height(ordered, read.plan) != read.observation):
+                    raise ValueError("shared height or donor differs from the original RGB16 strip")
             if isinstance(read, DarkCarrierRead) and observe_dark_carrier(ordered, read.plan) != read.observation:
                 raise ValueError("dark carrier proof differs from the original RGB16 raster")
     texture = collection.scoped_texture

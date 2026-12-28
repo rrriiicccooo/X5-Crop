@@ -51,6 +51,23 @@ class WindowGuard:
                 (x.maximum, y.maximum), (x.minimum, y.maximum))
 
 
+def _dimensions(size, width, height, target, prior, axis, requirement):
+    dimensions = size.composition_dimensions(width, height, target)
+    if prior is None:
+        return dimensions
+    if not height < prior.width <= size.maximum_height_px or prior.width <= size.output_height_px:
+        raise ValueError("shared strip height lost the original overrun")
+    # An already narrow long side is never filled out after a cross-axis correction.
+    prior_width = size.composition_dimensions(width, prior.width, target)[0]
+    # The carrier establishes an outer limit, not the photo centre. Reduce
+    # both margins by the same amount, up to the first protected corner.
+    cross = tuple(p[int(axis == BoundaryAxis.X)] for p in requirement)
+    trim = min(min(cross) - prior.minimum, prior.maximum - max(cross))
+    if trim < 0:
+        raise ValueError("strip measurement escaped the original cross interval")
+    return min(dimensions[0], prior_width), max(dimensions[1], prior.width - 2 * trim)
+
+
 @dataclass(frozen=True, slots=True)
 class DirectPhotoWindow:
     geometry_id: str
@@ -74,6 +91,7 @@ class DirectPhotoWindow:
     raster_source_footprint: ConvexPolygon | None = None
     measured_transport: MeasuredTransportPair | AnchoredWidthReserve | SeparatedMargin | PartitionEndMargin | None = None
     field_source_footprint: ConvexPolygon | None = None
+    prior_strip_normal_px: FiniteInterval | None = None
 
     def expected_dimensions(self, cycle, target):
         """Reconstruct local limits without trusting the requested size or centre."""
@@ -83,7 +101,8 @@ class DirectPhotoWindow:
             requirement = self.field_source_footprint
         w, h = visible_spans(requirement, self.source_extent, self.width_axis,
                              basis=self.veto_position_basis)
-        dimensions = self.fixed_size.composition_dimensions(max(cycle, w), h, target)
+        dimensions = _dimensions(self.fixed_size, max(cycle, w), h, target, self.prior_strip_normal_px,
+                                 self.width_axis, requirement)
         if self.measured_transport is not None:
             proof = self.measured_transport
             span = proof.balanced_span(self, target[0])
@@ -179,7 +198,7 @@ def _lane_centers(rows, widths):
     return tuple(s.center + width / 2 for s, width in zip(starts[::order], widths, strict=True))
 
 
-def _window(row, basis, dimensions, long_center, guard):
+def _window(row, basis, dimensions, long_center, guard, prior=None):
     source, authority = row.source_extent, row.sampling_authority_box
     common = isinstance(row, CommonOutputFootprint)
     members = row.members if common else (row,)
@@ -193,6 +212,10 @@ def _window(row, basis, dimensions, long_center, guard):
             row.envelope.canonical_source_footprint, basis, row.width_axis,
             balance_width=row.balanced_review_width,
         )
+    if prior is not None:
+        k = int(row.width_axis == BoundaryAxis.Y)
+        x, y = preferred or tuple((min(v) + max(v)) / 2 for v in zip(*basis, strict=True))
+        preferred = (x, prior.center) if not k else (prior.center, y)
     requested = fixed_output_rectangle(row.fixed_size, row.width_axis, basis, source,
                                        preferred_center=preferred, joint_size=dimensions)
     mandatory = row.mandatory_source_footprint
@@ -203,7 +226,8 @@ def _window(row, basis, dimensions, long_center, guard):
     coverage = fixed_output_coverage(row, requested=requested) if common else budgets[0]
     return DirectPhotoWindow(row.geometry_id, row.lane_id, row.lane_ordinal, row.width_axis,
         row.sequence_direction, row.fixed_size, dimensions, source, authority, mandatory, guard, requested,
-        required, saturation, coverage, budgets, basis if common and row.enclosing_veto_indices else None)
+        required, saturation, coverage, budgets, basis if common and row.enclosing_veto_indices else None,
+        prior_strip_normal_px=prior)
 
 
 def _contain_contour_centers(centers, rows, widths, prior_lengths):
@@ -227,7 +251,7 @@ def _contain_contour_centers(centers, rows, widths, prior_lengths):
             centers[i] = min(old_high-half, max(old_low+half, (low+high)/2))
 
 
-def compose_source(rows, cycle=0., *, guards=None, prior_lengths=()):
+def compose_source(rows, cycle=0., *, guards=None, prior_lengths=(), prior_normals=None):
     """Share calibration across lanes. Protect every live interpretation of each slot."""
     if not rows:
         return None
@@ -245,7 +269,10 @@ def compose_source(rows, cycle=0., *, guards=None, prior_lengths=()):
     spans = tuple(visible_spans(req, r.source_extent, r.width_axis, basis=b)
                   for r, req, b in zip(rows, requirements, bases, strict=True))
     target = raster_target(first)
-    dimensions = tuple(size.composition_dimensions(max(cycle, w), h, target) for w, h in spans)
+    if prior_normals is None:
+        prior_normals = (None,) * len(rows)
+    dimensions = tuple(_dimensions(size, max(cycle, w), h, target, prior, first.width_axis, req)
+                       for (w, h), prior, req in zip(spans, prior_normals, requirements, strict=True))
     centers = []
     for _, lane in groupby(rows, key=lambda r: r.lane_id):
         group = tuple(lane)
@@ -255,8 +282,8 @@ def compose_source(rows, cycle=0., *, guards=None, prior_lengths=()):
     if prior_lengths:
         _contain_contour_centers(centers, rows, tuple(w for w, _ in dimensions), prior_lengths)
     return SourceComposition.from_windows(cycle, tuple(
-        _window(r, b, dims, c, g)
-        for r, b, dims, c, g in zip(rows, bases, dimensions, centers, guards, strict=True)))
+        _window(r, b, dims, c, g, prior)
+        for r, b, dims, c, g, prior in zip(rows, bases, dimensions, centers, guards, prior_normals, strict=True)))
 
 
 def compose_phase(proof, evidence):

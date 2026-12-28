@@ -25,6 +25,22 @@ def photo(index, x, w, h):
 
 
 class DirectCompositionTest(unittest.TestCase):
+    def test_strip_correction_preserves_the_centre_and_never_refills_the_other_axis(self):
+        original = photo(1, 20., 100., 55.)
+        # The physical constraints recede by one pixel at the top and
+        # three at the bottom. The smaller reduction binds both sides.
+        updated = sampling_footprint(Box(0, 0, 400, 200), original.source_extent,
+            requested=rectangle(20., 50., 106., 53.), mandatory=rectangle(20., 51., 100., 51.))
+        prior = FiniteInterval(50., 105.)
+        before = compose_source((original,)).windows[0]
+        after = compose_source((updated,), prior_normals=(prior,)).windows[0]
+        self.assertEqual(after.joint_spans_px, (before.joint_spans_px[0], 53.))
+        self.assertEqual({y for _, y in after.required_source_footprint}, {51., 104.})
+        self.assertEqual(after.expected_dimensions(0., after.fixed_size.raster_target(400)), after.joint_spans_px)
+        self.assertTrue(after.supported)
+        with self.assertRaisesRegex(ValueError, "escaped"):
+            compose_source((updated,), prior_normals=(FiniteInterval(52., 107.),))
+
     def test_exact_span_reuses_both_endpoints_without_moving_a_slack_axis(self):
         size = SourceFixedOutputSize("strip", 100., 50.)
         extent = WorkspaceExtent(400, 200)

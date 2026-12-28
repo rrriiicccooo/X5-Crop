@@ -731,6 +731,20 @@ def _validate_fixed_size_outputs(
             if type(length) is not int or length <= 0:
                 raise ValueError(f"{sample_id} fixed_size target requires the measured source extent")
             minimum = SourceFixedOutputSize(source_geometry_id, width, height).raster_target(length)
+            if output.get("prior_strip_normal_px") is not None:
+                # The remeasured strip has already been replayed against its
+                # original members. Do not spend recovered height on width.
+                from x5crop.detection.photo_geometry.direct_composition import DirectPhotoWindow
+                from .report_validation import _read_common_proof
+
+                window = _read_common_proof(output, DirectPhotoWindow)
+                cross = [p[int(strip_orientation == "horizontal")] for p in window.requested_source_footprint]
+                prior = window.prior_strip_normal_px
+                if (not math.isclose((min(cross) + max(cross))/2, prior.center, rel_tol=0., abs_tol=1.e-8)
+                        or min(cross) <= prior.minimum or max(cross) >= prior.maximum):
+                    raise ValueError(f"{sample_id} changed the original strip centre or extended a side")
+                if window.measured_transport is None:
+                    minimum = window.expected_dimensions(0., minimum)
             if output.get("terminal_pair") is not None:
                 # The report replay has rejoined both measured faces and
                 # recomputed this exact single-axis reduction before scoring.

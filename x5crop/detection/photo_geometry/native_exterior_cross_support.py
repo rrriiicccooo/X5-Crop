@@ -31,6 +31,7 @@ from .native_joined_carrier_extent import (
     observe_joined_carrier_extent, validate_joined_carrier_extent,
 )
 from .native_photo_material_membership import _pack, _unpack
+from .native_strip_height import StripHeightPlan, StripHeightRead, observe_strip_height
 from .native_partition_exterior import (
     PartitionExteriorObservation, PartitionExteriorPlan, PartitionExteriorRead, contact_anchored_exterior_plan,
     divider_anchored_exterior_plan, observe_partition_exterior, partition_exterior_plan,
@@ -141,7 +142,8 @@ class ExteriorCrossStage:
     maximum_temporary_bytes: int
     prior_live_bytes: int
     reads: tuple[ExteriorCrossRead | CarrierExteriorRead | ScopedCarrierExtentRead | JoinedCarrierExtentRead
-                 | CarrierColorExtentRead | PartitionExteriorRead | OpticalExteriorRead | DarkCarrierRead, ...]
+                 | CarrierColorExtentRead | PartitionExteriorRead | OpticalExteriorRead | DarkCarrierRead
+                 | StripHeightRead, ...]
     applied_frame_ordinals: tuple[int, ...]
     reused_carrier_frame_ordinals: tuple[int, ...] = ()
 
@@ -163,6 +165,7 @@ class ExteriorCrossStage:
 
     def __post_init__(self):
         optical = tuple(item for item in self.reads if isinstance(item, OpticalExteriorRead))
+        strips = tuple(item for item in self.reads if isinstance(item, StripHeightRead))
         if (not self.source_id or not isinstance(self.source_extent, WorkspaceExtent)
                 or not (self.reads or self.reused_carrier_frame_ordinals)
                 or not 0 <= self.value_visit_bound <= self.maximum_value_visits
@@ -170,6 +173,9 @@ class ExteriorCrossStage:
                 or len({(item.frame_ordinal, item.anchor_ordinal, item.plan)
                         for item in self.reads}) != len(self.reads)
                 or self.applied_frame_ordinals != tuple(sorted(set(self.applied_frame_ordinals)))
+                or len(strips) > 1 or strips and (
+                    strips[0] is not self.reads[-1] or strips[0].anchor_ordinal not in self.applied_frame_ordinals
+                    or not set(strips[0].applied_frame_ordinals).issubset(self.applied_frame_ordinals))
                 or len(optical) > 1 or optical and (
                     optical[0] is not self.reads[-1] or optical[0].plan.source_id != self.source_id
                     or not set(optical[0].applied_frame_ordinals).issubset(self.applied_frame_ordinals))
@@ -177,7 +183,7 @@ class ExteriorCrossStage:
                 or not set(self.reused_carrier_frame_ordinals).issubset(self.applied_frame_ordinals)
                 or any(item.frame_ordinal in self.reused_carrier_frame_ordinals for item in self.reads)
                 or any(ordinal not in self.reused_carrier_frame_ordinals
-                       and not any((ordinal in item.applied_frame_ordinals if isinstance(item, OpticalExteriorRead)
+                       and not any((ordinal in item.applied_frame_ordinals if isinstance(item, (OpticalExteriorRead, StripHeightRead))
                                     else item.frame_ordinal == ordinal) and item.observation is not None
                                    and (not isinstance(item, ScopedCarrierExtentRead)
                                         or item.observation.protected_normal_interval_px is not None)
@@ -328,6 +334,8 @@ def _isolated_incompatible_pixels(mask):
 
 
 def observe_exterior_cross(pixels, plan, *, prior=None):
+    if isinstance(plan, StripHeightPlan):
+        return observe_strip_height(pixels, plan)
     if isinstance(plan, DarkCarrierPlan):
         return observe_dark_carrier(pixels, plan)
     if isinstance(plan, OpticalExteriorPlan):
@@ -470,7 +478,10 @@ class ExteriorCrossReplay:
         current = next(self._reads, None)
         if current is None or (current.frame_ordinal, current.anchor_ordinal, current.plan) != (ordinal,anchor,request):
             raise ValueError("exterior support changed its original output and raw measurement scope")
-        if isinstance(request, DarkCarrierPlan):
+        if isinstance(request, StripHeightPlan):
+            if not isinstance(current, StripHeightRead):
+                raise ValueError("shared height lost the donor measurement")
+        elif isinstance(request, DarkCarrierPlan):
             validate_dark_carrier(current.observation, request)
         elif current.observation is not None:
             if isinstance(request, OpticalExteriorPlan):

@@ -1,10 +1,14 @@
 """Use measured carrier margins to bound extrapolation in the delivered strip size."""
 
 from dataclasses import replace
+import math
 
 from ...domain import FiniteInterval
 from .model import BoundaryAxis
 from .native_carrier_extent import CarrierExteriorRead, carrier_exterior_plan
+from .native_strip_height import (
+    StripFrameProtection, StripHeightPlan, StripHeightRead, StripSlot, strip_protections, strip_reference,
+)
 from .template_output import common_h_output_footprint, reprotect_with_carrier
 from .template_photo_frame_output_work import common_photo_output_work_bound
 
@@ -35,7 +39,8 @@ def _contacts(placement, member, normal):
 
 
 def _rebuild(group, projections, item, carrier, size_proof, normal):
-    if carrier is None or carrier.top is None or carrier.bottom is None:
+    if not isinstance(carrier, StripFrameProtection) and (
+            carrier is None or carrier.top is None or carrier.bottom is None):
         return None
     try:
         drafts = tuple(reprotect_with_carrier(placement, projection, member, carrier,
@@ -48,14 +53,82 @@ def _rebuild(group, projections, item, carrier, size_proof, normal):
     return result if result.budget_supported else None
 
 
-def _reserve(plan, group, projections, item, ordinal):
+def _composition_cost(group, projections, item, ordinal):
     from .template_common_output import photo_frame_output_storage_bounds
 
     states = sum(len(p.states_for_frame(ordinal)) for p in projections)
     counts = [len(src.trace_position_intervals_px) for p in group for src in _sources(p)]
     work = 8192 + 1024*states + 256*sum(counts) + common_photo_output_work_bound(group, item.members)
     _, scratch = photo_frame_output_storage_bounds(len(group), 1, max(counts, default=0), 0)
-    return replace(plan, composition_work=work, composition_scratch_bytes=scratch + 512*states)
+    return work, scratch + 512*states
+
+
+def _reserve(plan, group, projections, item, ordinal):
+    work, scratch = _composition_cost(group, projections, item, ordinal)
+    return replace(plan, composition_work=work, composition_scratch_bytes=scratch)
+
+
+def _refine_strip(batch, placements, projections, frame_indices, outputs, size_proof, visits, memory,
+                  observe, reads, applied, dims, spans, normals):
+    """A paid two-sided carrier locates the rails, never the other photos' limits."""
+    donor = next((r for r in reads if r.frame_ordinal in applied), None)
+    if donor is None:
+        return
+    reference = strip_reference(donor.observation)
+    if reference is None:
+        return
+    rgb, depths, gap = reference
+    first = outputs[0]
+    size = first.fixed_size
+    start, stop = donor.plan.source_trace_interval
+    groups, slots = {}, []
+    work = scratch = 0
+    attempted = {r.frame_ordinal for r in reads}
+    for ordinal, (indices, item, span, normal) in enumerate(zip(
+            frame_indices, outputs, spans, normals, strict=True), 1):
+        if ordinal in attempted or normal.width <= size.output_height_px:
+            continue
+        group = tuple(placements[j] for j in indices)
+        projected = tuple(projections[j] for j in indices)
+        scope = batch.frame_scopes[ordinal-1]
+        if (item.fixed_size != size or item.width_axis != first.width_axis
+                or any(p.photo_frame_measurement_scope != scope for p in group)):
+            continue
+        # Cover every legal long-axis position, including the full uncertainty
+        # of the source column and the measured transition on either side.
+        extra = size.maximum_width_px - span.width + gap
+        a, b = math.floor(span.minimum - extra - .5), math.ceil(span.maximum + extra + .5) + 1
+        if a < 0 or b > dims[1]:
+            continue
+        start, stop = min(a, start), max(b, stop)
+        slots.append(StripSlot(ordinal, span, normal, (a, b)))
+        groups[ordinal] = group, projected
+        cost, peak = _composition_cost(group, projected, item, ordinal)
+        work += cost
+        scratch = max(scratch, peak)
+    if not slots:
+        return
+    plan = StripHeightPlan(dims[0], (start, stop), rgb, depths, gap, tuple(slots), work, scratch)
+    if plan.value_visit_bound > visits or plan.temporary_byte_bound > memory:
+        return
+    anchor = donor.frame_ordinal
+    measurement = observe(first.width_axis, anchor, anchor, plan)
+    used = []
+    axis = int(first.width_axis == BoundaryAxis.Y)
+    for slot, carrier in strip_protections(plan, measurement):
+        i = slot.ordinal - 1
+        result = _rebuild(*groups[slot.ordinal], outputs[i], carrier, size_proof, 1-axis)
+        if result is None or _span(result.mandatory_source_footprint, axis) != slot.trace:
+            continue
+        revised = _span(result.mandatory_source_footprint, 1-axis)
+        prior = slot.original_normal
+        if (revised.minimum <= prior.minimum or revised.maximum >= prior.maximum
+                or revised.width < size.frame_height_px):
+            continue
+        outputs[i] = result
+        used.append(slot.ordinal)
+    reads.append(StripHeightRead(anchor, anchor, plan, measurement, tuple(used)))
+    applied.update(used)
 
 
 def refine_common_height(batch, placements, projections, frame_indices, outputs, size_proof,
@@ -98,6 +171,8 @@ def refine_common_height(batch, placements, projections, frame_indices, outputs,
             continue
         plan = _reserve(plan, group, projected, outputs[i], i+1)
         if plan.value_visit_bound > visits or plan.temporary_byte_bound > memory:
+            _refine_strip(batch, placements, projections, frame_indices, outputs, size_proof, visits, memory,
+                          observe, reads, applied, dims, spans, normals)
             break
         observation = observe(first.width_axis, i+1, i+1, plan)
         read = CarrierExteriorRead(i+1, i+1, plan, observation)
