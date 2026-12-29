@@ -7,6 +7,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from ..app_info import REPORT_JSONL_NAME, SUMMARY_CSV_NAME
 
 
@@ -70,6 +72,9 @@ _LANE_PROOF_PATHS = (
     ("independent_phase_review", "reviews", None, "cross_input", "bottom_bindings", None),
     ("independent_phase_review", "reviews", None, "cross_best"),
     ("independent_phase_review", "reviews", None, "placement", "cross_fit"),
+    *(("complete_phase_output", "members", None, owner, field, None, "trace_coverage")
+      for owner, field in (("phase_assessment", "adjacency_observation_coverage"),
+                           ("adjacency", "coverage"))),
 )
 _MAX_PROOF_LIST_ENTRIES = 8192
 _MAX_SHARED_ENCODINGS = 1024
@@ -78,6 +83,7 @@ _MAX_SHARED_ENCODING_BYTES = 64 * 1024 * 1024
 # Only inspect raw readings at known fields. The list traversal is separate
 # from proof sharing so a large raster cannot consume that budget.
 _OPTICAL = ("native_divider_ordinals", "connected_optical")
+_TEXTURE = (*_OPTICAL, "raster_texture")
 _GUARDED = ("guarded_raster_ordinals",)
 _ORDINALS = ("native_optical_ordinals",)
 _SUPPORT = ("photo_frame_output_work", "support_connection_evidence")
@@ -132,6 +138,25 @@ _LANE_RASTER_PATHS = (
     *(("common_h_output", "exterior_cross_stage", "reads", None, "observation", side, "non_exterior_mask_hex")
       for side in ("top", "bottom")),
     ("common_h_output", "exterior_cross_stage", "reads", None, "observation", "first_changes_hex"),
+    ("raster_exterior", "profiles_hex"),
+    ("raster_exterior", "rail_runs_hex"),
+    ("native_aperture_compartments", "raster_measurement", "dividers", None, "material_mask_hex"),
+    (*_TEXTURE, "ends", "first_end_rgb_hex"),
+    (*_TEXTURE, "ends", "opposite_end_rgb_hex"),
+    (*_TEXTURE, "edge_rgb_hex"),
+    (*_TEXTURE, "neighborhoods", None, "rgb_hex"),
+    (*_TEXTURE, "rim_height", "sections", None, "strip_rgb_hex"),
+    *((*_TEXTURE, "rim_height", *rays, None, side, "original_patch_hex")
+      for rays in (("sections", None, "rays"), ("interior", "attempts", None, "original_rays"),
+                   ("interior", "attempts", None, "supplemental_rays"))
+      for side in ("top", "bottom")),
+    (*_OPTICAL, "strip_scan", "leader_hex"),
+    (*_OPTICAL, "strip_scan", "tail_traces_hex"),
+    (*_OPTICAL, "strip_scan", "rail_blocks", None, None),
+    (*_OPTICAL, "paired_strip", "ribbons", None, "rgb_hex"),
+    (*_OPTICAL, "strip_departures", "additional_medians_hex"),
+    *((*parent, "contact_material_stage", "boundary_reads", None, "result", "mask_hex")
+      for parent in ((), _PARENT_WORK)),
 )
 _MAX_RASTER_LIST_ENTRIES = 8192
 _MAX_RASTER_PATHS = 1024
@@ -177,7 +202,7 @@ def _measurement_locations(
 
 def _proof_locations(
     result: dict[str, Any], *, raster: bool = False,
-) -> Iterator[tuple[tuple[str | int, ...], dict[str, Any] | str]]:
+) -> Iterator[tuple[tuple[str | int, ...], dict[str, Any] | list[Any] | str]]:
     if type(result) is not dict:
         return
     geometry = result.get("photo_geometry")
@@ -193,7 +218,7 @@ def _proof_locations(
             if raster:
                 if type(value) is str and len(value) >= _MIN_RASTER_LENGTH and value.isascii():
                     yield path, value
-            elif type(value) is dict:
+            elif type(value) is dict or (fields[-1] == "trace_coverage" and type(value) is list and value):
                 yield path, value
             return
         field = fields[index]
@@ -252,10 +277,10 @@ def _encode_shared_report_sections(result: dict[str, Any]) -> list[bytes] | None
     def encode(value, branch):
         nonlocal retained_bytes
         if branch is not None and type(value) is str:
-            # ASCII letters and digits are identical in UTF-8 and need no
-            # JSON escapes. A field name alone never certifies its contents.
+            # The path walk proved exact, nonempty ASCII. Check the entire
+            # byte sequence for JSON escapes without another raster copy.
             raw = value.encode("ascii")
-            if raw.isalnum():
+            if b'"' not in raw and b"\\" not in raw and np.frombuffer(raw, np.uint8).min() >= 32:
                 chunks.extend((b'"', raw, b'"'))
                 return
             branch = None

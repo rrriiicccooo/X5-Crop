@@ -13,6 +13,7 @@ from ..detection.photo_geometry.measurement_model import (
     NativeBackgroundTextureQuery, PhotoBoundaryMeasurementSet, PhotoBoundaryTransition,
 )
 from ..detection.photo_geometry.output_model import CommonOutputFootprint, OutputFootprint
+from ..detection.photo_geometry.template_adjacency_coverage import AdjacencyTraceCoverage
 from ..detection.photo_geometry.template_cross_model import CrossFit
 from ..detection.photo_geometry.transition_peak_source import TransitionPeakGroupSource, TransitionPeakReference
 from ..detection.photo_geometry.template_measurement_plan_model import MAX_REGISTERED_QUERIES
@@ -23,6 +24,7 @@ _SCALAR_TYPES = frozenset((str, int, float, bool, type(None), ObservationId))
 _INTERVAL_TYPES = frozenset((FiniteInterval, PositiveInterval))
 _REPLAY_MODELS = frozenset((CommonOutputFootprint, OutputFootprint, PhotoBoundaryObservation, CrossFit))
 _MAX_REPLAY_TEMPLATES = 1024
+_MAX_LOCAL_TEMPLATES = 4096
 _CONTAINER_TYPES = frozenset((dict, list))
 _MEASUREMENT_ROWS = frozenset((
     PhotoBoundaryTransition, CrossHeightTransitionRegionObservation, BroadMaterialTraceObservation,
@@ -70,7 +72,7 @@ def _convert_read_model(
 ) -> tuple[Any, bool]:
     # One call-local bounded template memo. Public projections copy on hits;
     # the private write-only snapshot can retain the same converted template.
-    memo: OrderedDict[int, tuple[object, dict[str, Any]]] = OrderedDict()
+    memo: OrderedDict[int, tuple[object, dict[str, Any] | list[Any]]] = OrderedDict()
     registered_measurements: dict[int, tuple[object, dict[str, Any]]] = {}
     replay: dict[int, tuple[object, dict[str, Any] | list[Any]]] = {}
     opaque_containers: set[int] = set()
@@ -108,18 +110,28 @@ def _convert_read_model(
         # Exact built-in containers have no model fields. Subclasses still
         # use the original dataclass-before-container conversion precedence.
         if item_type is tuple or item_type is list:
-            # One trace vector can be referenced by many independently fitted
-            # bindings. Keep only exact immutable interval tuples in this view.
+            # Phase and adjacency assessments can use the same immutable
+            # trace vector even when their inference permissions differ.
             if (share_frozen_templates and item_type is tuple and len(item) > 1
-                    and type(item[0]) is FiniteInterval):
+                    and type(item[0]) in (FiniteInterval, AdjacencyTraceCoverage)):
                 key = id(item)
-                previous = replay.get(key)
+                row_type = type(item[0])
+                # Coverage is shared locally within a member. Use the
+                # ordinary LRU, leaving long-distance replay slots intact.
+                cache = memo if row_type is AdjacencyTraceCoverage else replay
+                previous = cache.get(key)
                 if previous is not None and previous[0] is item:
+                    if cache is memo:
+                        memo.move_to_end(key)
                     return previous[1]
                 result = [convert(child) for child in item]
-                if (len(replay) < _MAX_REPLAY_TEMPLATES
-                        and all(type(child) is FiniteInterval for child in item)):
-                    replay[key] = item, result
+                if all(type(child) is row_type for child in item):
+                    if cache is memo:
+                        memo[key] = item, result
+                        if len(memo) > _MAX_LOCAL_TEMPLATES:
+                            memo.popitem(last=False)
+                    elif len(replay) < _MAX_REPLAY_TEMPLATES:
+                        replay[key] = item, result
                 return result
             return [child if type(child) in _SCALAR_TYPES else convert(child) for child in item]
         if item_type is dict:
@@ -173,7 +185,7 @@ def _convert_read_model(
                 replay[key] = item, result
             elif frozen:
                 memo[key] = item, result
-                if len(memo) > 4096:
+                if len(memo) > _MAX_LOCAL_TEMPLATES:
                     memo.popitem(last=False)
             return result
         if kind == 'dict':

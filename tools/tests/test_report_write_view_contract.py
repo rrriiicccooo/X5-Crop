@@ -20,6 +20,7 @@ from x5crop.app_info import REPORT_JSONL_NAME
 from x5crop.domain import Box, FiniteInterval, PositiveInterval, WorkspaceExtent
 from x5crop.detection.photo_geometry.measurement_model import NativeBackgroundTextureQuery
 from x5crop.detection.photo_geometry.model import BoundaryAxis
+from x5crop.detection.photo_geometry.template_adjacency_coverage import AdjacencyTraceCoverage
 from x5crop.report import outputs
 from x5crop.report.outputs import append_report_jsonl
 from x5crop.report.read_models import _report_write_view, _report_write_view_with_marker_presence, typed_read_model
@@ -475,7 +476,39 @@ class ReportWriteViewContractTest(unittest.TestCase):
         self.assertEqual(sum(v is domain for v in nodes), 1)
         self.assertEqual(sum(v is fit for v in nodes), 1)
 
-    def test_large_raster_text_only_skips_json_escaping_for_plain_ascii_alphanumerics(self):
+    def test_only_shared_trace_vectors_reuse_bytes_across_independent_membership_checks(self):
+        traces = tuple(AdjacencyTraceCoverage(i, ("q",), (FiniteInterval(-0., 4.),), 5, 5, True)
+                       for i in (2, 7))
+        separate = tuple(replace(row) for row in traces)
+        first = {"trace_coverage": traces, "normal_inference_required": False}
+        second = {"trace_coverage": traces, "normal_inference_required": True}
+        other = {"trace_coverage": separate, "normal_inference_required": True}
+        member = {"phase_assessment": {"adjacency_observation_coverage": [first]},
+                  "adjacency": {"coverage": [second, other]}}
+        record = {"photo_geometry": {"lanes": [{"complete_phase_output": {"members": [member]}}]}}
+        public = typed_read_model(record)
+        private, seen = _report_write_view_with_marker_presence(record, BoundaryAxis.X, AdjacencyTraceCoverage)
+        self.assertTrue(seen)
+
+        def vectors(tree):
+            item = tree["photo_geometry"]["lanes"][0]["complete_phase_output"]["members"][0]
+            return [x["trace_coverage"] for x in (item["phase_assessment"]["adjacency_observation_coverage"]
+                                                   + item["adjacency"]["coverage"])]
+
+        left, right, duplicate = vectors(private)
+        self.assertIs(left, right)
+        self.assertIsNot(left, duplicate)
+        self.assertIsNot(vectors(public)[0], vectors(public)[1])
+        with patch.object(outputs._REPORT_JSON, "encode", wraps=outputs._REPORT_JSON.encode) as encoder:
+            chunks = outputs._encode_shared_report_sections(private)
+        self.assertEqual(sum(c.args[0] is left for c in encoder.call_args_list), 1)
+        self.assertEqual(b"".join(chunks), _json_text(public).encode("utf-8"))
+        with patch("x5crop.report.read_models._MAX_LOCAL_TEMPLATES", 0):
+            separate_view = _report_write_view(record)
+        self.assertEqual(separate_view, public)
+        self.assertIsNot(vectors(separate_view)[0], vectors(separate_view)[1])
+
+    def test_large_raster_text_only_skips_json_escaping_for_safe_ascii(self):
         text = "01aF" * (outputs._MIN_RASTER_LENGTH // 4)
         values = [text, text + '"', text + "\\", text + "\n", text + "\x00", text + "中📷", "abc", None, 42]
         lane = {"native_divider_ordinals": {"connected_optical": {"divider_rgb_hex": values}}}
@@ -489,6 +522,28 @@ class ReportWriteViewContractTest(unittest.TestCase):
                 self.assertIsNone(outputs._encode_shared_report_sections(record))
             with patch.object(outputs, setting, 1):
                 self.assertEqual(b"".join(outputs._encode_shared_report_sections(record)), expected)
+
+    def test_original_end_strip_and_rim_raster_check_every_escape_and_preserve_order(self):
+        plain = "0f" * (outputs._MIN_RASTER_LENGTH // 2)
+        unsafe = [plain + chr(i) for i in (*range(32), 34, 92)]
+        ray = {"top": {"original_patch_hex": plain}, "bottom": {"original_patch_hex": plain + "图"}}
+        texture = {"ends": {"first_end_rgb_hex": plain, "opposite_end_rgb_hex": plain + '"'},
+                   "neighborhoods": [{"rgb_hex": s} for s in unsafe],
+                   "rim_height": {"sections": [{"rays": [ray], "strip_rgb_hex": plain}],
+                                  "interior": {"attempts": [{"original_rays": [ray]}]}}}
+        optical = {"raster_texture": texture, "strip_scan": {"rail_blocks": [[plain, plain + " "]]}}
+        lane = {"native_divider_ordinals": {"connected_optical": optical},
+                "raster_exterior": {"profiles_hex": plain, "rail_runs_hex": plain + "\n"},
+                "native_aperture_compartments": {"raster_measurement": {"dividers": [{"material_mask_hex": plain}]}}}
+        record = {"photo_geometry": {"lanes": [lane]}}
+        chunks = outputs._encode_shared_report_sections(record)
+        self.assertEqual(b"".join(chunks), _json_text(record).encode("utf-8"))
+        self.assertEqual(chunks.count(plain.encode("ascii")), 7)
+        self.assertIn((plain + " ").encode("ascii"), chunks)
+        with patch.object(outputs, "_MAX_RASTER_LIST_ENTRIES", 1):
+            limited = outputs._encode_shared_report_sections(record)
+        self.assertEqual(b"".join(limited), b"".join(chunks))
+        self.assertLess(limited.count(plain.encode("ascii")), 7)
 
     def test_ordinal_and_bridge_rasters_are_bounded_and_escaped_independently(self):
         text = "a0b3" * (outputs._MIN_RASTER_LENGTH // 4)
