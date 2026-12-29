@@ -15,7 +15,8 @@ from x5crop.detection.photo_geometry.native_contact_separator_model import Nativ
 from x5crop.detection.photo_geometry.native_optical_exterior import OpticalExteriorPlan
 from x5crop.detection.photo_geometry.native_raster_exterior import RasterExteriorRead, read_raster_exterior
 from x5crop.detection.photo_geometry.native_registered_margin import (
-    RegisteredMarginPlan, _balance, _first_unresolved, _signed_depths, _trims, registered_margin_plan, registered_windows,
+    RegisteredMarginPlan, _additional_trims, _balance, _blocked_cells, _first_unresolved, _literal_cell,
+    _signed_depths, _trims, _validate_literal_cells, registered_margin_plan, registered_windows,
 )
 from x5crop.detection.photo_geometry.native_scoped_optical_coverage import ConnectedOpticalRails
 from x5crop.detection.photo_geometry.output_model import fixed_output_coverage
@@ -75,6 +76,85 @@ class RegisteredMarginTest(unittest.TestCase):
         self.assertEqual(_trims((17, 0), 9, 13), (9, 0))
         self.assertEqual(_trims((3, 14), 12, 5), (3, 3))
         self.assertEqual(_trims((3, 14), 12, -5), (3, 8))
+        self.assertEqual(_additional_trims((8, 24), (22, 24), 44, -3), (21, 24))
+        self.assertEqual(_additional_trims((24, 0), (24, 17), 44, 3), (20, 17))
+        self.assertEqual(_additional_trims((0, 24), (17, 24), 20, -3), (8, 11))
+
+    def test_each_earlier_signed_contact_needs_its_own_return_and_a_shared_rail(self):
+        pixels = np.full((50, 16, 3), 60000, np.uint16)
+        pixels[14:22] = 36000
+        pixels[22:34] = 48000
+        pixels[34:] = 1000
+        grouped = np.zeros(50, bool)
+        grouped[[14, 34]] = True
+        component = np.zeros(50, bool)
+        component[34] = True
+        def recheck(first=14):
+            return _literal_cell(pixels, grouped, first, 34, (4, 8, 2), component)
+        limit, anchor, signed = recheck()
+        self.assertEqual((limit, anchor), (34, 34))
+        self.assertEqual(signed.tolist(), [32]*16)
+        grouped[16] = True
+        self.assertIsNone(recheck(16))
+        self.assertEqual(recheck()[0], 16)
+        grouped[16] = False
+        component[34] = False
+        self.assertIsNone(recheck())
+        component[34] = True
+        pixels[34:, 0] = 48000
+        self.assertIsNone(recheck())
+        pixels[34:, 0] = 1000
+        pixels[22:34, 0, 1] = 36000
+        self.assertIsNone(recheck())
+        # The grouped median never saw this still earlier, unreturned step.
+        pixels[12:34, 0] = 34000
+        self.assertEqual(recheck()[0], 12)
+
+    def test_recheck_budget_is_per_side_and_replay_requires_whole_registered_cells(self):
+        first = np.array([13, 13, 17, 18], dtype='<u4')
+        contact = np.full(4, 19)
+        needed = np.full(64, 17)
+        self.assertEqual(_blocked_cells(needed, first, contact, 16, 2, 2), {0, 1})
+        self.assertFalse(_blocked_cells(needed, first, contact, 16, 2, 1))
+        _, reserve = scanner(False)
+        plan = reserve.plan
+        connected = np.full(plan.rails.plan.cell_count, 19)
+        data = np.zeros((plan.length, 5), dtype='<u4')
+        data[64:80, 1:] = 13, 17, 19, 19
+        _validate_literal_cells(plan, data, connected, 0)
+        for index, column, value in ((65, 1, 12), (65, 2, 0), (65, 3, 18), (65, 4, 20)):
+            edited = data.copy()
+            edited[index, column] = value
+            with self.assertRaises(ValueError):
+                _validate_literal_cells(plan, edited, connected, 0)
+        data[67, 3:] = 0
+        with self.assertRaises(ValueError):
+            _validate_literal_cells(plan, data, connected, 0)
+
+    def test_a_fractional_edge_stays_fixed_while_the_registered_side_is_checked(self):
+        for vertical in (False, True):
+            source, reserve = scanner(vertical)
+            composition, rows, proof = photos(vertical)
+            w, other = composition.windows
+            area = rectangle(14.75, 40., 171.75, 106.) if vertical else rectangle(40., 14.75, 106., 171.75)
+            rows[0].mandatory_source_footprint = rows[0].requested_source_footprint = area
+            budget = fixed_output_coverage(rows[0])
+            w = replace(w, joint_spans_px=(106., 171.75), mandatory_source_footprint=area,
+                        requested_source_footprint=area, required_source_footprint=area,
+                        coverage=budget, member_budgets=(budget,))
+            original = SourceComposition.from_windows(0., (w, other))
+            plan = registered_margin_plan(original, rows, (reserve.plan.rails, proof))
+            self.assertEqual(plan.requests[0][0], 1)
+            self.assertEqual(plan.balance_px[0], -1)
+            read = RasterExteriorRead(plan, plan.visits, 0, plan.temporary_bytes)
+            def deliver():
+                rgb = source.transpose(1, 0, 2) if vertical else source
+                profiles = read_raster_exterior(rgb, read).profiles_hex
+                result = registered_windows(original, rows, plan, profiles)
+                return {p[int(not vertical)] for p in result.windows[0].required_source_footprint}
+            self.assertEqual(deliver(), {14.75, 185.5})
+            source[-11, 115, 1] = 0
+            self.assertEqual(deliver(), {14.75, 186.5})
 
     def test_single_column_can_block_one_side_without_losing_the_other(self):
         for vertical in (False, True):

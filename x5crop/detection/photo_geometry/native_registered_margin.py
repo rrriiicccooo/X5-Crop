@@ -17,6 +17,11 @@ from .native_scoped_optical_coverage import ConnectedOpticalRails, _unpack_conne
 from .output_model import OutputBoundaryUse, measured_output_coverage
 
 
+# uint32 per column: literal prefix, original grouped veto, signed depth,
+# first unresolved literal cut and a common attached contact (both or neither).
+_FIELDS = 5
+
+
 def primary_exterior_parent(proof, ordinal, stock, divider):
     """Use only the rail pair belonging to this placement's original coverage."""
     if ordinal is not None:
@@ -96,19 +101,24 @@ class RegisteredMarginPlan:
         return self.rails.plan.source_normal_length
 
     @property
+    def profile_hex_length(self):
+        return 2*self.length*_FIELDS*8
+
+    @property
     def visits(self):
         rail = self.rails.plan
         _, broad, gap = rail.kernels
         columns = sum(b-a for _, a, b, _, _ in self.requests)
         return (rail.rail_value_visit_bound + 64*self.trace_count + 512*self.length
                 + 128*rail.cell_count*sum(rail.row_counts) + 16384*len(self.requests)
-                + columns*(96*sum(rail.row_counts)+1024*(broad+2*gap+1)))
+                + columns*(96*sum(rail.row_counts)+1024*(broad+2*gap+1))
+                + 256*len(self.requests)*rail.cell_stride*sum(rail.row_counts))
 
     @property
     def temporary_bytes(self):
         rail = self.rails.plan
-        return (rail.temporary_byte_bound + 512*self.length + 8192*len(self.requests)
-                + 256*rail.cell_stride*sum(rail.row_counts))
+        return (rail.temporary_byte_bound + 768*self.length + 8192*len(self.requests)
+                + 512*rail.cell_stride*sum(rail.row_counts))
 
 
 def _span(points, k):
@@ -144,6 +154,14 @@ def _trims(available, surplus, balance):
     side = int(balance < 0)
     trims[side] += min(abs(balance), available[side] - both, surplus - 2 * both)
     return tuple(trims)
+
+
+def _additional_trims(initial, verified, surplus, balance):
+    """New evidence on the opposite side must not undo an existing correction."""
+    a, b = _trims(initial, surplus, balance)
+    extra = verified[0]-a, verified[1]-b
+    left, right = _trims(extra, surplus-a-b, balance-a+b)
+    return a+left, b+right
 
 
 def registered_margin_plan(composition, rows, native):
@@ -205,15 +223,16 @@ def registered_margin_plan(composition, rows, native):
         surplus = math.floor(current.width-w.fixed_size.output_height_px)
         cells = slice(a//plan.cell_stride, (b-1)//plan.cell_stride+1)
         starts = (current.minimum+.5, height-.5-current.maximum)
-        if not all(float(n).is_integer() for n in starts):
-            continue
         if any(c[cells].max() >= limit for c, limit in zip(cuts, plan.row_counts, strict=True)):
             continue
+        # A subpixel limit is not a registered scanner cut. Retain that
+        # edge verbatim without suppressing the opposite rail's own read.
         allowance = tuple(max(0, math.floor(min(space, int(c[cells].min())-gap-start, surplus)))
+                          if float(start).is_integer() else 0
                           for c, start, space in zip(cuts, starts, room, strict=True))
         balance = _balance(current, _span(original.mandatory_source_footprint, 1-k), cuts, height, cells)
         if any(_trims(allowance, surplus, balance)):
-            requests.append((i, a, b, *(int(n)+m+gap for n, m in zip(starts, allowance, strict=True))))
+            requests.append((i, a, b, *(math.floor(n)+m+gap for n, m in zip(starts, allowance, strict=True))))
             balances.append(balance)
     return RegisteredMarginPlan(rails, tuple(requests), count, tuple(balances)) if requests else None
 
@@ -267,12 +286,56 @@ def _first_unresolved(pixels, masks, connected, stride, gap):
     return first
 
 
+def _literal_cell(pixels, grouped, first, end, kernels, component):
+    """Recheck one unresolved cell, without assigning any new photo edge."""
+    short, broad, gap = kernels
+    n = len(pixels)
+    if not broad+gap <= first <= end-2*gap or end+gap >= n:
+        return None
+    cuts, valid = outward_stock_contact_tests(
+        pixels[::-1], short, broad, gap, cut_limits=(n-end-gap, n-broad-gap))
+    depths = n-cuts
+    # Every column must have the same signed transition in the component
+    # already connected to the measured stock. A nearby dark stripe is not it.
+    common = depths[(depths >= end) & component[depths] & valid.all(axis=1)]
+    if not len(common):
+        return None
+
+    # The median can mix different columns in each RGB channel. Keep every
+    # earlier literal response, including those not seen on the median.
+    # A response can only be refuted by a return on that very same ray.
+    sums = np.zeros((end+1, pixels.shape[1], 3), dtype=np.int64)
+    np.cumsum(pixels[:end], axis=0, out=sums[1:])
+    blocks = sums[gap:]-sums[:-gap]
+    brighter = np.all(blocks[gap:]-blocks[:-gap] > gap*NATIVE_CODE, axis=2)
+    last = np.where(brighter, np.arange(len(brighter))[:, None], -1).max(axis=0)
+    veto = (depths < end) & np.any(valid & (depths[:, None] > last), axis=1)
+    # An earlier grouped response that cannot be reproduced at its own
+    # depth has no literal disproof. Missing data cannot move it inwards.
+    veto |= (depths >= first) & grouped[depths] & ~valid.any(axis=1)
+    limit = int(depths[veto].min(initial=end))
+    if limit == first:
+        return None
+    # Match the ordinary per-column check at the registered cut, even
+    # when a different depth confirmed the shared component above.
+    near = depths >= end-gap
+    signed = np.where(valid[near], depths[near, None], n).min(axis=0)-gap
+    return limit, int(common.min()), signed
+
+
+def _blocked_cells(needed, first, connected, stride, gap, cap):
+    """One pass for overlapping requests. No favourable prefix on overflow."""
+    depth = needed[:len(first)*stride].reshape(-1, stride).max(axis=1)
+    cells = np.flatnonzero((first > 0) & (first < depth) & (first.astype(np.int64)+2*gap <= connected))
+    return set(map(int, cells)) if len(cells) <= cap else set()
+
+
 def read_registered_profiles(source, plan, masks=None):
     """Read only obstructing rays once, including their entire exterior suffix."""
     rail = plan.rails.plan
     stride = rail.cell_stride
     windows = tuple((a, b) for _, a, b, _, _ in plan.requests)
-    table = np.zeros((2, plan.length, 3), dtype='<u4')
+    table = np.zeros((2, plan.length, _FIELDS), dtype='<u4')
     pair = _unpack_connected_depths(plan.rails)
     observed = masks if masks is not None else tuple(_signed_cuts(rgb, rail, n)
         for rgb, n in zip((source, source[::-1]), rail.row_counts, strict=True))
@@ -286,6 +349,7 @@ def read_registered_profiles(source, plan, masks=None):
             np.maximum(needed[a:b], bottom if side else top, out=needed[a:b])
         pixels = source[::-1] if side else source
         first = _first_unresolved(pixels, observed[side], connected, stride, rail.kernels[2])
+        blocked = _blocked_cells(needed, first, connected, stride, rail.kernels[2], len(plan.requests))
         original = _original_prefix_lengths(source, wall, rail.exterior_rgb_maximum, windows, bool(side))
         table[side, :, 0] = original
         for cell in np.flatnonzero(needed[:rail.cell_count*stride].reshape(-1, stride).any(axis=1)):
@@ -293,6 +357,14 @@ def read_registered_profiles(source, plan, masks=None):
             region = slice(start, start+stride)
             depth = int(connected[cell])
             table[side, region, 1] = first[cell]
+            if cell in blocked:
+                result = _literal_cell(pixels[:n, region], observed[side][:, cell], int(first[cell]),
+                                       depth, rail.kernels, components[side][:, cell])
+                if result is not None:
+                    limit, anchor, signed = result
+                    table[side, region, 2] = signed
+                    table[side, region, 3:] = limit, anchor
+                    continue
             idx = start + np.flatnonzero((needed[region] > original[region]) & (original[region] < first[cell]))
             if len(idx):
                 table[side, idx, 2] = _signed_depths(pixels[:n, idx][::-1], depth, rail.kernels,
@@ -300,28 +372,59 @@ def read_registered_profiles(source, plan, masks=None):
     return table.tobytes().hex()
 
 
+def _validate_literal_cells(plan, data, connected, side):
+    rail = plan.rails.plan
+    stride = rail.cell_stride
+    broad, gap = rail.kernels[1:]
+    used = np.flatnonzero(data[:, 3:].any(axis=1))
+    if not len(used):
+        return
+    needed = np.zeros(plan.length, dtype=np.int32)
+    for _, a, b, top, bottom in plan.requests:
+        np.maximum(needed[a:b], bottom if side else top, out=needed[a:b])
+    first = data[:rail.cell_count*stride:stride, 1]
+    blocked = _blocked_cells(needed, first, connected, stride, gap, len(plan.requests))
+    cells = set(map(int, used//stride))
+    if not cells <= blocked or len(used) != len(cells)*stride:
+        raise ValueError("literal review requires a complete, obstructing rail cell")
+    for cell in cells:
+        row = data[cell*stride:(cell+1)*stride]
+        early, limit, anchor = map(int, row[0, [1, 3, 4]])
+        end = int(connected[cell])
+        if (min(early, limit) < broad+gap or early == limit or limit > end
+                or not end <= anchor <= end+gap or anchor > rail.row_counts[side]-broad-gap
+                or np.any(row[:, [1, 3, 4]] != (early, limit, anchor))
+                or row[:, 2].min() < end-2*gap or row[:, 2].max() > anchor-gap):
+            raise ValueError("literal review lost a signed ray or the common stock contact")
+
+
 def registered_windows(original, rows, plan, encoded):
     rail = plan.rails.plan
-    if len(encoded) != 48*plan.length or encoded.strip('0123456789abcdef'):
+    if len(encoded) != plan.profile_hex_length or encoded.strip('0123456789abcdef'):
         raise ValueError("registered exterior lost its literal profiles")
-    table = np.frombuffer(bytes.fromhex(encoded), dtype='<u4').reshape(2, plan.length, 3)
+    table = np.frombuffer(bytes.fromhex(encoded), dtype='<u4').reshape(2, plan.length, _FIELDS)
     gap = rail.kernels[2]
     k = int(plan.width_axis == BoundaryAxis.Y)
     windows = list(original.windows)
     cuts = _unpack_connected_depths(plan.rails)
+    for side, connected in enumerate(cuts):
+        _validate_literal_cells(plan, table[side], connected, side)
     for (j, a, b, top, bottom), balance in zip(plan.requests, plan.balance_px, strict=True):
         row, w = rows[j-1], windows[j-1]
         prior = _span(w.required_source_footprint, 1-k)
-        available = []
+        initial, available = [], []
         for side, start, goal in ((0, prior.minimum+.5, top), (1, plan.height-.5-prior.maximum, bottom)):
-            prefix, first, signed = table[side, a:b].T
+            prefix, first, signed, literal, _ = table[side, a:b].T
             connected = cuts[side][np.arange(a, b)//rail.cell_stride]
             if (np.any(prefix > rail.rails[side].prefix_depth) or np.any(first > connected)
                     or np.any(signed > connected) or not first.all()):
                 raise ValueError("literal scanner margin escaped its optical rail")
-            clear = np.minimum(first, np.maximum(prefix, signed))
-            available.append(max(0, math.floor(min(goal, int(clear.min()))-start-gap)))
-        top_trim, bottom_trim = _trims(available, math.floor(prior.width-w.fixed_size.output_height_px), balance)
+            clear = min(goal, int(np.minimum(np.where(literal, literal, first), np.maximum(prefix, signed)).min()))
+            # A newly discovered earlier cut applies to both steps.
+            initial.append(max(0, math.floor(min(clear, int(first.min()))-start-gap)))
+            available.append(max(0, math.floor(clear-start-gap)))
+        top_trim, bottom_trim = _additional_trims(
+            initial, available, math.floor(prior.width-w.fixed_size.output_height_px), balance)
         if not (top_trim or bottom_trim):
             continue
         low, high = prior.minimum+top_trim, prior.maximum-bottom_trim

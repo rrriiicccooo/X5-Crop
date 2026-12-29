@@ -9,7 +9,7 @@ import math
 
 from ...domain import Box, FiniteInterval
 from ...geometry.convex import clip_convex_polygon_to_bounds
-from .model import BoundaryAxis
+from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_closing_field import ClosingFieldProtection
 from .native_exterior_strip import ExteriorStripProtection
 from .native_interior_field import InteriorFieldProtection
@@ -149,25 +149,44 @@ def _rim_axes(read, scan, members):
                   for m in members]
     if not directions or any(d is None for d in directions):
         return ()
+    # Reconstruct the very same transverse kernels used by measure_strip_rim.
+    # The closing field's guard belongs to the longitudinal wall scan.
+    scales = {m.cross_context.output_source_geometry.scale_authority.height_axis_px_per_mm.maximum
+              for m in members}
+    if len(scales) != 1:
+        return ()
+    scale = scales.pop()
+    gap = SPEC.transition_gap_px(scale)
+    radius = (SPEC.broad_material_window_px(scale)-1)//2 + .5
     # Over all observed rim contacts (even unpaired) and the entire hull of
     # the qualified directions, extrema occur at the two slope endpoints.
     axes = []
     for degrees in (min(d.minimum for d in directions), max(d.maximum for d in directions)):
         slope = math.tan(math.radians(degrees))
-        low, high = -2*scan.guard, 2*scan.guard
+        uncertainty = gap + radius*abs(slope)
+        low, high = -2*uncertainty, 2*uncertainty
         for side in ('top', 'bottom'):
             measured = [(r.trace, c.position_px) for r in rays if (c := getattr(r, side).contact) is not None]
             low += min(v.minimum-t*slope for t, v in measured)
             high += max(v.maximum-t*slope for t, v in measured)
-        axes.append((2*slope, low, high))
+        axes.append((2*slope, low, high, 2*max(0., scan.guard-uncertainty)))
     return tuple(axes)
 
 
-def _rim_centers(section, long, axes):
+def _rim_centers(section, long, axes, current):
     if not axes or section.scanner_center_sum is None:
         return ()
-    return (section.scanner_center_sum, *(FiniteInterval(low+t*s, high+t*s)
-            for s, low, high in axes for t in (long.minimum, long.maximum)))
+    # Keep the coarse direction veto. Only the amount on an already
+    # unanimous side can be established by the actual rim footprint.
+    twice = current.minimum+current.maximum
+    centers = [section.scanner_center_sum]
+    for slope, low, high, padding in axes:
+        for t in (long.minimum, long.maximum):
+            a, b = low+t*slope, high+t*slope
+            if a-padding <= twice <= b+padding:
+                return ()
+            centers.append(FiniteInterval(a, b))
+    return tuple(centers)
 
 
 def _terminal_span(w, members, long, current, terminal):
@@ -228,7 +247,7 @@ def _local_window(w, row, members, scan, section, axes, limits, terminal=None):
         return w
     low, high = limits.minimum, limits.maximum
     profile = isinstance(scan, (ProfileScanProtection, TailScanProtection)) and section.scanner_center_sum is not None
-    centers = [section.scanner_center_sum] if profile else list(_rim_centers(section, long, axes))
+    centers = [section.scanner_center_sum] if profile else list(_rim_centers(section, long, axes, current))
     for member, item in zip(members, row.members, strict=True):
         bounds = _member_limits(member, item, i, scan)
         if bounds is None:
@@ -346,7 +365,7 @@ def field_delivery(selection, field):
         rim = evidence.connected_optical.tapered_stock.closing_rim
         rays = (0 if rim is None else sum(len(a.original_rays)+len(a.supplemental_rays)
                                           + len(a.spectra) + n for a in rim.attempts))
-        work += 16*samples + 64*rays
+        work += 16*samples + 64*rays + 32*len(members) + 64*n
         space += 256*(samples+rays)
         if work > remaining or space > capacity:
             return original

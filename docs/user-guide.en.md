@@ -878,8 +878,10 @@ agree across a photo, it trims the wider margin first. If the scan itself is nar
 the visible image without adding space to reach 3%.
 
 X5 Crop checks both film edges near each photo so a bend in one spot need not widen every crop.
-If the scanner background darkens and brightens again, the program checks the color change against
-the film edge in each original column. Even one uncertain column protects that part of the margin.
+If the scanner background darkens and brightens again, X5 Crop checks both changes in the same
+column of the original scan. It also checks that nearby columns lead to the same film edge.
+Even one uncertain column protects that part of the margin. To judge whether a margin is too wide,
+the program accounts separately for the precision of the gap and film edge measurements.
 If the original image bounds and both film edges agree that the opposite margin is wider,
 X5 Crop can still remove confirmed excess background on that side alone. It checks both photos
 before trimming film base between them. If it must infer an edge from a distant reading or the

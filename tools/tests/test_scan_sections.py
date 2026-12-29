@@ -190,16 +190,28 @@ class ScannerSectionTest(unittest.TestCase):
         attempt = Row(physical_ordinal=1, measured_height_px=scan.height, spectra=(), supplemental_rays=(),
                       original_rays=(Row(trace=40, top=side(22), bottom=side(92)),))
         read = Row(observation_ids=scan.height_ids, measured_height_px=scan.height, attempts=(attempt,))
-        def member(angle):
+        def member(angle, scale=16.):
             binding = Row(full_direction_interval_degrees=Span.exact(angle))
-            return Row(cross_context=Row(competition=Row(best=Row(direct_bindings=(binding,)))))
+            source = Row(scale_authority=Row(height_axis_px_per_mm=Span.exact(scale)))
+            return Row(cross_context=Row(competition=Row(best=Row(direct_bindings=(binding,))),
+                                         output_source_geometry=source))
         section = ScanSection(0, 600, 1, Span(20., 96.), Span(112., 120.))
         def reductions(members):
             axes = _rim_axes(read, scan, members)
-            centers = _rim_centers(section, Span(410., 510.), axes)
+            centers = _rim_centers(section, Span(410., 510.), axes, Span(0., 100.))
             return _reductions(Span(0., 100.), section.material, 70., centers)
         self.assertEqual(reductions([member(0)]), (16, 4))
         self.assertEqual(reductions([member(0), member(-2)]), (4, 4))
+        self.assertEqual(reductions([member(0), member(0, 32.)]), (4, 4))
+        scan.guard = 5
+        # A wide wall probe still confirms the direction, but it does
+        # not set the precision of the independently measured height.
+        self.assertEqual(reductions([member(0)]), (16, 4))
+        self.assertEqual(reductions([member(0, 80.)]), (10, 4))
+        self.assertEqual(reductions([member(-.25)]), (4, 4))
+        scan.guard = 7
+        self.assertEqual(reductions([member(0)]), (4, 4))
+        scan.guard = 1
         attempt.supplemental_rays = (Row(trace=45, top=side(8), bottom=side(None)),)
         self.assertEqual(reductions([member(0)]), (4, 4))
         attempt.spectra = (Row(conflict=True),)

@@ -117,7 +117,7 @@ class RasterExteriorRead:
             raise ValueError("optical exterior observation requires its original paired contacts")
         if isinstance(self.plan, RegisteredMarginPlan):
             if (self.exterior_rgb is not None or self.high is not None or self.rail_runs_hex
-                    or len(self.profiles_hex) not in (0, 48*self.plan.length)):
+                    or len(self.profiles_hex) not in (0, self.plan.profile_hex_length)):
                 raise ValueError("registered exterior lost its source profiles")
             return
         if isinstance(self.plan, AnchoredMarginPlan):
