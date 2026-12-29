@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import importlib
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -405,7 +407,7 @@ class UserInstallIdentityTest(unittest.TestCase):
             side_effect=lambda **kw: distributions(path=self.paths, **kw),
         ))
         self.enterContext(mock.patch.object(
-            manager, "fresh_installed_packages", side_effect=manager.installed_packages
+            manager, "fresh_installed_packages", side_effect=self._fresh_packages
         ))
         self.enterContext(mock.patch.object(
             manager, "inspect_dependency_states", side_effect=self._states
@@ -419,6 +421,12 @@ class UserInstallIdentityTest(unittest.TestCase):
         self.command = self.enterContext(mock.patch.object(
             manager.subprocess, "run", return_value=mock.Mock(returncode=0)
         ))
+
+    def _fresh_packages(self, selected):
+        # Production starts a new interpreter after pip. This fixture stays
+        # in one process, so its directory lookup must not reuse the preflight.
+        importlib.invalidate_caches()
+        return manager.installed_packages(selected)
 
     def _states(self, contract):
         pin, = contract.dependencies
@@ -472,6 +480,13 @@ class UserInstallIdentityTest(unittest.TestCase):
         )
 
     def test_successful_pip_that_skips_removal_keeps_receipt(self):
+        def install_in_same_clock_tick(*args, **kwargs):
+            before = self.user_site.stat()
+            result = self._write_install(*args, **kwargs)
+            os.utime(self.user_site, ns=(before.st_atime_ns, before.st_mtime_ns))
+            return result
+
+        self.install.side_effect = install_in_same_clock_tick
         self.assertEqual(self._setup(), 0)
         original = self.receipt.read_bytes()
         self.assertEqual(uninstall_dependencies(self.receipt, no_relaunch=True), 1)
