@@ -212,8 +212,11 @@ class ApertureHeightTest(unittest.TestCase):
         guard = WindowGuard(length=Span(min(x), max(x)))
         guarded = replace(first, guard=guard)
         self.assertEqual(_slot(row, guarded, (placement,), 500.), self.pairs[0])
-        proof = _confirmed_windows(self.rows, self.plan, self.pairs).windows[0]
-        self.assertTrue(proof.aperture_height.covers(replace(proof, guard=guard)))
+        original = replace(self.plan, windows=(guarded, *self.plan.windows[1:]))
+        proof = _confirmed_windows(self.rows, original, self.pairs).windows[0]
+        self.assertEqual(proof.guard, guard)
+        self.assertTrue(proof.aperture_height.covers(proof))
+        self.assertFalse(proof.aperture_height.covers(replace(proof, guard=WindowGuard())))
         outside = WindowGuard(length=Span(min(x), max(x)+1))
         self.assertIsNone(_slot(row, replace(first, guard=outside), (placement,), 500.))
         self.assertFalse(proof.aperture_height.covers(replace(proof, guard=outside)))

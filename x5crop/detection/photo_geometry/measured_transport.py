@@ -343,6 +343,7 @@ class PairedWidthMargin:
     anchor_ids: tuple[ObservationId, ...]
     member_ids: tuple[str, ...]
     cycle_px: float = 0.
+    original_cross_guard_px: FiniteInterval | None = None
 
     def balanced_span(self, window, target):
         first, last = (self.start_px, self.end_px)[::window.sequence_direction]
@@ -372,6 +373,7 @@ class PairedWidthMargin:
                 <= self.maximum_width_px <= actual.width == window.joint_spans_px[0]
                 and actual == self.balanced_span(window, None)
                 and window.requested_source_footprint == window.required_source_footprint
+                and self.original_cross_guard_px == window.guard.cross
                 and _plain_window(window))
 
 
@@ -485,7 +487,7 @@ def paired_width_windows(owner, rows, plan):
         gap = SPEC.transition_gap_px(source.scale_authority.width_axis_px_per_mm.maximum)
         ids = tuple(b.observation_id for b in pair+pairs[peer][0])
         proof = PairedWidthMargin(span, *projected, width, maximum, gap, peer+1, ids,
-                                  tuple(m.geometry_id for m in members))
+                                  tuple(m.geometry_id for m in members), original_cross_guard_px=w.guard.cross)
         revised[index] = _balanced_window(rows[index], w, members, proof, None)
     if all(a is b for a, b in zip(revised, plan.windows, strict=True)):
         return plan

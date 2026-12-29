@@ -46,6 +46,7 @@ class ApertureHeightMargin:
     peer_ordinal: int
     common_height_px: FiniteInterval
     maximum_height_px: float
+    original_length_guard_px: FiniteInterval | None = None
 
     def trim(self):
         outer, keep = self.original_normal_px, self.protected_normal_px
@@ -68,6 +69,7 @@ class ApertureHeightMargin:
                 <= normal.width == w.joint_spans_px[1]
                 and w.required_source_footprint == w.requested_source_footprint
                 and not w.saturation_facts and w.guard.cross is None
+                and self.original_length_guard_px == w.guard.length
                 and w.guard.covered(w.required_source_footprint, w.width_axis)
                 and w.terminal_pair is None and _independent_length(w) and w.veto_position_basis is None
                 and w.field_source_footprint is None and w.raster_source_footprint is None
@@ -341,7 +343,7 @@ def _confirmed_windows(rows, plan, pairs):
                 continue
             proof = ApertureHeightMargin(_span(w.required_source_footprint, int(w.width_axis == BoundaryAxis.X)),
                 own.protected, tuple(b.geometry_id for b in w.member_budgets), plan.windows[j].lane_ordinal,
-                height, own.maximum)
+                height, own.maximum, original_length_guard_px=w.guard.length)
             revised[i] = _reduce(rows[i], w, proof)
             break
     if all(a is b for a, b in zip(revised, plan.windows, strict=True)):

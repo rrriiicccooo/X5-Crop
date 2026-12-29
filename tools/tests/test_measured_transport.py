@@ -87,11 +87,14 @@ class PairedWidthTests(unittest.TestCase):
 
     def test_paired_width_keeps_an_unchanged_orthogonal_guard(self):
         owner, rows, plan = self.strip()
-        w = paired_width_windows(owner, rows, plan).windows[0]
-        ys = [p[1] for p in w.required_source_footprint]
+        first = plan.windows[0]
+        ys = [p[1] for p in first.required_source_footprint]
         keep = WindowGuard(cross=Span(min(ys), max(ys)))
-        self.assertTrue(w.measured_transport.covers(replace(w, guard=keep), 0.))
-        for other in (WindowGuard(cross=Span(min(ys)-1, max(ys))),
+        guarded = replace(plan, windows=(replace(first, guard=keep), *plan.windows[1:]))
+        w = paired_width_windows(owner, rows, guarded).windows[0]
+        self.assertEqual(w.guard, keep)
+        self.assertTrue(w.measured_transport.covers(w, 0.))
+        for other in (WindowGuard(), WindowGuard(cross=Span(min(ys)-1, max(ys))),
                       WindowGuard(length=Span.exact(w.required_source_footprint[0][0]))):
             self.assertFalse(w.measured_transport.covers(replace(w, guard=other), 0.))
 
