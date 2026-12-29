@@ -67,7 +67,8 @@ class ApertureHeightMargin:
                 and max(self.common_height_px.maximum, w.fixed_size.frame_height_px) <= self.maximum_height_px
                 <= normal.width == w.joint_spans_px[1]
                 and w.required_source_footprint == w.requested_source_footprint
-                and not w.saturation_facts and w.guard.length is None and w.guard.cross is None
+                and not w.saturation_facts and w.guard.cross is None
+                and w.guard.covered(w.required_source_footprint, w.width_axis)
                 and w.terminal_pair is None and _independent_length(w) and w.veto_position_basis is None
                 and w.field_source_footprint is None and w.raster_source_footprint is None
                 and w.prior_strip_normal_px is None and w.paired_rail_trim_px is None)
@@ -162,7 +163,8 @@ def _interior(frame, direction, normal):
 
 def _slot(row, w, placements, maximum):
     if (w.geometry_id != row.geometry_id or w.mandatory_source_footprint != row.mandatory_source_footprint
-            or w.saturation_facts or w.guard.length or w.guard.cross or w.veto_position_basis
+            or w.saturation_facts or w.guard.cross or w.veto_position_basis
+            or not w.guard.covered(w.required_source_footprint, w.width_axis)
             or w.raster_source_footprint or w.field_source_footprint or w.prior_strip_normal_px
             or w.requested_source_footprint != w.required_source_footprint):
         return None

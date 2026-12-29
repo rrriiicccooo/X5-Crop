@@ -205,3 +205,15 @@ class ApertureHeightTest(unittest.TestCase):
         self.assertIsNone(_slot(r, w, (p, p), 500.))
         self.assertIsNone(_slot(r, replace(w, guard=WindowGuard(cross=Span(95., 605.))), (p,), 500.))
         self.assertIsNone(_slot(r, w, (NS(placement_id="unrelated"),), 500.))
+
+    def test_height_measurement_keeps_the_complete_independent_length_guard(self):
+        row, first, placement = self.rows[0], self.plan.windows[0], self.placements[0]
+        x = [p[0] for p in first.required_source_footprint]
+        guard = WindowGuard(length=Span(min(x), max(x)))
+        guarded = replace(first, guard=guard)
+        self.assertEqual(_slot(row, guarded, (placement,), 500.), self.pairs[0])
+        proof = _confirmed_windows(self.rows, self.plan, self.pairs).windows[0]
+        self.assertTrue(proof.aperture_height.covers(replace(proof, guard=guard)))
+        outside = WindowGuard(length=Span(min(x), max(x)+1))
+        self.assertIsNone(_slot(row, replace(first, guard=outside), (placement,), 500.))
+        self.assertFalse(proof.aperture_height.covers(replace(proof, guard=outside)))

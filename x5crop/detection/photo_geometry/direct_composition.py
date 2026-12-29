@@ -443,10 +443,16 @@ def reserve_inferred_sides(owner, plan, *, measured=None):
         if a == min(visible) and b == max(visible):
             continue
         group = owner.frame_member_indices[i] if owner.frame_member_indices else range(len(owner.placements))
+        # A complete bracket already includes the original intervals of
+        # both adjacent photos, measured independently of this slot.
+        transport = windows[i].measured_transport
+        bracket = (transport.bracket if isinstance(transport, MeasuredTransportPair)
+                   and transport.covers(windows[i], plan.inferred_cycle_px) else None)
         for index in group:
             placement = owner.placements[index]
             template = placement.sequence_fit.template
-            reserve = _companion_reserve(placement.frames[i], template.direction, template.frame_width_px.maximum)
+            width = bracket.peer_width_px if bracket is not None else template.frame_width_px
+            reserve = _companion_reserve(placement.frames[i], template.direction, width.maximum)
             if reserve is not None:
                 low, value = reserve
                 if low:

@@ -376,7 +376,8 @@ class PairedWidthMargin:
 
 
 def _plain_window(w):
-    return (not w.saturation_facts and not w.guard.length and not w.guard.cross
+    return (not w.saturation_facts and not w.guard.length
+            and w.guard.covered(w.required_source_footprint, w.width_axis)
             and not w.veto_position_basis and not w.terminal_pair
             and not w.field_source_footprint and not w.raster_source_footprint
             and not w.paired_rail_trim_px and not w.prior_strip_normal_px)

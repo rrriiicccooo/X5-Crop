@@ -85,6 +85,16 @@ class PairedWidthTests(unittest.TestCase):
         fit.role_bindings = tuple(anchors)
         return placement, rows, compose_source(rows)
 
+    def test_paired_width_keeps_an_unchanged_orthogonal_guard(self):
+        owner, rows, plan = self.strip()
+        w = paired_width_windows(owner, rows, plan).windows[0]
+        ys = [p[1] for p in w.required_source_footprint]
+        keep = WindowGuard(cross=Span(min(ys), max(ys)))
+        self.assertTrue(w.measured_transport.covers(replace(w, guard=keep), 0.))
+        for other in (WindowGuard(cross=Span(min(ys)-1, max(ys))),
+                      WindowGuard(length=Span.exact(w.required_source_footprint[0][0]))):
+            self.assertFalse(w.measured_transport.covers(replace(w, guard=other), 0.))
+
     def test_both_orders_keep_maximum_width_from_either_end_and_skip_adjacent_peer(self):
         for direction in (1, -1):
             owner, rows, plan = self.strip(direction=direction)
