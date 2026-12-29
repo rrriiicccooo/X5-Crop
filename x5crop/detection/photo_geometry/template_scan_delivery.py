@@ -18,7 +18,7 @@ from .native_profile_tail import TailScanProtection
 from .native_scan_sections import section_storage
 from .native_strip_scan import StripScanProtection
 from .output_model import measured_output_coverage
-from .template_bracketed_output import InteriorScanProtection
+from .template_bracketed_output import BracketedProtection, InteriorScanProtection
 from .template_strip_output import strip_scan
 
 
@@ -37,6 +37,10 @@ def _read(evidence):
         return scan, optical.interior_order.field.sections
     if isinstance(scan, (ProfileScanProtection, TailScanProtection)):
         return scan, optical.profile_stock.scan.sections
+    if (scan is None and optical.literal_coverage is not None and optical.literal_coverage.sections):
+        scan = BracketedProtection.from_divider(evidence)
+        if scan is not None:
+            return scan, optical.literal_coverage.sections
     if scan is None and evidence.interior_size is not None and optical.interior_pair.transverse is None:
         scan = InteriorScanProtection.from_divider(evidence)
         if scan is not None:
@@ -71,7 +75,7 @@ class _Witnesses:
 
 def section_witnesses(evidence):
     scan, sections = _read(evidence)
-    if (sections and len(sections) == len(scan.intervals) == len(evidence.partition.compartments)
+    if (scan is not None and sections and len(sections) == len(scan.intervals) == len(evidence.partition.compartments)
             and scan.source_shape == evidence.source_shape):
         return _Witnesses(scan, sections)
     return None
@@ -103,9 +107,11 @@ def _member_limits(member, item, index, scan):
     points = original.mandatory_source_footprint + original.envelope.canonical_source_footprint
     k = int(item.width_axis == BoundaryAxis.X)
     values = [p[k] for p in points]
-    if isinstance(scan, InteriorScanProtection):
+    if isinstance(scan, (InteriorScanProtection, BracketedProtection)):
         if member.bracketed_protection != scan:
             return None
+        if isinstance(scan, BracketedProtection):
+            values.extend(p[k] for p in original.envelope.feasible_source_footprint)
     else:
         proof = member.strip_protection
         if proof is None or proof.scan != scan:
@@ -272,16 +278,19 @@ def _local_window(w, row, members, scan, section, axes, limits, terminal=None):
         start, end = current.minimum+a, current.maximum-b
         if end-start < floor:
             return w
-        return _reduced_window(w, row, 1-k, current, start, end)
+        return measured_material_window(w, row, 1-k, current, start, end)
     if terminal is None or not isinstance(scan, InteriorScanProtection) or i not in (0, len(scan.intervals)-1):
         return w
     revised = _terminal_span(w, members, long, current, terminal)
     if revised == long:
         return w
-    return _reduced_window(w, row, k, long, revised.minimum, revised.maximum)
+    return measured_material_window(w, row, k, long, revised.minimum, revised.maximum)
 
 
-def _reduced_window(w, row, axis, current, start, end):
+def measured_material_window(w, row, axis, current, start, end, *, registered=False):
+    """Restrict one axis to measured material, retaining the full field for replay."""
+    if not current.minimum <= start < end <= current.maximum:
+        return w
     requested = tuple(tuple(t if j != axis else start if t == current.minimum else end
                             for j, t in enumerate(p)) for p in w.required_source_footprint)
     def protect(item):
@@ -293,11 +302,14 @@ def _reduced_window(w, row, axis, current, start, end):
     mandatory = protect(row)
     spans = list(w.joint_spans_px)
     spans[0 if axis == int(w.width_axis == BoundaryAxis.Y) else 1] = end-start
+    budget = measured_output_coverage(row, requested, mandatory)
+    members = (tuple(measured_output_coverage(o, requested, protect(o)) for o in row.members)
+               if hasattr(row, "members") else (budget,))
     trial = replace(w, field_source_footprint=w.mandatory_source_footprint,
+                    prior_strip_normal_px=current if registered else None,
                     mandatory_source_footprint=mandatory, requested_source_footprint=requested,
                     required_source_footprint=requested, joint_spans_px=tuple(spans),
-                    coverage=measured_output_coverage(row, requested, mandatory),
-                    member_budgets=tuple(measured_output_coverage(o, requested, protect(o)) for o in row.members))
+                    coverage=budget, member_budgets=members)
     return trial if trial.supported else w
 
 
@@ -306,12 +318,41 @@ def _peak_limits(sections, limits, tracks):
     # both. A peak with no possible local owner remains on the whole strip.
     bounds = [[v.minimum, v.maximum] for v in limits]
     for t, span in tracks:
-        owners = [i for i, s in enumerate(sections) if s.first-.5 <= t <= s.past-.5]
+        owners = [i for i, s in enumerate(sections) if s is not None and s.first-.5 <= t <= s.past-.5]
         for i in owners or range(len(bounds)):
             row = bounds[i]
             row[0] = min(row[0], span.minimum)
             row[1] = max(row[1], span.maximum)
     return tuple(FiniteInterval(*v) for v in bounds)
+
+
+def _reserved_limits(sections, limits, coverage, members, remaining, capacity):
+    """Preserve both alternative rail fits and every reserved-prefix scene cell."""
+    rays = coverage.reserved.scene_rays
+    n = len(sections)
+    remaining -= 64*len(rays)+1024*len(members)
+    capacity -= 4096*n+1024*len(members)
+    if not rays or any(sections[:2]) or sections[-1] is not None or min(remaining, capacity) < 0:
+        return None
+    sources = []
+    for member in members:
+        cross = member.cross_context.competition
+        for fit in (cross.best, cross.runner_up):
+            for edge in fit.direct_bindings:
+                sources.extend(s for s in (edge, edge.coarse_native_constraint, edge.native_continuity_constraint)
+                               if s is not None)
+    count = sum(len(s.trace_coordinates_px) for s in sources)
+    if not count or (128+32*n)*count > remaining or 256*count > capacity:
+        return None
+    tracks = {p for s in sources for p in zip(s.trace_coordinates_px, s.trace_position_intervals_px, strict=True)}
+    retained = list(_peak_limits(sections, limits, tracks))
+    for ray in rays:
+        i = ray.ordinal-1
+        if not 1 <= i < n:
+            return None
+        span = retained[i]
+        retained[i] = FiniteInterval(min(span.minimum, ray.cell.left-.5), max(span.maximum, ray.cell.right-.5))
+    return tuple(retained)
 
 
 def _terminal_limits(proof, scan, ends):
@@ -353,6 +394,8 @@ def field_delivery(selection, field):
         return original
     vertices = sum(len(o.mandatory_source_footprint) + len(o.envelope.canonical_source_footprint)
                    for m in members for o in m.optical_original_outputs)
+    if isinstance(scan, BracketedProtection):
+        vertices += sum(len(o.envelope.feasible_source_footprint) for m in members for o in m.optical_original_outputs)
     vertices += sum(len(o.mandatory_source_footprint) for row in proof.common_outputs for o in row.members)
     work += 16*vertices
     space = 16384 + 4096*n + 2048*n*len(members) + 128*vertices
@@ -377,6 +420,11 @@ def field_delivery(selection, field):
         axes = _rim_axes(rim, scan, members)
     if work > remaining or space > capacity:
         return original
+    if isinstance(scan, BracketedProtection):
+        limits = _reserved_limits(sections, limits, evidence.connected_optical.literal_coverage,
+                                  members, remaining-work, capacity-space)
+        if limits is None:
+            return original
     terminals = {}
     if isinstance(scan, InteriorScanProtection):
         # At most eight history stages, each with 2n bindings. A failed

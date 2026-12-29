@@ -20,6 +20,7 @@ from .native_optical_exterior import (
 from .native_reserved_leader import (
     ReservedStockPrefix, confirmed_picture_sequence, measure_picture_extremes, measure_reserved_prefix,
 )
+from .native_scan_sections import ConnectedRailCells, ScanSection, scan_sections
 from .native_bracketed_size import BracketedPhotoSize, measure_bracketed_size
 from .native_scoped_optical_coverage import _normal_interval
 from .native_separator_face_extension import _original_face
@@ -42,6 +43,7 @@ class LiteralStockCoverage:
     intervals: tuple[tuple[FiniteInterval, FiniteInterval], ...] = ()
     reserved: ReservedStockPrefix | None = None
     measured_size: BracketedPhotoSize | None = None
+    sections: tuple[ScanSection | None, ...] = ()
 
     def __post_init__(self):
         first, past = self.head_core
@@ -54,6 +56,9 @@ class LiteralStockCoverage:
                     (self.stock_span, *self.divider_intervals[:-1]), self.divider_intervals, strict=True))
                 or bool(self.intervals) != all(self.prefix_masks)
                 or self.measured_size is not None and self.reserved is None
+                or self.sections and (self.measured_size is None or self.measured_size.rim is None
+                    or self.measured_size.rim.measured_height_px is None or len(self.sections) != len(self.intervals)
+                    or any(self.sections[:2]) or self.sections[-1] is not None or not any(self.sections[2:-1]))
                 or self.intervals and (not all(self.rail_medians) or len(self.terminal_columns) != 2
                     or len(self.intervals) != 1 + len(self.divider_intervals) + int(self.reserved is not None))
                 or self.reserved is not None and (not self.intervals
@@ -317,4 +322,14 @@ def measure_literal_coverage(source, shape, query, kernels, leader, runs, walls,
         return result
     size = measure_bracketed_size(source, shape, query, template, cross_traces, plan, hull, stock_colors, result, work,
                                   None if replay is None else replay.measured_size)
-    return replace(result, measured_size=size)
+    sections = ()
+    if size is not None and size.rim is not None and size.rim.measured_height_px is not None:
+        # Both sides must reach the entire tile. The outermost tile on each
+        # end can be a bend where only one of the rails remains connected.
+        stride = plan.cell_stride
+        rails = ConnectedRailCells(original_first+stride, contacts[1]-stride, stride, cuts)
+        measured = scan_sections(work, template, shape, spans, prefixes, gap, joined=(0, 1), rails=rails)
+        # The missing divider and the last photo retain the whole scan.
+        if any(measured[2:-1]):
+            sections = (None, None, *measured[2:-1], None)
+    return replace(result, measured_size=size, sections=sections)

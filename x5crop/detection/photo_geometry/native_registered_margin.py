@@ -1,12 +1,11 @@
 """Verify excess optical protection on the original, registered scanner rails."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import math
 
 import numpy as np
 
 from ...domain import Box, FiniteInterval
-from ...geometry.convex import clip_convex_polygon_to_bounds
 from .model import BoundaryAxis, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_exterior_contrast import literal_return_limit, outward_stock_contact_tests
 from .native_optical_exterior import (
@@ -15,7 +14,7 @@ from .native_optical_exterior import (
 from .native_photo_material_membership import _unpack
 from .native_registered_end import RegisteredTurn, read_turn, registered_turn, turn_trims
 from .native_scoped_optical_coverage import ConnectedOpticalRails, _unpack_connected_depths
-from .output_model import OutputBoundaryUse, measured_output_coverage
+from .output_model import OutputBoundaryUse
 
 
 # uint32 per column: literal prefix, original grouped veto, signed depth,
@@ -452,23 +451,27 @@ def registered_windows(original, rows, plan, encoded):
             available.append(max(0, math.floor(clear-start-gap)))
         trims[j] = _additional_trims(
             initial, available, math.floor(prior.width-w.fixed_size.output_height_px), balance)
+    return registered_material_windows(original, rows, plan, trims)
+
+
+def registered_material_windows(original, rows, plan, trims):
+    """Keep the source envelope and recheck every member at the same measured contacts."""
+    from .template_scan_delivery import measured_material_window
+
+    k = int(plan.width_axis == BoundaryAxis.Y)
+    windows = list(original.windows)
     for j, (top_trim, bottom_trim) in trims.items():
         if not (top_trim or bottom_trim):
             continue
         row, w = rows[j-1], windows[j-1]
         prior = _span(w.required_source_footprint, 1-k)
         low, high = prior.minimum+top_trim, prior.maximum-bottom_trim
-        long = _span(w.mandatory_source_footprint, k)
-        bounds = (long.minimum, low, long.maximum, high) if not k else (low, long.minimum, high, long.maximum)
-        material = clip_convex_polygon_to_bounds(w.mandatory_source_footprint, bounds)
-        requested = tuple(tuple(t if axis == k else low if t == prior.minimum else high
-                                for axis, t in enumerate(point)) for point in w.required_source_footprint)
-        budget = measured_output_coverage(row, requested, material)
-        trial = replace(w, mandatory_source_footprint=material, requested_source_footprint=requested,
-                        field_source_footprint=w.mandatory_source_footprint, prior_strip_normal_px=prior,
-                        joint_spans_px=(w.joint_spans_px[0], high-low), required_source_footprint=requested,
-                        coverage=budget, member_budgets=(budget,))
+        if (low-prior.minimum != top_trim or prior.maximum-high != bottom_trim
+                or high-low < w.fixed_size.output_height_px):
+            continue
+
+        trial = measured_material_window(w, row, 1-k, prior, low, high, registered=True)
         target = w.fixed_size.raster_target(plan.length)
-        if trial.supported and trial.expected_dimensions(0., target) == trial.joint_spans_px:
+        if trial is not w and trial.expected_dimensions(0., target) == trial.joint_spans_px:
             windows[j-1] = trial
     return original.from_windows(0., tuple(windows))

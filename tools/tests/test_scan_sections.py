@@ -17,11 +17,40 @@ from x5crop.detection.photo_geometry.source_geometry import SourceFixedOutputSiz
 from x5crop.detection.photo_geometry.template_bracketed_output import InteriorScanProtection
 from x5crop.detection.photo_geometry.template_scan_delivery import (
     _Witnesses, _local_window, _peak_limits, _reductions, _rim_axes, _rim_centers, _terminal_span,
-    _reduced_window, field_delivery,
+    _reserved_limits, field_delivery, measured_material_window,
 )
 
 
 class ScannerSectionTest(unittest.TestCase):
+    def test_reserved_first_exposure_keeps_the_shared_contact_and_all_remaining_witnesses(self):
+        sections = (None, None, ScanSection(200, 370, 4, Span(18., 180.)),
+                    ScanSection(340, 500, 4, Span(17., 182.)), None)
+        original = Span(5., 194.)
+        limits = tuple(s.material if s else original for s in sections)
+        rays = (Row(ordinal=3, cell=Box(12, 210, 34, 270)), Row(ordinal=4, cell=Box(105, 410, 186, 420)))
+        coverage = Row(reserved=Row(scene_rays=rays))
+
+        def member(t, start):
+            peak = Row(trace_coordinates_px=(t,), trace_position_intervals_px=(Span(start, start+1.),))
+            edge = Row(trace_coordinates_px=(249,), trace_position_intervals_px=(Span(20., 24.),),
+                       coarse_native_constraint=None, native_continuity_constraint=peak)
+            fit = Row(direct_bindings=(edge,))
+            return Row(cross_context=Row(competition=Row(best=fit, runner_up=fit)))
+
+        members = (member(352, 15.), member(352, 14.))
+        def review(s=sections, visits=10**6, capacity=10**6):
+            return _reserved_limits(s, limits, coverage, members, visits, capacity)
+
+        self.assertEqual(review(), (original, original, Span(11.5, 180.), Span(14., 185.5), original))
+        self.assertIsNone(review(visits=1))
+        self.assertIsNone(review(capacity=1))
+        self.assertIsNone(review((None, sections[2], *sections[2:])))
+        self.assertIsNone(review((*sections[:-1], sections[3])))
+        members = (*members, member(190, 9.))
+        self.assertEqual(review()[2:4], (Span(9., 180.), Span(9., 185.5)))
+        coverage.reserved.scene_rays = (Row(ordinal=1, cell=rays[0].cell),)
+        self.assertIsNone(review())
+
     def test_each_interior_keeps_the_whole_connected_cell_and_every_original_column(self):
         work = Row(remaining_visits=10**8, remaining_bytes=10**8, reserve=lambda *a, **k: True)
         template = Row(frame_width_px=Span(80., 100.))
@@ -316,7 +345,7 @@ class ScannerSectionTest(unittest.TestCase):
                 limit = 355.2 if i else 44.8
                 narrowed = _terminal_span(w, (member,), long, short, limit)
                 self.assertEqual(narrowed, Span(260., 356.) if i else Span(44., 140.))
-                trial = _reduced_window(w, row, int(vertical), long, narrowed.minimum, narrowed.maximum)
+                trial = measured_material_window(w, row, int(vertical), long, narrowed.minimum, narrowed.maximum)
                 self.assertTrue(trial.supported)
                 self.assertEqual(trial.field_source_footprint, initial)
                 self.assertEqual(trial.joint_spans_px, (96., 196.))

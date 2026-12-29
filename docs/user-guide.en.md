@@ -875,6 +875,11 @@ photo's width. The two gaps can differ in size. Broken or estimated edges get ex
 uncertainty. After checking the scanner background column by column, X5 Crop can trim one margin
 without moving the opposite edge if every plausible position agrees on which margin is wider.
 
+When a uniform bright background surrounds the scan, X5 Crop checks both film edges near the
+start, middle and end of each photo. It then checks each column before trimming the background.
+If your count includes a blank first frame, X5 Crop can still check the interior photos individually.
+It keeps the original protection for the blank frame, the photo next to it and the last photo.
+
 The scanner background can change color along a strip. X5 Crop checks the film edges at both ends
 and at the gaps between photos, then checks the background column by column. When the measurements
 agree across a photo, it trims the wider margin first. If the scan itself is narrow, X5 Crop preserves

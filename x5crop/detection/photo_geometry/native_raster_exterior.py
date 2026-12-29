@@ -17,11 +17,15 @@ from .model import BoundaryAxis, BoundaryRole, NATIVE_CODE, PHOTO_BOUNDARY_MEASU
 from .native_anchored_margin import (
     AnchoredMarginPlan, anchored_limits, anchored_margin_plan, read_anchored_margins,
 )
+from .native_enclosing_margin import (
+    EnclosingMarginPlan, enclosing_margin_plan, enclosing_trims, read_enclosing_profiles,
+)
 from .native_optical_margin import (
     OpticalMarginPlan, OpticalMarginRead, optical_margin_limits, optical_margin_plan, read_optical_margin,
 )
 from .native_registered_margin import (
-    RegisteredMarginPlan, read_registered_profiles, registered_margin_plan, registered_masks, registered_windows,
+    RegisteredMarginPlan, read_registered_profiles, registered_margin_plan, registered_masks,
+    registered_material_windows, registered_windows,
 )
 from .native_scoped_optical_coverage import ConnectedOpticalRails
 from .output_model import CommonOutputFootprint, OutputBoundaryUse, fixed_output_coverage, measured_output_coverage
@@ -87,7 +91,7 @@ class RasterExteriorPlan:
 
 @dataclass(frozen=True, slots=True)
 class RasterExteriorRead:
-    plan: RasterExteriorPlan | AnchoredMarginPlan | OpticalMarginPlan | RegisteredMarginPlan
+    plan: RasterExteriorPlan | AnchoredMarginPlan | OpticalMarginPlan | RegisteredMarginPlan | EnclosingMarginPlan
     available_visits: int
     live_bytes: int
     maximum_bytes: int
@@ -102,7 +106,8 @@ class RasterExteriorRead:
         return self.live_bytes + self.plan.temporary_bytes
 
     def __post_init__(self):
-        if (not isinstance(self.plan, (RasterExteriorPlan, AnchoredMarginPlan, OpticalMarginPlan, RegisteredMarginPlan))
+        if (not isinstance(self.plan, (RasterExteriorPlan, AnchoredMarginPlan, OpticalMarginPlan,
+                                      RegisteredMarginPlan, EnclosingMarginPlan))
                 or not isinstance(self.profiles_hex, str)
                 or not isinstance(self.rail_runs_hex, str)
                 or any(type(v) is not int or v < 0 for v in (self.live_bytes, self.maximum_bytes, self.available_visits))
@@ -115,8 +120,9 @@ class RasterExteriorRead:
             return
         if self.optical is not None:
             raise ValueError("optical exterior observation requires its original paired contacts")
-        if isinstance(self.plan, RegisteredMarginPlan):
+        if isinstance(self.plan, (RegisteredMarginPlan, EnclosingMarginPlan)):
             if (self.exterior_rgb is not None or self.high is not None or self.rail_runs_hex
+                    or self.profiles_hex.strip("0123456789abcdef")
                     or len(self.profiles_hex) not in (0, self.plan.profile_hex_length)):
                 raise ValueError("registered exterior lost its source profiles")
             return
@@ -151,22 +157,26 @@ def _scanner_columns(w, k, length, clearance):
     return max(0, math.ceil(a-.5)-clearance), min(length, math.floor(b+.5)+1+clearance)
 
 
-def _global_trace_count(common, composition, rows):
-    """A resolved sequence with complete, independently measured aperture pairs."""
+def _global_family(common, composition, rows):
+    """Only the resolved original set, with its delivered longitudinal guard."""
     from .direct_composition import reserve_inferred_sides
-    from .template_cross_model import CrossEvidence
 
     if (not common.budget_supported or common.output_footprints != tuple(rows)
             or common.photo_frame_cross is not None or common.frame_member_indices or common.enclosing_member_indices
             or common.native_photo_output_size_proof is not None or common.exterior_cross_stage is not None
             or not common.composition.supported or common.composition.inferred_cycle_px):
-        return 0
+        return False
     # Compare with the very same longitudinal guard used for delivery. It
     # changes no short-axis ray and must not suppress the whole strip's read.
     baseline = reserve_inferred_sides(common, common.composition)
-    if any(w != base and w.measured_transport is None
-           for w, base in zip(composition.windows, baseline.windows, strict=True)):
-        return 0
+    return all(w == base or w.measured_transport is not None
+               for w, base in zip(composition.windows, baseline.windows, strict=True))
+
+
+def _global_trace_count(common):
+    """The ordinary padding path requires independently measured aperture pairs."""
+    from .template_cross_model import CrossEvidence
+
     count = 0
     for member in common.placements:
         fit = member.cross_fit
@@ -207,8 +217,12 @@ def _padding_plan(phase, composition, rows, scale, common):
         return None
     count = 0
     if common is not None:
-        count = _global_trace_count(common, composition, rows)
-        if not count or phase is not None:
+        if phase is not None or not _global_family(common, composition, rows):
+            return None
+        if rows[0].members and rows[0].members[0].envelope.boundary_use == OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR:
+            return enclosing_margin_plan(common, composition, rows, scale)
+        count = _global_trace_count(common)
+        if not count:
             return None
     elif (phase is None or not phase.native_witness_ranges or phase.composition is not composition
             or phase.output_footprints != tuple(rows)
@@ -338,6 +352,8 @@ def read_raster_exterior(rgb, reserve, *, original_medians=None, original_masks=
         return replace(reserve, optical=read_optical_margin(source, plan, original_medians))
     if isinstance(plan, RegisteredMarginPlan):
         return replace(reserve, profiles_hex=read_registered_profiles(source, plan, original_masks))
+    if isinstance(plan, EnclosingMarginPlan):
+        return replace(reserve, profiles_hex=read_enclosing_profiles(source, plan))
     if isinstance(plan, AnchoredMarginPlan):
         if not rgb.flags.c_contiguous:
             return reserve
@@ -515,6 +531,9 @@ def compose_raster_material(original, rows, read, scale, *, phase=None, common=N
         raise ValueError("scanner exterior does not describe all original members and probes")
     if isinstance(plan, RegisteredMarginPlan):
         return registered_windows(original, rows, plan, read.profiles_hex)
+    if isinstance(plan, EnclosingMarginPlan):
+        trims = enclosing_trims(original, plan, read.profiles_hex)
+        return registered_material_windows(original, rows, plan, trims)
     k = int(plan.width_axis == BoundaryAxis.Y)
     windows = list(original.windows)
     if isinstance(plan, AnchoredMarginPlan):
@@ -607,13 +626,15 @@ def raster_exterior_reserve(plan, lane, qualification, frame, complete_peak, *, 
             visits -= stage.work.value_visit_bound
     live = (current_output_parent_live_temporary_bytes(lane) + current_output_retained_byte_bound(lane, qualification)
             + photo_frame_post_gate_retained_byte_bound(frame, None))
+    shared = isinstance(plan, EnclosingMarginPlan) or (
+        isinstance(plan, RasterExteriorPlan) and plan.common_trace_count > 0)
     if common is not None:
         from .template_global_common_size import global_common_retained_byte_bound
 
-        if frame is not None or complete_peak or not isinstance(plan, RasterExteriorPlan) or not plan.common_trace_count:
+        if frame is not None or complete_peak or not shared:
             return None
         live += global_common_retained_byte_bound(common)
-    elif isinstance(plan, RasterExteriorPlan) and plan.common_trace_count:
+    elif shared:
         return None
     live = max(live, complete_peak)
     if plan.visits > visits or live + plan.temporary_bytes > limits.max_peak_temporary_bytes:
