@@ -149,6 +149,39 @@ class PairedWidthTests(unittest.TestCase):
                       WindowGuard(length=Span.exact(w.required_source_footprint[0][0]))):
             self.assertFalse(w.measured_transport.covers(replace(w, guard=other), 0.))
 
+    def test_disjoint_width_replays_the_original_direct_pair_before_symmetric_trim(self):
+        for direction in (1, -1):
+            owner, rows, plan = self.strip(direction=direction)
+            row, w = rows[0], plan.windows[0]
+            edges = owner.sequence_fit.role_bindings[:2]
+            shifted = tuple((x-4., y) for x, y in w.required_source_footprint)
+            prior = MeasuredTransportPair(*(b.observation_id for b in edges),
+                *(b.full_position_interval_px for b in edges), (row.geometry_id,), 0.,
+                Span(min(x for x, _ in shifted), max(x for x, _ in shifted)),
+                *(Span.exact(b.canonical_position_px) for b in edges))
+            original = replace(w, required_source_footprint=shifted, requested_source_footprint=shifted)
+            centered = _balanced_window(row, original, (row,), prior, None)
+            self.assertLess(centered.joint_spans_px[0], w.joint_spans_px[0])
+            stage = replace(plan, windows=(centered, *plan.windows[1:]))
+            result = paired_width_windows(owner, rows, stage).windows[0]
+            proof = result.measured_transport
+            self.assertIs(proof.prior_transport, prior)
+            self.assertEqual(proof.original_span_px, prior.original_span_px)
+            self.assertTrue(prior.direct_covers(result))
+            self.assertLess(result.joint_spans_px[0], centered.joint_spans_px[0])
+            target = result.fixed_size.raster_target(3800)
+            self.assertEqual(result.expected_dimensions(0., target), result.joint_spans_px)
+            self.assertEqual(proof.balanced_span(result, None).center, prior.balanced_span(result, None).center)
+            self.assertFalse(replace(proof, prior_transport=None).covers(result, 0.))
+            for invalid in (replace(prior, cycle_px=1100.), replace(prior, member_ids=()),
+                            replace(prior, start_id=proof.anchor_ids[2]),
+                            replace(prior, start_px=Span(prior.start_px.minimum-1, prior.start_px.maximum)),
+                            replace(prior, guarded_contacts=((prior.start_id,), (prior.end_id,)))):
+                self.assertFalse(replace(proof, prior_transport=invalid).covers(result, 0.))
+                blocked = replace(centered, measured_transport=invalid)
+                check = replace(stage, windows=(blocked, *stage.windows[1:]))
+                self.assertIs(paired_width_windows(owner, rows, check).windows[0], blocked)
+
     def test_both_orders_keep_maximum_width_from_either_end_and_skip_adjacent_peer(self):
         for direction in (1, -1):
             owner, rows, plan = self.strip(direction=direction)

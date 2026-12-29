@@ -8,11 +8,12 @@ import numpy as np
 from ...domain import Box, FiniteInterval
 from ...geometry.convex import clip_convex_polygon_to_bounds
 from .model import BoundaryAxis, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
-from .native_exterior_contrast import outward_stock_contact_tests
+from .native_exterior_contrast import literal_return_limit, outward_stock_contact_tests
 from .native_optical_exterior import (
     _original_prefix_lengths, _signed_cuts, connected_rail_ranges, replay_optical_signed_cuts,
 )
 from .native_photo_material_membership import _unpack
+from .native_registered_end import RegisteredTurn, read_turn, registered_turn, turn_trims
 from .native_scoped_optical_coverage import ConnectedOpticalRails, _unpack_connected_depths
 from .output_model import OutputBoundaryUse, measured_output_coverage
 
@@ -73,16 +74,27 @@ class RegisteredMarginPlan:
     trace_count: int
     # Signed difference of the two removable depths, in physical scan order.
     balance_px: tuple[int, ...]
+    turns: tuple[RegisteredTurn, ...] = ()
 
     def __post_init__(self):
         rail = self.rails.plan
-        if (not self.requests or self.trace_count <= 0 or sum(rail.row_counts) >= self.height
+        if (not (self.requests or self.turns) or self.trace_count <= 0 or sum(rail.row_counts) >= self.height
                 or len(self.balance_px) != len(self.requests)
                 or any(type(x) is not int or abs(x) >= self.height for x in self.balance_px)
                 or any(i < 1 or not 0 <= a < b <= rail.cell_count*rail.cell_stride or min(u, v) <= 0
                        or u+v >= self.height for i, a, b, u, v in self.requests)
                 or any(i >= j for (i, *_), (j, *_) in zip(self.requests, self.requests[1:]))):
             raise ValueError("registered exterior lost its original rail domains")
+        ids = [t.ordinal for t in self.turns]
+        if (len(ids) > 2 or ids != sorted(set(ids)) or set(ids).intersection(i for i, *_ in self.requests)
+                or len({t.high for t in self.turns}) != len(ids)
+                or any(type(t.high) is not bool or t.ordinal < 1 or t.high != (t.ordinal > 1)
+                       or any(type(v) is not int for v in (t.ordinal, t.first, t.past, t.correction))
+                       or not 0 < abs(t.correction) < self.height
+                       or not 0 <= t.first < t.past-1 < rail.cell_count
+                       or not rail.kernels[2] <= b-a <= self.height
+                       for t in self.turns for a, b in (t.open_range(rail),))):
+            raise ValueError("registered turns require distinct terminal photo domains")
 
     @property
     def lane_id(self):
@@ -102,7 +114,7 @@ class RegisteredMarginPlan:
 
     @property
     def profile_hex_length(self):
-        return 2*self.length*_FIELDS*8
+        return (2*self.length*_FIELDS + sum(t.words(self.rails.plan) for t in self.turns))*8
 
     @property
     def visits(self):
@@ -112,13 +124,14 @@ class RegisteredMarginPlan:
         return (rail.rail_value_visit_bound + 64*self.trace_count + 512*self.length
                 + 128*rail.cell_count*sum(rail.row_counts) + 16384*len(self.requests)
                 + columns*(96*sum(rail.row_counts)+1024*(broad+2*gap+1))
-                + 256*len(self.requests)*rail.cell_stride*sum(rail.row_counts))
+                + 256*len(self.requests)*rail.cell_stride*sum(rail.row_counts)
+                + sum(t.visits(rail) for t in self.turns))
 
     @property
     def temporary_bytes(self):
         rail = self.rails.plan
         return (rail.temporary_byte_bound + 768*self.length + 8192*len(self.requests)
-                + 512*rail.cell_stride*sum(rail.row_counts))
+                + 512*rail.cell_stride*sum(rail.row_counts) + 64*sum(t.words(rail) for t in self.turns))
 
 
 def _span(points, k):
@@ -190,6 +203,7 @@ def registered_margin_plan(composition, rows, native):
     tilt = math.ceil(height*math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees)))+gap
     requests = []
     balances = []
+    turns = []
     cuts = _unpack_connected_depths(rails)
     for i, (original, row, w) in enumerate(zip(originals, rows, composition.windows, strict=True), 1):
         if (row.geometry_id != w.geometry_id or row.geometry_id != original.geometry_id
@@ -215,26 +229,32 @@ def registered_margin_plan(composition, rows, native):
             continue
         long = _span(w.required_source_footprint, k)
         a, b = math.ceil(long.minimum-.5)-tilt, math.floor(long.maximum+.5)+1+tilt
-        if not 0 <= a < b <= plan.cell_count*plan.cell_stride:
-            continue
         mandatory = _span(original.mandatory_source_footprint + original.envelope.canonical_source_footprint
                           + original.envelope.feasible_source_footprint, 1-k)
         room = min(lo, mandatory.minimum)-current.minimum, current.maximum-max(hi, mandatory.maximum)
         surplus = math.floor(current.width-w.fixed_size.output_height_px)
         cells = slice(a//plan.cell_stride, (b-1)//plan.cell_stride+1)
         starts = (current.minimum+.5, height-.5-current.maximum)
-        if any(c[cells].max() >= limit for c, limit in zip(cuts, plan.row_counts, strict=True)):
+        earlier = _span(original.mandatory_source_footprint, 1-k)
+        if (not 0 <= a < b <= plan.cell_count*plan.cell_stride
+                or any(c[cells].max() >= limit for c, limit in zip(cuts, plan.row_counts, strict=True))):
+            if long.minimum > -.5 and long.maximum < length-.5 and w.guard.length is None:
+                turn = registered_turn(plan, cuts, i, len(rows), a, b, current, earlier, room, surplus)
+                if turn is not None:
+                    turns.append(turn)
             continue
         # A subpixel limit is not a registered scanner cut. Retain that
         # edge verbatim without suppressing the opposite rail's own read.
         allowance = tuple(max(0, math.floor(min(space, int(c[cells].min())-gap-start, surplus)))
                           if float(start).is_integer() else 0
                           for c, start, space in zip(cuts, starts, room, strict=True))
-        balance = _balance(current, _span(original.mandatory_source_footprint, 1-k), cuts, height, cells)
+        balance = _balance(current, earlier, cuts, height, cells)
         if any(_trims(allowance, surplus, balance)):
             requests.append((i, a, b, *(math.floor(n)+m+gap for n, m in zip(starts, allowance, strict=True))))
             balances.append(balance)
-    return RegisteredMarginPlan(rails, tuple(requests), count, tuple(balances)) if requests else None
+    if requests or turns:
+        return RegisteredMarginPlan(rails, tuple(requests), count, tuple(balances), tuple(turns))
+    return None
 
 
 def _signed_depths(rgb, anchor, kernels, component):
@@ -304,16 +324,11 @@ def _literal_cell(pixels, grouped, first, end, kernels, component):
     # The median can mix different columns in each RGB channel. Keep every
     # earlier literal response, including those not seen on the median.
     # A response can only be refuted by a return on that very same ray.
-    sums = np.zeros((end+1, pixels.shape[1], 3), dtype=np.int64)
-    np.cumsum(pixels[:end], axis=0, out=sums[1:])
-    blocks = sums[gap:]-sums[:-gap]
-    brighter = np.all(blocks[gap:]-blocks[:-gap] > gap*NATIVE_CODE, axis=2)
-    last = np.where(brighter, np.arange(len(brighter))[:, None], -1).max(axis=0)
-    veto = (depths < end) & np.any(valid & (depths[:, None] > last), axis=1)
+    limit = literal_return_limit(pixels, end, gap, depths, valid)
     # An earlier grouped response that cannot be reproduced at its own
     # depth has no literal disproof. Missing data cannot move it inwards.
-    veto |= (depths >= first) & grouped[depths] & ~valid.any(axis=1)
-    limit = int(depths[veto].min(initial=end))
+    veto = (depths >= first) & grouped[depths] & ~valid.any(axis=1)
+    limit = int(depths[veto].min(initial=limit))
     if limit == first:
         return None
     # Match the ordinary per-column check at the registered cut, even
@@ -343,12 +358,16 @@ def read_registered_profiles(source, plan, masks=None):
     joined = connected_rail_ranges(rail, observed, components=components)
     if joined is None or any(not np.array_equal(a, b) for a, b in zip(joined[1], pair, strict=True)):
         raise ValueError("registered margin lost its original optical rail pair")
+    turns = {}
     for side, (wall, connected, n) in enumerate(zip(rail.rails, pair, rail.row_counts, strict=True)):
         needed = np.zeros(plan.length, dtype=np.int32)
         for _, a, b, top, bottom in plan.requests:
             np.maximum(needed[a:b], bottom if side else top, out=needed[a:b])
         pixels = source[::-1] if side else source
         first = _first_unresolved(pixels, observed[side], connected, stride, rail.kernels[2])
+        for turn in plan.turns:
+            if turn.side == side:
+                turns[turn.ordinal] = read_turn(source, rail, turn, connected, first, components[side])
         blocked = _blocked_cells(needed, first, connected, stride, rail.kernels[2], len(plan.requests))
         original = _original_prefix_lengths(source, wall, rail.exterior_rgb_maximum, windows, bool(side))
         table[side, :, 0] = original
@@ -369,7 +388,7 @@ def read_registered_profiles(source, plan, masks=None):
             if len(idx):
                 table[side, idx, 2] = _signed_depths(pixels[:n, idx][::-1], depth, rail.kernels,
                                                    components[side][:, cell])
-    return table.tobytes().hex()
+    return table.tobytes().hex() + ''.join(turns[t.ordinal].hex() for t in plan.turns)
 
 
 def _validate_literal_cells(plan, data, connected, side):
@@ -402,15 +421,23 @@ def registered_windows(original, rows, plan, encoded):
     rail = plan.rails.plan
     if len(encoded) != plan.profile_hex_length or encoded.strip('0123456789abcdef'):
         raise ValueError("registered exterior lost its literal profiles")
-    table = np.frombuffer(bytes.fromhex(encoded), dtype='<u4').reshape(2, plan.length, _FIELDS)
+    words = np.frombuffer(bytes.fromhex(encoded), dtype='<u4')
+    offset = 2*plan.length*_FIELDS
+    table = words[:offset].reshape(2, plan.length, _FIELDS)
     gap = rail.kernels[2]
     k = int(plan.width_axis == BoundaryAxis.Y)
     windows = list(original.windows)
     cuts = _unpack_connected_depths(plan.rails)
     for side, connected in enumerate(cuts):
         _validate_literal_cells(plan, table[side], connected, side)
+    trims = {}
+    for turn in plan.turns:
+        past = offset+turn.words(rail)
+        prior = _span(windows[turn.ordinal-1].required_source_footprint, 1-k)
+        trims[turn.ordinal] = turn_trims(rail, turn, cuts[turn.side], prior, words[offset:past])
+        offset = past
     for (j, a, b, top, bottom), balance in zip(plan.requests, plan.balance_px, strict=True):
-        row, w = rows[j-1], windows[j-1]
+        w = windows[j-1]
         prior = _span(w.required_source_footprint, 1-k)
         initial, available = [], []
         for side, start, goal in ((0, prior.minimum+.5, top), (1, plan.height-.5-prior.maximum, bottom)):
@@ -423,10 +450,13 @@ def registered_windows(original, rows, plan, encoded):
             # A newly discovered earlier cut applies to both steps.
             initial.append(max(0, math.floor(min(clear, int(first.min()))-start-gap)))
             available.append(max(0, math.floor(clear-start-gap)))
-        top_trim, bottom_trim = _additional_trims(
+        trims[j] = _additional_trims(
             initial, available, math.floor(prior.width-w.fixed_size.output_height_px), balance)
+    for j, (top_trim, bottom_trim) in trims.items():
         if not (top_trim or bottom_trim):
             continue
+        row, w = rows[j-1], windows[j-1]
+        prior = _span(w.required_source_footprint, 1-k)
         low, high = prior.minimum+top_trim, prior.maximum-bottom_trim
         long = _span(w.mandatory_source_footprint, k)
         bounds = (long.minimum, low, long.maximum, high) if not k else (low, long.minimum, high, long.maximum)

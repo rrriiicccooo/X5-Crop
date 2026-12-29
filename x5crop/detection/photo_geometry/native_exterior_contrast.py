@@ -6,6 +6,17 @@ from scipy.ndimage import maximum_filter1d
 from .model import NATIVE_CODE
 
 
+def literal_return_limit(pixels, end, gap, depths, valid):
+    """Keep a signed step until two disjoint windows on that same ray refute it."""
+    sums = np.zeros((end+1, pixels.shape[1], 3), dtype=np.int64)
+    np.cumsum(pixels[:end], axis=0, out=sums[1:])
+    blocks = sums[gap:]-sums[:-gap]
+    brighter = np.all(blocks[gap:]-blocks[:-gap] > gap*NATIVE_CODE, axis=2)
+    last = np.where(brighter, np.arange(len(brighter))[:, None], -1).max(axis=0)
+    veto = (depths < end) & np.any(valid & (depths[:, None] > last), axis=1)
+    return int(depths[veto].min(initial=end))
+
+
 def outward_stock_contacts(original_rgb, short_kernel, long_kernel, gap, *, cut_limits=None, inward_core=None):
     """Return cuts whose entire outward side remains brighter than the stock."""
     cuts, supported = outward_stock_contact_tests(original_rgb, short_kernel, long_kernel, gap,

@@ -14,6 +14,7 @@ from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.detection.photo_geometry.native_contact_separator_model import NativeOpticalRailSide
 from x5crop.detection.photo_geometry.native_optical_exterior import OpticalExteriorPlan
 from x5crop.detection.photo_geometry.native_raster_exterior import RasterExteriorRead, read_raster_exterior
+from x5crop.detection.photo_geometry.native_registered_end import read_turn, registered_turn, turn_trims
 from x5crop.detection.photo_geometry.native_registered_margin import (
     RegisteredMarginPlan, _additional_trims, _balance, _blocked_cells, _first_unresolved, _literal_cell,
     _signed_depths, _trims, _validate_literal_cells, registered_margin_plan, registered_windows,
@@ -67,6 +68,61 @@ def photos(vertical):
 
 
 class RegisteredMarginTest(unittest.TestCase):
+    def test_turn_needs_a_paired_run_a_continuous_bend_and_the_entire_open_end(self):
+        current, earlier = Span(12.5, 186.5), Span(15., 174.)
+        for high in (True, False):
+            for side in (1, 0):
+                source, read = scanner(not high)
+                rail = read.plan.rails.plan
+                source.fill(62000)
+                source[19:-29, 32:356] = 1000
+                depths = np.full((2, rail.cell_count), 41, '<u4')
+                depths[:, 2:22] = np.array([[19], [29]])
+                before = earlier
+                if not high:
+                    depths, source = depths[:, ::-1], source[:, ::-1]
+                if not side:
+                    depths, source = depths[::-1], source[::-1]
+                    before = Span(199.-earlier.maximum, 199.-earlier.minimum)
+                slot, a, b = (2, 240, 395) if high else (1, 5, 160)
+                def plan(cuts=depths, old=before):
+                    return registered_turn(rail, cuts, slot, 2, a, b, current, old, (12, 12), 4)
+                turn = plan()
+                self.assertEqual((turn.high, turn.side), (high, side))
+                self.assertIsNone(plan(old=current))
+                for value in (19, 41):
+                    changed = depths.copy()
+                    changed[side, turn.past-1 if high else turn.first] = value
+                    self.assertIsNone(plan(cuts=changed))
+                component = np.zeros((41, rail.cell_count), bool)
+                component[29] = depths[side] == 29
+                def scan(pixels, first=depths[side]):
+                    data = read_turn(pixels, rail, turn, depths[side], first, component)
+                    self.assertEqual(len(data), 4*turn.words(rail))
+                    return np.frombuffer(data, '<u4')
+                def trim(words):
+                    return turn_trims(rail, turn, depths[side], current, words)
+                raw = scan(source)
+                self.assertEqual(trim(raw), (0, 4) if side else (4, 0))
+                # A single unresolved grouped response still vetoes the whole side.
+                first = depths[side].copy()
+                first[turn.first+1] = 15
+                self.assertEqual(trim(scan(source, first)), (0, 0))
+                damaged = raw.copy()
+                damaged[7] = 2
+                with self.assertRaises(ValueError):
+                    trim(damaged)
+                for column in (399, 354, 350, 324):
+                    image = source.copy()
+                    if column == 399:
+                        image[99, column if high else -1-column, 0] = 0
+                    else:
+                        image[:, column if high else -1-column] = 62000
+                    self.assertEqual(trim(scan(image)), (0, 0))
+                jump = raw.copy()
+                jump[11] = 21
+                self.assertEqual(trim(jump), (0, 0))
+
     def test_only_the_confirmed_wider_side_can_spend_an_asymmetric_surplus(self):
         depths = np.array([22, 22, 20, 15], dtype='<u4'), np.array([18, 17, 18, 17], dtype='<u4')
         current = Span(9.5, 189.5)

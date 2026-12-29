@@ -866,6 +866,9 @@ ends, it can trim equal amounts while keeping the photo centered.
 Even when the spacing between photos cannot be predicted, another complete photo farther along
 the strip can confirm the frame width. When both ends of each photo are clear, X5 Crop reserves
 the full frame width measured from either end and allows for tilt before trimming extra margins.
+If the measured edges have already helped center the photo, X5 Crop can still use a second
+photo to confirm the width. It then removes equal amounts of excess space at both ends
+without shifting the corrected center.
 When three consecutive photos and both gaps are clear, X5 Crop can also check the leading edge of
 the middle photo against the following photo's width and the trailing edge against the preceding
 photo's width. The two gaps can differ in size. Broken or estimated edges get extra room for
@@ -894,6 +897,9 @@ can prevent it from trimming more on one side.
 If only part of the film shows at an end, X5 Crop can check the extent of that part from a second
 direction. It keeps the transition and compares the margins where both edges are continuously
 visible. A conflicting reading on even one side can prevent an uneven trim.
+If both film edges turn and end together within the scan, X5 Crop checks the corner column
+by column and verifies the background all the way to the edge of the scan. It trims one margin
+alone only when every measured section agrees that this margin is wider.
 If an estimated edge extends into the scanner background, X5 Crop can check which positions
 and angles fit the measured edge together. Complete photos farther along the strip help confirm
 the frame size. It trims the outer margin only when all possible photo positions agree that

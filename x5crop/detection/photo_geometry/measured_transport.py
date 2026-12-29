@@ -42,6 +42,12 @@ class MeasuredTransportPair:
     bracket: TransportBracket | None = None
     guarded_contacts: tuple[tuple[ObservationId, ...], ...] = ()
 
+    def direct_covers(self, window):
+        """Only a literal pair without a cycle may share its full projections."""
+        return (self.contact is None and self.exterior is None and self.bracket is None
+                and not self.corroborating_ordinals and not self.guarded_contacts
+                and self.covers(window, 0.))
+
     def protected_span(self, window):
         k = int(window.width_axis == BoundaryAxis.Y)
         polygon = visible_mandatory_footprint(window.field_source_footprint or window.mandatory_source_footprint,
@@ -345,6 +351,7 @@ class PairedWidthMargin:
     cycle_px: float = 0.
     original_cross_guard_px: FiniteInterval | None = None
     flanking_separator_ids: tuple[ObservationId, ...] = ()
+    prior_transport: MeasuredTransportPair | None = None
 
     def protection(self, window):
         first, last = (self.start_px, self.end_px)[::window.sequence_direction]
@@ -357,6 +364,19 @@ class PairedWidthMargin:
     def balanced_span(self, window, target):
         low, high = self.protection(window)
         source = self.original_span_px
+        prior = self.prior_transport
+        if prior is not None:
+            # Replay the one-sided correction from the original allocation.
+            # Its anchors and both full projections must still hold after
+            # the independent width proof removes symmetric space.
+            if (not prior.direct_covers(window) or prior.original_span_px != source
+                    or (prior.start_id, prior.end_id) != self.anchor_ids[:2]
+                    or not self.start_px.minimum <= prior.start_px.minimum <= prior.start_px.maximum <= self.start_px.maximum
+                    or not self.end_px.minimum <= prior.end_px.minimum <= prior.end_px.maximum <= self.end_px.maximum):
+                return None
+            source = prior.balanced_span(window, None)
+            if source is None or source.width >= self.original_span_px.width:
+                return None
         trim = math.floor(min(low-source.minimum, source.maximum-high, (source.width-self.maximum_width_px)/2))
         if trim > 0:
             return FiniteInterval(source.minimum+trim, source.maximum-trim)
@@ -509,9 +529,17 @@ def paired_width_windows(owner, rows, plan):
     revised = list(plan.windows)
     for index, (pair, groups, members, source) in pairs.items():
         w = plan.windows[index]
-        if (w.measured_transport or not _plain_window(w) or w.joint_spans_px[0] <= maximum
+        if (not _plain_window(w) or w.joint_spans_px[0] <= maximum
                 or w.required_source_footprint != w.requested_source_footprint):
             continue
+        prior = w.measured_transport
+        k = int(w.width_axis == BoundaryAxis.Y)
+        span = _span(w.required_source_footprint, k)
+        if prior is not None:
+            if (not isinstance(prior, MeasuredTransportPair) or not prior.direct_covers(w)
+                    or prior.balanced_span(w, None) != span):
+                continue
+            span = prior.original_span_px
         peer = next((j for j, (edges, other, _, _) in pairs.items()
                      if abs(j-index) > 1 and groups.isdisjoint(other)
                      and pair[0].line_evidence.reference_trace_px == edges[0].line_evidence.reference_trace_px), None)
@@ -524,8 +552,6 @@ def paired_width_windows(owner, rows, plan):
         else:
             ids = tuple(b.observation_id for b in pair+pairs[peer][0])
             separators = ()
-        k = int(w.width_axis == BoundaryAxis.Y)
-        span = _span(w.required_source_footprint, k)
         # Project both ends over the original height, even if a separate
         # cross-axis proof has already removed optional space.
         cross = (w.aperture_height.original_normal_px if w.aperture_height is not None
@@ -537,9 +563,9 @@ def paired_width_windows(owner, rows, plan):
         gap = SPEC.transition_gap_px(source.scale_authority.width_axis_px_per_mm.maximum)
         proof = PairedWidthMargin(span, *projected, width, maximum, gap, peer+1, ids,
                                   tuple(m.geometry_id for m in members), original_cross_guard_px=w.guard.cross,
-                                  flanking_separator_ids=separators)
+                                  flanking_separator_ids=separators, prior_transport=prior)
         revised[index] = _balanced_window(rows[index], w, members, proof, None)
-        if revised[index] is w and w.aperture_height is None:
+        if revised[index] is w and w.aperture_height is None and prior is None:
             revised[index] = w.reserve_length(*proof.protection(w))
     if all(a is b for a, b in zip(revised, plan.windows, strict=True)):
         return plan
@@ -1300,6 +1326,8 @@ def _scanner_window(row, original, members, proof, target):
 def _balanced_window(row, original, members, proof, target, *, domains=None):
     k = int(original.width_axis == BoundaryAxis.Y)
     current = proof.original_span_px
+    if isinstance(proof, PairedWidthMargin) and proof.prior_transport is not None:
+        current = _span(original.requested_source_footprint, k)
     span = proof.balanced_span(original, target)
     if span is None or span.width >= current.width:
         return original

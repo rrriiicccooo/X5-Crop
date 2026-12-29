@@ -31,10 +31,7 @@ def _independent_length(w):
     pair = w.measured_transport
     if isinstance(pair, PairedWidthMargin):
         return pair.covers(w, 0.)
-    return (pair is None or isinstance(pair, MeasuredTransportPair)
-            and pair.contact is None and pair.exterior is None and pair.bracket is None
-            and not pair.corroborating_ordinals and not pair.guarded_contacts
-            and pair.covers(w, 0.))
+    return pair is None or isinstance(pair, MeasuredTransportPair) and pair.direct_covers(w)
 
 
 @dataclass(frozen=True, slots=True)
