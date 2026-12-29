@@ -76,7 +76,8 @@ class RegisteredMarginTest(unittest.TestCase):
         self.assertEqual(_trims((17, 0), 9, 13), (9, 0))
         self.assertEqual(_trims((3, 14), 12, 5), (3, 3))
         self.assertEqual(_trims((3, 14), 12, -5), (3, 8))
-        self.assertEqual(_additional_trims((8, 24), (22, 24), 44, -3), (21, 24))
+        self.assertEqual(_additional_trims((8, 24), (22, 24), 44, -3), (20, 23))
+        self.assertEqual(_additional_trims((8, 24), (22, 24), 45, -3), (21, 24))
         self.assertEqual(_additional_trims((24, 0), (24, 17), 44, 3), (20, 17))
         self.assertEqual(_additional_trims((0, 24), (17, 24), 20, -3), (8, 11))
 
