@@ -13,6 +13,9 @@
 未来 V5 Release 包中的相同安装器位于 `install/`，不带 `tools/` 前缀。安装器寻找 64-bit Python 3.12–3.14，
 复用符合版本要求的依赖，并补齐或更新其余依赖。Homebrew 不是前置条件，也不会建立私有虚拟环境。
 
+如需卸载依赖，请在原用户环境运行同目录的 `X5_Crop_Mac_uninstall.command` 或
+`X5_Crop_win_uninstall.bat`。已有、共享或由其他工具重装的包会保留。
+
 ## 运行一张 source
 
 在仓库根目录运行命令，输入可以是一个 TIFF 或扫描目录，并提供已知 format：

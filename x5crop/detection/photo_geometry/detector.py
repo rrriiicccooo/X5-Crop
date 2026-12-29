@@ -744,9 +744,9 @@ def reconstruct_photo_geometry(
         if (len(prepared) == 1 and common_phase_output is None and raster_exterior is None
                 and joint_plan is not None and (common_h_output is not None
                     or primary_qualification is not None and primary_qualification.state == EvidenceState.SUPPORTED)):
-            from .aperture_height_margin import measured_height_windows
+            from .direct_composition import measured_aperture_windows
 
-            joint_plan = measured_height_windows(target, physical_rows, joint_plan)
+            joint_plan = measured_aperture_windows(target, physical_rows, joint_plan)
         target_outputs = (() if plan is None else plan.windows) if joint_plan is None else tuple(
             w for w in joint_plan.windows if w.lane_id == lane.lane.domain.lane_id)
         proof = primary_qualification.evidence

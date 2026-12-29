@@ -2953,7 +2953,7 @@ def _replay_contacts(geometry, development):
 
 
 def _replay_source_composition(geometry, phase_selections, development, layout):
-    from x5crop.detection.photo_geometry.direct_composition import compose_source, inferred_cycle
+    from x5crop.detection.photo_geometry.direct_composition import compose_source, inferred_cycle, measured_aperture_windows
 
     rows = []
     cycle = 0.
@@ -3045,9 +3045,7 @@ def _replay_source_composition(geometry, phase_selections, development, layout):
 
         expected = measured_transport_windows(ordinary, expected, primary_rows=tuple(rows))
     if (common_plan is not None or ordinary is not None) and geometry["lanes"][0].get("raster_exterior") is None:
-        from x5crop.detection.photo_geometry.aperture_height_margin import measured_height_windows
-
-        expected = measured_height_windows(common_plan or ordinary, rows, expected)
+        expected = measured_aperture_windows(common_plan or ordinary, rows, expected)
     if "source_composition" not in geometry or geometry["source_composition"] != typed_read_model(expected):
         raise ValueError("source composition does not reproduce the selected physical obligations")
     return expected

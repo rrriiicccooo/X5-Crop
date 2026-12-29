@@ -860,6 +860,10 @@ by column. Along the strip, it checks both ends of the photo at several points, 
 adjoining gap, and the width of another complete photo. When these checks confirm extra space at both
 ends, it can trim equal amounts while keeping the photo centered.
 
+Even when the spacing between photos cannot be predicted, another complete photo farther along
+the strip can confirm the frame width. When both ends of each photo are clear, X5 Crop reserves
+the full frame width measured from either end and allows for tilt before trimming extra margins.
+
 The scanner background can change color along a strip. X5 Crop checks the film edges at both ends
 and at the gaps between photos, then checks the background column by column. When the measurements
 agree across a photo, it trims the wider margin first. If the scan itself is narrow, X5 Crop preserves
@@ -1065,6 +1069,13 @@ The same installers are under `install/`, without the `tools/` prefix, in a futu
 Setup finds 64-bit Python 3.12–3.14, reuses dependencies that meet the required versions, and installs or updates the rest
 through their recognized package manager. Unknown ownership stops before changes. Homebrew is not required, and no private
 environment is created.
+
+To remove dependencies, run `X5_Crop_Mac_uninstall.command` or `X5_Crop_win_uninstall.bat`
+in the same folder under the original user account and Python environment. The uninstaller removes
+only user packages it can trace to this setup and that no other installed package requires.
+It keeps pre-existing, shared, or independently reinstalled packages. For an older receipt, use the
+uninstaller from that version. If the user directory has changed, switch back to the original environment.
+An incomplete removal leaves the receipt in place for investigation.
 
 ## Input Contract
 

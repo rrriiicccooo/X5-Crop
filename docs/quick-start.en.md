@@ -14,6 +14,10 @@ The same installers are under `install/`, without the `tools/` prefix, in a futu
 64-bit Python 3.12–3.14, reuses suitable dependencies, and installs or updates the rest. Homebrew is not required,
 and no private environment is created.
 
+To remove dependencies, run `X5_Crop_Mac_uninstall.command` or `X5_Crop_win_uninstall.bat`
+from the same folder in the original user environment. Pre-existing, shared, and independently
+reinstalled packages are kept.
+
 ## Run one source
 
 From the repository root, use one TIFF or a scan directory and provide the known format:

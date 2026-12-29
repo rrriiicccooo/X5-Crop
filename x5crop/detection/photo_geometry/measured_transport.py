@@ -330,6 +330,164 @@ class ApertureMargin:
                 and self.limits_px.width >= self.width_px.minimum and _reserve_covers(self, window, cycle))
 
 
+@dataclass(frozen=True, slots=True)
+class PairedWidthMargin:
+    """No inferred cycle. Both measured ends must independently leave room for a full aperture."""
+    original_span_px: FiniteInterval
+    start_px: FiniteInterval
+    end_px: FiniteInterval
+    common_width_px: FiniteInterval
+    maximum_width_px: float
+    guard_px: int
+    peer_ordinal: int
+    anchor_ids: tuple[ObservationId, ...]
+    member_ids: tuple[str, ...]
+    cycle_px: float = 0.
+
+    def balanced_span(self, window, target):
+        first, last = (self.start_px, self.end_px)[::window.sequence_direction]
+        protected = _span(window.mandatory_source_footprint, int(window.width_axis == BoundaryAxis.Y))
+        width = self.maximum_width_px
+        low = min(protected.minimum, first.minimum, last.minimum-width) - self.guard_px
+        high = max(protected.maximum, last.maximum, first.maximum+width) + self.guard_px
+        source = self.original_span_px
+        trim = math.floor(min(low-source.minimum, source.maximum-high, (source.width-width)/2))
+        if trim > 0:
+            return FiniteInterval(source.minimum+trim, source.maximum-trim)
+        return None
+
+    def covers(self, window, cycle):
+        first, last = (self.start_px, self.end_px)[::window.sequence_direction]
+        k = int(window.width_axis == BoundaryAxis.Y)
+        actual = _span(window.required_source_footprint, k)
+        return (cycle == self.cycle_px == 0 and type(self.guard_px) is int and self.guard_px > 0
+                and type(self.peer_ordinal) is int and self.peer_ordinal > 0
+                and abs(self.peer_ordinal-window.lane_ordinal) > 1
+                and len(self.anchor_ids) == len(set(self.anchor_ids)) == 4
+                and self.member_ids == tuple(b.geometry_id for b in window.member_budgets)
+                and first.maximum < last.minimum and self.common_width_px.minimum > 0
+                and last.minimum-first.maximum <= self.common_width_px.minimum
+                and self.common_width_px.maximum <= last.maximum-first.minimum
+                and max(window.fixed_size.frame_width_px, self.common_width_px.maximum)
+                <= self.maximum_width_px <= actual.width == window.joint_spans_px[0]
+                and actual == self.balanced_span(window, None)
+                and window.requested_source_footprint == window.required_source_footprint
+                and _plain_window(window))
+
+
+def _plain_window(w):
+    return (not w.saturation_facts and not w.guard.length and not w.guard.cross
+            and not w.veto_position_basis and not w.terminal_pair and not w.aperture_height
+            and not w.field_source_footprint and not w.raster_source_footprint
+            and not w.paired_rail_trim_px and not w.prior_strip_normal_px)
+
+
+def _registered_pair(fit, row, w, placements, members, index):
+    width = fit.frame_width_inference
+    if width is not None and any(j in width.validation_only_role_indices for j in (2*index, 2*index+1)):
+        return None
+    pair = fit.role_bindings[2*index:2*index+2]
+    groups = _independent_groups(pair)
+    if (len(pair) != 2 or not groups or any(b.use != SequenceBindingUse.PHASE_ANCHOR for b in pair)
+            or pair[0].line_evidence.reference_trace_px != pair[1].line_evidence.reference_trace_px
+            or row.geometry_id != w.geometry_id or row.mandatory_source_footprint != w.mandatory_source_footprint
+            or row.compartment_window or w.veto_position_basis or not placements
+            or w.sequence_direction != fit.template.direction or w.lane_ordinal != index+1
+            or len(members) != len(placements)
+            or tuple(m.geometry_id for m in members) != tuple(b.geometry_id for b in w.member_budgets)):
+        return None
+    for p, m in zip(placements, members, strict=True):
+        scope = p.photo_frame_measurement_scope
+        if (p.sequence_fit != fit or p.native_support_protections or p.native_support_connections
+                or scope and scope.domain.frame_ordinal != index+1
+                or m.compartment_window or m.raster_axis_long_start_px is not None
+                or m.native_compartment_protection or m.balanced_review_width
+                or m.width_axis != w.width_axis or m.sequence_direction != w.sequence_direction
+                or m.source_extent != w.source_extent or m.lane_id != w.lane_id
+                or m.sampling_authority_box != w.sampling_authority_box or not _same_frame(p, m, index, pair)):
+            return None
+    return pair, groups
+
+
+def paired_width_windows(owner, rows, plan):
+    """Confirm W on disjoint photographs. Never spend the width intersection as protection."""
+    from .template_common_output import CommonHOutput
+    from .template_placement import FormatPlacement
+
+    if (plan is None or plan.inferred_cycle_px or len(rows) < 3 or len(rows) != len(plan.windows)
+            or not isinstance(owner, (CommonHOutput, FormatPlacement)) or not plan.supported
+            or owner.output_slot_count != len(rows)
+            or any(w.lane_id != owner.lane_id or w.fixed_size != rows[0].fixed_size
+                   or w.source_extent != rows[0].source_extent or w.width_axis != rows[0].width_axis
+                   for w in plan.windows)):
+        return plan
+    fit = owner.sequence_fit
+    if (len(fit.adjacency_relations) != len(rows)-1
+            or any(not isinstance(r, SeparatorRelation) or r.relation_ordinal != i
+                   for i, r in enumerate(fit.adjacency_relations, 1))):
+        return plan
+    common = isinstance(owner, CommonHOutput)
+    if common and not owner.budget_supported:
+        return plan
+    stage = owner.exterior_cross_stage if common else None
+    # An exterior correction belongs to its recorded slots. It cannot
+    # qualify a width witness or prevent two unrelated slots corroborating W.
+    exterior = set(stage.applied_frame_ordinals + stage.reused_carrier_frame_ordinals) if stage else set()
+    bounds = [fit.template.frame_width_px, fit.pitch_fit.frame_width_px]
+    if fit.frame_width_inference is not None and fit.frame_width_inference.state == EvidenceState.SUPPORTED:
+        bounds.append(fit.frame_width_inference.width_px)
+    low, high = max(v.minimum for v in bounds), min(v.maximum for v in bounds)
+    maximum = max(rows[0].fixed_size.frame_width_px, *(v.maximum for v in bounds))
+    pairs = {}
+    for index, (row, w) in enumerate(zip(rows, plan.windows, strict=True)):
+        if index+1 in exterior:
+            continue
+        if common:
+            placements = (tuple(owner.placements[j] for j in owner.frame_member_indices[index])
+                          if owner.frame_member_indices else owner.placements)
+            members = row.members
+        else:
+            placements, members = (owner,), (row,)
+        registered = _registered_pair(fit, row, w, placements, members, index)
+        if registered is None:
+            continue
+        pair, groups = registered
+        a, b = (edge.full_position_interval_px for edge in pair[::w.sequence_direction])
+        low, high = max(low, b.minimum-a.maximum), min(high, b.maximum-a.minimum)
+        if low > high:
+            return plan
+        pairs[index] = pair, groups, members, placements[0].source_scan_geometry
+    if len(pairs) < 2:
+        return plan
+    width = FiniteInterval(low, high)
+    revised = list(plan.windows)
+    for index, (pair, groups, members, source) in pairs.items():
+        w = plan.windows[index]
+        if (w.measured_transport or not _plain_window(w) or w.joint_spans_px[0] <= maximum
+                or w.required_source_footprint != w.requested_source_footprint):
+            continue
+        peer = next((j for j, (edges, other, _, _) in pairs.items()
+                     if abs(j-index) > 1 and groups.isdisjoint(other)
+                     and pair[0].line_evidence.reference_trace_px == edges[0].line_evidence.reference_trace_px), None)
+        if peer is None:
+            continue
+        k = int(w.width_axis == BoundaryAxis.Y)
+        span = _span(w.required_source_footprint, k)
+        cross = _span(w.required_source_footprint, 1-k)
+        projected = tuple(_extent(b, cross) for b in pair)
+        projected = tuple(FiniteInterval(min(e.minimum, b.full_position_interval_px.minimum),
+                                         max(e.maximum, b.full_position_interval_px.maximum))
+                          for e, b in zip(projected, pair, strict=True))
+        gap = SPEC.transition_gap_px(source.scale_authority.width_axis_px_per_mm.maximum)
+        ids = tuple(b.observation_id for b in pair+pairs[peer][0])
+        proof = PairedWidthMargin(span, *projected, width, maximum, gap, peer+1, ids,
+                                  tuple(m.geometry_id for m in members))
+        revised[index] = _balanced_window(rows[index], w, members, proof, None)
+    if all(a is b for a, b in zip(revised, plan.windows, strict=True)):
+        return plan
+    return plan.from_windows(0., tuple(revised))
+
+
 def _independent_groups(bindings):
     if not bindings or any(b is None
             or b.line_evidence is None or b.line_evidence.physical_line_region is None

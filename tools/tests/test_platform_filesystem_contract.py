@@ -12,6 +12,15 @@ from tools.regression.platform_filesystems import run_platform_filesystem_valida
 
 
 class PlatformFilesystemContractTests(unittest.TestCase):
+    def test_verified_hfs_does_not_count_as_apfs(self):
+        hfs = FilesystemIdentity("darwin", "hfs", OutputSupportLevel.VERIFIED_LOCAL, "verified")
+        with (mock.patch("tools.regression.platform_filesystems.platform.system", return_value="Darwin"),
+              mock.patch("tools.regression.platform_filesystems.identify_filesystem", return_value=hfs),
+              mock.patch("tools.regression.platform_filesystems._exercise_publication") as publish):
+            with self.assertRaisesRegex(ValueError, "apfs"):
+                run_platform_filesystem_validation()
+            publish.assert_not_called()
+
     def test_filesystem_identity_is_tools_only(self) -> None:
         from pathlib import Path
 

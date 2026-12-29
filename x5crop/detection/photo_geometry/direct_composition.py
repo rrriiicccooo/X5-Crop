@@ -9,7 +9,8 @@ from ...geometry.convex import ConvexPolygon, clip_convex_polygon_to_bounds
 from .aperture_height_margin import ApertureHeightMargin, measured_height_windows
 from .inferred_contact import registered_contacts
 from .measured_transport import (
-    AnchoredWidthReserve, ApertureMargin, MeasuredTransportPair, SeparatedMargin, measured_transport_windows,
+    AnchoredWidthReserve, ApertureMargin, MeasuredTransportPair, PairedWidthMargin, SeparatedMargin,
+    measured_transport_windows, paired_width_windows,
 )
 from .model import BoundaryAxis
 from .native_terminal_balance import TerminalPair
@@ -92,7 +93,8 @@ class DirectPhotoWindow:
     veto_position_basis: ConvexPolygon | None = None
     terminal_pair: TerminalPair | None = None
     raster_source_footprint: ConvexPolygon | None = None
-    measured_transport: MeasuredTransportPair | AnchoredWidthReserve | SeparatedMargin | ApertureMargin | PartitionEndMargin | None = None
+    measured_transport: (MeasuredTransportPair | AnchoredWidthReserve | SeparatedMargin | ApertureMargin
+                         | PairedWidthMargin | PartitionEndMargin | None) = None
     field_source_footprint: ConvexPolygon | None = None
     prior_strip_normal_px: FiniteInterval | None = None
     paired_rail_trim_px: tuple[int, int] | None = None
@@ -371,6 +373,11 @@ def compose_phase(proof, evidence):
     return compose_source(rows, guards=guards, prior_lengths=prior_lengths)
 
 
+def measured_aperture_windows(owner, rows, plan):
+    # Keep existing per-photo corrections. Only untouched windows can spend paired width clearance.
+    return paired_width_windows(owner, rows, measured_height_windows(owner, rows, plan))
+
+
 def compose_selected(lanes):
     from .template_common_output import CommonHOutput
     from .template_phase_output import CommonPhaseOutput
@@ -407,7 +414,7 @@ def compose_selected(lanes):
         if primary and lane.terminal_composition is None:
             plan = measured_transport_windows(target, plan, primary_rows=lane.output_footprints)
         if isinstance(target, CommonHOutput) or primary:
-            return measured_height_windows(target, lane.output_footprints, plan)
+            return measured_aperture_windows(target, lane.output_footprints, plan)
         return plan
     rows = tuple(row for lane in lanes for row in lane.output_footprints)
     cycle = max((inferred_cycle(lane.selected_placement.sequence_fit) for lane in lanes

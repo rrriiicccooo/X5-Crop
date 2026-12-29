@@ -13,6 +13,7 @@ from .platform_receipt import (
     TARGET_APPLE_SILICON,
     TARGET_INTEL_MAC,
     TARGET_WINDOWS_X64,
+    validate_performance_host,
     validate_platform_receipt,
 )
 
@@ -40,12 +41,7 @@ def check_platform_receipts(
             raise ValueError("associated performance receipt content is unavailable")
         performance = json.loads(performance_path.read_text(encoding="utf-8"))
         validate_performance_receipt(performance, expected_commit=expected_commit)
-        if (
-            performance.get("receipt_schema")
-            != performance_identity.get("receipt_schema")
-            or performance.get("environment") != record.get("environment")
-        ):
-            raise ValueError("platform and performance environments differ")
+        validate_performance_host(record, performance)
         receipts.append(record)
     targets = {record["target"] for record in receipts}
     if targets != {
@@ -56,6 +52,8 @@ def check_platform_receipts(
         raise ValueError(
             "platform-check requires Apple Silicon, Intel macOS, and Windows x64"
         )
+    if len({record["performance_receipt"]["sha256"] for record in receipts}) != len(receipts):
+        raise ValueError("distinct platforms cannot share one performance receipt")
     return tuple(receipts)
 
 

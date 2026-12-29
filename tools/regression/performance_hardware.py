@@ -155,11 +155,17 @@ def _volume_identity(path: Path) -> dict[str, Any]:
     }
 
 
-def build_hardware_identity(input_root: Path) -> dict[str, Any]:
-    logical = os.cpu_count()
+def machine_identity() -> dict[str, str]:
     return {
         "machine_name": platform.node() or "unnamed-machine",
         "cpu_model": _cpu_model(),
+    }
+
+
+def build_hardware_identity(input_root: Path) -> dict[str, Any]:
+    logical = os.cpu_count()
+    return {
+        **machine_identity(),
         "physical_core_count": _physical_cores(),
         "logical_core_count": logical,
         "total_memory_bytes": _total_memory_bytes(),

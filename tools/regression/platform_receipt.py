@@ -3,36 +3,52 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
+import errno
 import hashlib
 import json
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
 from typing import Any, Sequence
 
 from .environment_identity import verification_environment_identity
-from .file_identity import sha256_file
+from .file_identity import is_sha256
+from .performance_hardware import machine_identity
 from .performance import (
     DEFAULT_RECEIPT_PATH,
+    PERFORMANCE_RECEIPT_SCHEMA,
     build_receipt,
     validate_receipt,
 )
-from .platform_filesystems import run_platform_filesystem_validation
+from .platform_filesystems import run_platform_filesystem_validation, validate_platform_filesystems
 from .platform_io import (
     cohort_sha256 as platform_cohort_sha256,
     load_platform_sources,
     run_platform_io_validation,
+    validate_platform_io,
 )
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PLATFORM_RECEIPT_SCHEMA = "x5crop_platform_receipt_v3"
+PLATFORM_RECEIPT_SCHEMA = "x5crop_platform_receipt_v4"
 DEFAULT_PLATFORM_ROOT = PROJECT_ROOT / "build" / "v5-platform"
 TARGET_APPLE_SILICON = "apple_silicon_macos"
 TARGET_INTEL_MAC = "intel_macos"
 TARGET_WINDOWS_X64 = "windows_x64"
+_TARGETS = {
+    TARGET_APPLE_SILICON: ("Darwin", {"arm64", "aarch64"}),
+    TARGET_INTEL_MAC: ("Darwin", {"x86_64", "amd64"}),
+    TARGET_WINDOWS_X64: ("Windows", {"amd64", "x86_64"}),
+}
+_INSTALLER_SCOPE = {
+    "read_only_dependency_check": "passed",
+    "destructive_missing_update_uninstall_matrix": "external_disposable_host_only",
+    "homebrew_reuse_test": "read_only_only",
+}
 
 
 def _git(*args: str) -> str:
@@ -55,16 +71,45 @@ def clean_commit() -> str:
     return commit
 
 
+def _mac_translated() -> bool:
+    # Query this interpreter, not a child process which may select a different architecture.
+    value = ctypes.c_int()
+    size = ctypes.c_size_t(ctypes.sizeof(value))
+    probe = ctypes.CDLL(None, use_errno=True).sysctlbyname
+    probe.argtypes = (ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t),
+                      ctypes.c_void_p, ctypes.c_size_t)
+    probe.restype = ctypes.c_int
+    if probe(b"sysctl.proc_translated", ctypes.byref(value), ctypes.byref(size), None, 0):
+        if ctypes.get_errno() == errno.ENOENT:  # native macOS without Rosetta support
+            return False
+        raise ValueError("cannot confirm native macOS process")
+    if size.value != ctypes.sizeof(value) or value.value not in (0, 1):
+        raise ValueError("invalid macOS process translation state")
+    return bool(value.value)
+
+
+def _windows_native_x64() -> bool:
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    current = kernel.GetCurrentProcess
+    current.restype = ctypes.c_void_p
+    query = kernel.IsWow64Process2
+    query.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_ushort), ctypes.POINTER(ctypes.c_ushort))
+    query.restype = ctypes.c_int
+    process, native = ctypes.c_ushort(), ctypes.c_ushort()
+    if not query(current(), ctypes.byref(process), ctypes.byref(native)):
+        raise ValueError("cannot confirm Windows process and native machine")
+    return process.value == 0 and native.value == 0x8664  # UNKNOWN process, native AMD64
+
+
 def actual_target() -> str:
     system = platform.system()
     machine = platform.machine().casefold()
-    if system == "Darwin" and machine in {"arm64", "aarch64"}:
-        return TARGET_APPLE_SILICON
-    if system == "Darwin" and machine in {"x86_64", "amd64"}:
-        return TARGET_INTEL_MAC
-    if system == "Windows" and machine in {"amd64", "x86_64"}:
-        return TARGET_WINDOWS_X64
-    raise ValueError(f"unsupported receipt host: {system} {platform.machine()}")
+    if ctypes.sizeof(ctypes.c_void_p) == 8:
+        for target, (name, machines) in _TARGETS.items():
+            if system == name and machine in machines:
+                if (_windows_native_x64() if system == "Windows" else not _mac_translated()):
+                    return target
+    raise ValueError(f"unsupported or translated receipt host: {system} {machine}")
 
 
 def _run_verifier(mode: str) -> dict[str, str]:
@@ -111,11 +156,7 @@ def _read_only_installer_check() -> dict[str, str]:
             "read-only dependency/installer capability check failed:\n"
             + completed.stdout[-4000:]
         )
-    return {
-        "read_only_dependency_check": "passed",
-        "destructive_missing_update_uninstall_matrix": "external_disposable_host_only",
-        "homebrew_reuse_test": "read_only_only",
-    }
+    return dict(_INSTALLER_SCOPE)
 
 
 def _load_or_build_performance(path: Path, commit: str) -> dict[str, Any]:
@@ -161,10 +202,9 @@ def build_platform_receipt(
     associated_performance = destination.with_name(
         f"{target}.performance_receipt.json"
     )
-    associated_performance.write_text(
-        json.dumps(performance_record, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    if destination in (associated_performance, performance_receipt.resolve()):
+        raise ValueError("platform and performance records require separate files")
+    encoded_performance = (json.dumps(performance_record, ensure_ascii=False, indent=2) + "\n").encode()
     record = {
         "receipt_schema": PLATFORM_RECEIPT_SCHEMA,
         "target": target,
@@ -174,6 +214,8 @@ def build_platform_receipt(
             "machine": platform.machine(),
             "release": platform.release(),
             "version": platform.version(),
+            "native_process": True,
+            **machine_identity(),
         },
         "environment": environment,
         "verification": {
@@ -186,12 +228,16 @@ def build_platform_receipt(
         "installer_validation": _read_only_installer_check(),
         "performance_receipt": {
             "file_name": associated_performance.name,
-            "sha256": sha256_file(associated_performance),
+            "sha256": hashlib.sha256(encoded_performance).hexdigest(),
             "receipt_schema": performance_record["receipt_schema"],
             "git_commit": performance_record["git_commit"],
         },
     }
     validate_platform_receipt(record, expected_commit=commit)
+    validate_performance_host(record, performance_record)
+    if clean_commit() != commit:
+        raise ValueError("checkout changed during platform verification")
+    associated_performance.write_bytes(encoded_performance)
     destination.write_text(
         json.dumps(record, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
@@ -204,88 +250,56 @@ def validate_platform_receipt(
     *,
     expected_commit: str,
 ) -> dict[str, Any]:
-    if not isinstance(record, dict):
-        raise ValueError("platform receipt must be an object")
-    expected_keys = {
-        "receipt_schema",
-        "target",
-        "git_commit",
-        "platform",
-        "environment",
-        "verification",
-        "platform_cohort_sha256",
-        "source_sha256s",
-        "platform_io",
-        "filesystems",
-        "installer_validation",
-        "performance_receipt",
+    fields = {
+        "receipt_schema", "target", "git_commit", "platform", "environment",
+        "verification", "platform_cohort_sha256", "source_sha256s", "platform_io",
+        "filesystems", "installer_validation", "performance_receipt",
     }
+    if (not isinstance(record, dict) or set(record) != fields
+            or not isinstance(record["target"], str) or record["target"] not in _TARGETS):
+        raise ValueError("platform receipt identity is invalid")
     sources = load_platform_sources(verify_files=False)
-    target = record.get("target")
-    platform_record = record.get("platform", {})
-    expected_platform = {
-        TARGET_APPLE_SILICON: ("Darwin", {"arm64", "aarch64"}),
-        TARGET_INTEL_MAC: ("Darwin", {"x86_64", "amd64"}),
-        TARGET_WINDOWS_X64: ("Windows", {"amd64", "x86_64"}),
-    }
-    if target not in expected_platform:
-        raise ValueError("platform receipt target is unknown")
-    system, machines = expected_platform[target]
-    verification = record.get("verification", {})
-    performance = record.get("performance_receipt", {})
-    filesystem_record = record.get("filesystems", {})
-    filesystem_cases = {
-        str(item.get("case")): item
-        for item in filesystem_record.get("cases", ())
-        if isinstance(item, dict)
-    }
-    required_filesystems = (
-        ("apfs", "hfs_plus", "exfat")
-        if system == "Darwin"
-        else ("ntfs", "exfat")
-    )
-    verified_filesystems = required_filesystems[:-1]
+    target = record["target"]
+    system, machines = _TARGETS[target]
+    host = record["platform"]
+    verification = record["verification"]
+    full = verification.get("full") if isinstance(verification, dict) else None
+    perf = record["performance_receipt"]
     if (
-        set(record) != expected_keys
-        or record.get("receipt_schema") != PLATFORM_RECEIPT_SCHEMA
-        or record.get("git_commit") != expected_commit
-        or not isinstance(platform_record, dict)
-        or platform_record.get("system") != system
-        or str(platform_record.get("machine", "")).casefold() not in machines
-        or not isinstance(record.get("environment"), dict)
+        record["receipt_schema"] != PLATFORM_RECEIPT_SCHEMA
+        or re.fullmatch("[0-9a-f]{40}", expected_commit) is None
+        or record["git_commit"] != expected_commit
+        or not isinstance(host, dict)
+        or set(host) != {"system", "machine", "release", "version", "native_process", "machine_name", "cpu_model"}
+        or host["system"] != system
+        or not isinstance(host["machine"], str) or host["machine"].casefold() not in machines
+        or host["native_process"] is not True
+        or any(not isinstance(host[k], str) or not host[k].strip()
+               for k in ("release", "version", "machine_name", "cpu_model"))
+        or not isinstance(record["environment"], dict)
         or record["environment"].get("platform_system") != system
-        or record.get("platform_cohort_sha256") != platform_cohort_sha256()
-        or record.get("source_sha256s")
-        != [source.source_sha256 for source in sources]
-        or not isinstance(verification, dict)
-        or set(verification) != {"full"}
-        or any(item.get("status") != "passed" for item in verification.values())
-        or record.get("platform_io", {}).get("accuracy_verdict") != "not_assessed"
-        or record.get("platform_io", {}).get("cohort_sha256")
-        != platform_cohort_sha256()
-        or filesystem_record.get("platform_system") != system
-        or set(filesystem_cases) != set(required_filesystems)
-        or any(
-            filesystem_cases[case].get("status") != "passed"
-            or filesystem_cases[case].get("support_level")
-            != "verified_local"
-            for case in verified_filesystems
-        )
-        or filesystem_cases.get("exfat", {}).get("status") != "unverified"
-        or filesystem_cases.get("exfat", {}).get("support_level")
-        != "best_effort_unverified"
-        or record.get("installer_validation", {}).get(
-            "read_only_dependency_check"
-        )
-        != "passed"
-        or performance.get("git_commit") != expected_commit
-        or not str(performance.get("file_name", "")).endswith(
-            ".performance_receipt.json"
-        )
-        or len(str(performance.get("sha256", ""))) != 64
+        or record["platform_cohort_sha256"] != platform_cohort_sha256()
+        or record["source_sha256s"] != [source.source_sha256 for source in sources]
+        or not isinstance(full, dict) or set(verification) != {"full"}
+        or set(full) != {"mode", "status", "output_sha256"}
+        or full["mode"] != "full" or full["status"] != "passed" or not is_sha256(full["output_sha256"])
+        or record["installer_validation"] != _INSTALLER_SCOPE
+        or not isinstance(perf, dict) or set(perf) != {"git_commit", "file_name", "receipt_schema", "sha256"}
+        or perf["receipt_schema"] != PERFORMANCE_RECEIPT_SCHEMA or perf["git_commit"] != expected_commit
+        or perf["file_name"] != f"{target}.performance_receipt.json" or not is_sha256(perf["sha256"])
     ):
         raise ValueError("platform receipt identity is invalid")
+    validate_platform_io(record["platform_io"], sources)
+    validate_platform_filesystems(record["filesystems"], system)
     return record
+
+
+def validate_performance_host(record: dict[str, Any], performance: dict[str, Any]) -> None:
+    """A clean commit may still have been timed on an entirely different host."""
+    if (performance.get("receipt_schema") != record["performance_receipt"]["receipt_schema"]
+            or performance.get("environment") != record["environment"]
+            or any(performance["hardware"][k] != record["platform"][k] for k in ("machine_name", "cpu_model"))):
+        raise ValueError("platform and performance hosts or environments differ")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

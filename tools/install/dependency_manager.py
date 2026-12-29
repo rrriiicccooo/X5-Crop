@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 from importlib import metadata
+from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,7 @@ from typing import Mapping, Sequence
 
 
 CONTRACT_SCHEMA = "x5crop_dependencies_v2"
-RECEIPT_SCHEMA = "x5crop_user_dependencies_v3"
+RECEIPT_SCHEMA = "x5crop_user_dependencies_v4"
 SUPPORTED_PYTHON_MIN = (3, 12)
 SUPPORTED_PYTHON_MAX_EXCLUSIVE = (3, 15)
 REQUIREMENT_NAME_PATTERN = re.compile(
@@ -144,38 +145,86 @@ def load_dependency_contract(path: Path) -> DependencyContract:
     return DependencyContract(tuple(dependencies))
 
 
-def installed_versions(selected: Mapping[str, str]) -> dict[str, str]:
-    versions: dict[str, str] = {}
-    for canonical_name, distribution in selected.items():
-        try:
-            versions[canonical_name] = metadata.version(distribution)
-        except metadata.PackageNotFoundError:
-            pass
-    return versions
+def _user_site() -> Path:
+    return Path(site.getusersitepackages()).resolve()
 
 
-def fresh_installed_versions(selected: Mapping[str, str]) -> dict[str, str]:
+def _pip_installation(
+    package: metadata.Distribution, module: str
+) -> dict[str, object] | None:
+    """Bind the active import to the pip manifest that would be uninstalled."""
+    root = _user_site()
+    if (
+        not site.ENABLE_USER_SITE
+        or Path(package.locate_file("")).resolve() != root
+        or (package.read_text("INSTALLER") or "").strip() != "pip"
+    ):
+        return None
+    spec = find_spec(module)
+    if spec is None or not spec.origin:
+        return None
+    origin = Path(spec.origin).resolve()
+    if not origin.is_relative_to(root):
+        return None
+    files = package.files or ()
+    relative = origin.relative_to(root).as_posix()
+    records = [
+        f for f in files if f.name == "RECORD" and f.parent.name.endswith(".dist-info")
+    ]
+    if len(records) != 1 or not any(f.as_posix() == relative for f in files):
+        return None
+    record = Path(package.locate_file(records[0])).resolve()
+    if record.parent.parent != root or not record.is_file() or not origin.is_file():
+        return None
+
+    # A reinstall of the same version at the same path is still a new install.
+    def identity(path: Path) -> list[object]:
+        info = path.stat()
+        return [str(path), info.st_ino, info.st_mtime_ns, info.st_size]
+
+    return {"module": identity(origin), "record": identity(record)}
+
+
+def installed_packages(selected: Mapping[str, str]) -> dict[str, dict[str, object]]:
+    """Collect versions even when a distribution has no removable user owner."""
+    if not selected:
+        return {}
+    owners = metadata.packages_distributions()
+    found = {}
+    for name, module in selected.items():
+        packages = tuple(metadata.distributions(name=name))
+        if not packages:
+            continue
+        installation = None
+        package = packages[0]
+        if (
+            len(packages) == 1
+            and package.version
+            and canonical_distribution_name(package.metadata.get("Name") or "") == name
+            and {canonical_distribution_name(n) for n in owners.get(module, ())} == {name}
+        ):
+            installation = _pip_installation(package, module)
+        found[name] = {"version": package.version, "installation": installation}
+    return found
+
+
+def fresh_installed_packages(selected: Mapping[str, str]) -> dict[str, dict[str, object]]:
+    if not selected:
+        return {}
     script = (
-        "from importlib import metadata\n"
         "import json\n"
         "import sys\n"
-        "selected = json.loads(sys.argv[1])\n"
-        "found = {}\n"
-        "for key, name in selected.items():\n"
-        "    try:\n"
-        "        found[key] = metadata.version(name)\n"
-        "    except metadata.PackageNotFoundError:\n"
-        "        pass\n"
-        "print(json.dumps(found))\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "from dependency_manager import installed_packages\n"
+        "print(json.dumps(installed_packages(json.loads(sys.argv[2]))))\n"
     )
     completed = subprocess.run(
-        [sys.executable, "-c", script, json.dumps(selected)],
+        [sys.executable, "-c", script, str(Path(__file__).resolve().parent), json.dumps(selected)],
         check=True,
         capture_output=True,
         text=True,
     )
-    payload = json.loads(completed.stdout)
-    return {str(name): str(version) for name, version in payload.items()}
+    return json.loads(completed.stdout)
 
 
 def installed_dependency_users() -> dict[str, set[str]]:
@@ -536,9 +585,21 @@ def _install_with_pip(
     ).returncode
 
 
+def _same_installation(
+    package: Mapping[str, object], observed: Mapping[str, object]
+) -> bool:
+    return (
+        "preexisting_version" in package
+        and package["preexisting_version"] is None
+        and bool(package.get("installation"))
+        and package.get("installation") == observed.get("installation")
+        and package.get("installed_version") == observed.get("version")
+    )
+
+
 def build_uninstall_plan(
     receipt_packages: Sequence[Mapping[str, object]],
-    current_versions: Mapping[str, str],
+    current_packages: Mapping[str, Mapping[str, object]],
     dependency_users: Mapping[str, set[str]],
 ) -> UninstallPlan:
     introduced: dict[str, Mapping[str, object]] = {}
@@ -547,14 +608,16 @@ def build_uninstall_plan(
         canonical_name = str(package["canonical_name"])
         distribution = str(package["distribution"])
         preexisting = package.get("preexisting_version")
-        installed = str(package["installed_version"])
-        current = current_versions.get(canonical_name)
+        installed = package.get("installed_version")
+        current = current_packages.get(canonical_name)
         if preexisting is not None:
             preserved[distribution] = "already existed before X5 Crop setup"
         elif current is None:
             preserved[distribution] = "already absent"
-        elif current != installed:
+        elif current.get("version") != installed:
             preserved[distribution] = "version changed after X5 Crop setup"
+        elif not _same_installation(package, current):
+            preserved[distribution] = "original user installation cannot be confirmed"
         else:
             introduced[canonical_name] = package
 
@@ -606,9 +669,36 @@ def _load_receipt(path: Path) -> dict[str, object] | None:
     if not path.exists():
         return None
     payload = json.loads(path.read_text(encoding="utf-8"))
-    if payload.get("schema") != RECEIPT_SCHEMA:
+    if not isinstance(payload, dict) or payload.get("schema") != RECEIPT_SCHEMA:
         raise ValueError(f"Unsupported dependency receipt: {path}")
+    packages = payload.get("packages")
+    if not isinstance(packages, list):
+        raise ValueError("Dependency receipt has an invalid packages field")
+    names = set()
+    for package in packages:
+        if not isinstance(package, dict):
+            raise ValueError("Invalid dependency receipt entry")
+        name = _contract_string(package, "distribution", "dependency receipt")
+        canonical = canonical_distribution_name(name)
+        module = _contract_string(package, "module", "dependency receipt")
+        if (
+            not REQUIREMENT_NAME_PATTERN.fullmatch(name)
+            or canonical in names
+            or package.get("canonical_name") != canonical
+            or not module.isidentifier()
+            or (package.get("installation") and payload.get("status") != "verified")
+        ):
+            raise ValueError("Invalid dependency receipt identity")
+        names.add(canonical)
     return payload
+
+
+def _require_original_user_site(receipt: Mapping[str, object]) -> None:
+    if receipt.get("user_site") != str(_user_site()):
+        raise RuntimeError(
+            "The Python user site differs from the original setup. "
+            "Use the original user environment. No dependency was changed."
+        )
 
 
 def _same_executable(left: str, right: str) -> bool:
@@ -688,6 +778,8 @@ def install_dependencies(
             "This Release folder already has a dependency receipt for another "
             "Python interpreter. Run its uninstaller before reinstalling."
         )
+    if previous is not None:
+        _require_original_user_site(previous)
     before_states = inspect_dependency_states(contract)
     before_by_name = {state.name: state for state in before_states}
     actions = {pin.name: "reused" for pin in contract.dependencies}
@@ -725,24 +817,17 @@ def install_dependencies(
             )
 
     previous_packages = {
-        str(item["canonical_name"]): item
-        for item in (previous or {}).get("packages", [])
-        if isinstance(item, dict) and "canonical_name" in item
+        item["canonical_name"]: item for item in (previous or {}).get("packages", [])
     }
     tracked_distributions = {
-        canonical_distribution_name(action.distribution): action.distribution
-        for action in pip_actions
+        name: item["distribution"] for name, item in previous_packages.items()
     }
-    tracked_distributions.update(
-        {
-            name: str(item["distribution"])
-            for name, item in previous_packages.items()
-            if "distribution" in item
-        }
-    )
-    preexisting_versions = (
-        installed_versions(tracked_distributions) if tracked_distributions else {}
-    )
+    modules = {name: item["module"] for name, item in previous_packages.items()}
+    for action in pip_actions:
+        name = canonical_distribution_name(action.distribution)
+        tracked_distributions[name] = action.distribution
+        modules[name] = before_by_name[action.name].module
+    before_packages = installed_packages(modules)
 
     if pip_actions:
         pip_bootstrap_result = _ensure_pip_available()
@@ -765,28 +850,7 @@ def install_dependencies(
 
     final_states = inspect_dependency_states(contract)
     final_by_name = {state.name: state for state in final_states}
-    final_versions = (
-        fresh_installed_versions(tracked_distributions)
-        if tracked_distributions
-        else {}
-    )
-    package_records: list[dict[str, object]] = []
-    for canonical_name, distribution in tracked_distributions.items():
-        previous_package = previous_packages.get(canonical_name)
-        preexisting_version = (
-            previous_package.get("preexisting_version")
-            if previous_package is not None
-            else preexisting_versions.get(canonical_name)
-        )
-        package_records.append(
-            {
-                "distribution": distribution,
-                "canonical_name": canonical_name,
-                "preexisting_version": preexisting_version,
-                "installed_version": final_versions.get(canonical_name),
-            }
-        )
-
+    final_packages = fresh_installed_packages(modules)
     mismatches = [
         f"{pin.name}: expected {pin.module_version}, found "
         f"{final_by_name[pin.name].module_version or 'not importable'}"
@@ -798,12 +862,55 @@ def install_dependencies(
         status = "pip_failed"
     elif mismatches:
         status = "verification_failed"
+    package_records: list[dict[str, object]] = []
+    pins = {pin.module: pin for pin in contract.dependencies}
+    for name, distribution in tracked_distributions.items():
+        previous_package = previous_packages.get(name)
+        before = before_packages.get(name, {})
+        after = final_packages.get(name, {})
+        module = modules[name]
+        pin = pins.get(module)
+        installation = None
+        if pin is not None and status == "verified" and after.get("installation"):
+            state = final_by_name[pin.name]
+            action = actions[pin.name]
+            # Setup may update its own installation. Re-running setup must
+            # never adopt a package the user changed in the meantime.
+            newly_installed = (
+                previous_package is None and not before and action == "pip_installed"
+            )
+            retained = (
+                previous_package is not None
+                and previous_package["module"] == module
+                and _same_installation(previous_package, before)
+                and (action == "pip_updated" or (action == "reused" and before == after))
+            )
+            if (
+                (newly_installed or retained)
+                and state.provider == "pip"
+                and canonical_distribution_name(state.package or "") == name
+                and state.package_version == after["version"]
+                and (action == "reused" or state.package_version == pin.pip_version)
+                and state.module_origin == after["installation"]["module"][0]
+            ):
+                installation = after["installation"]
+        package_records.append({
+            "distribution": distribution,
+            "canonical_name": name,
+            "module": module,
+            "preexisting_version": (
+                previous_package.get("preexisting_version")
+                if previous_package else before.get("version")
+            ),
+            "installed_version": after.get("version"),
+            "installation": installation,
+        })
     receipt: dict[str, object] = {
         "schema": RECEIPT_SCHEMA,
         "status": status,
         "python_executable": sys.executable,
         "python_version": ".".join(map(str, sys.version_info[:3])),
-        "user_site": site.getusersitepackages(),
+        "user_site": str(_user_site()),
         "dependencies": [
             _state_record(pin, final_by_name[pin.name], actions[pin.name])
             for pin in contract.dependencies
@@ -847,18 +954,11 @@ def uninstall_dependencies(receipt_path: Path, *, no_relaunch: bool) -> int:
             "was removed."
         )
 
-    packages = receipt.get("packages", [])
-    if not isinstance(packages, list):
-        raise ValueError("Dependency receipt has an invalid packages field")
-    selected = {
-        str(package["canonical_name"]): str(package["distribution"])
-        for package in packages
-        if isinstance(package, dict)
-        and "canonical_name" in package
-        and "distribution" in package
-    }
+    _require_original_user_site(receipt)
+    packages = receipt["packages"]
+    selected = {item["canonical_name"]: item["module"] for item in packages}
     plan = build_uninstall_plan(
-        packages, installed_versions(selected), installed_dependency_users()
+        packages, installed_packages(selected), installed_dependency_users()
     )
     for distribution, reason in sorted(plan.preserved.items()):
         print(f"Preserved {distribution}: {reason}.")
@@ -870,12 +970,15 @@ def uninstall_dependencies(receipt_path: Path, *, no_relaunch: bool) -> int:
             [sys.executable, "-m", "pip", "uninstall", "-y", *plan.removable],
             check=False,
         )
-        if completed.returncode:
+        removed_names = {canonical_distribution_name(name) for name in plan.removable}
+        if completed.returncode or fresh_installed_packages(
+            {name: selected[name] for name in removed_names}
+        ):
             print(
                 f"Uninstall was incomplete; receipt kept at {receipt_path}.",
                 file=sys.stderr,
             )
-            return completed.returncode
+            return completed.returncode or 1
     else:
         print("No X5 Crop-owned user package is safe to remove.")
 

@@ -3,6 +3,7 @@
 from dataclasses import replace
 from types import SimpleNamespace as NS
 import unittest
+from unittest import mock
 
 from tools.tests.test_direct_composition import photo, rectangle
 from x5crop.domain import EvidenceState, FiniteInterval as Span, ObservationId
@@ -16,6 +17,7 @@ from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.measured_transport import (
     MeasuredTransportPair, _anchored_reserve, _bracketed_edges, _guarded_window, _separated_margin,
     ApertureMargin, _balanced_window, _paired_reserve, _scanner_window, measured_transport_windows,
+    paired_width_windows,
 )
 from x5crop.detection.photo_geometry.measurement_model import BroadMaterialTraceObservation, MaterialBackgroundSide
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, PositionSource
@@ -46,6 +48,79 @@ def frame_for(row, bindings):
                 mandatory_source_footprint=row.mandatory_source_footprint, boundary_use=row.boundary_use)
     return NS(output_footprints=(output,), placements=(placement,), frame_member_indices=(),
               sequence_fit=fit, budget_supported=True)
+
+
+class PairedWidthTests(unittest.TestCase):
+    def strip(self, *, direction=1, changed_anchor=None):
+        from tools.tests.test_aperture_height_margin import example
+        from x5crop.detection.photo_geometry.template_placement import FormatPlacement
+
+        originals = [example(i)[0] for i in (1, 2, 3)]
+        rows = tuple(replace(r, sequence_direction=direction,
+                     envelope=replace(r.envelope, lane_ordinal=i))
+                     for i, r in enumerate(originals[::direction], 1))
+        fit = NS(template=NS(direction=direction, frame_width_px=Span(990., 1010.)),
+                 pitch_fit=NS(frame_width_px=Span(995., 1005.)), frame_width_inference=None,
+                 adjacency_relations=tuple(SeparatorRelation(i, SeparatorRelationKind.NOMINAL,
+                                           Span.exact(0.), 0.) for i in (1, 2)))
+        placement = mock.Mock(spec=FormatPlacement)
+        placement.output_slot_count = len(rows)
+        placement.sequence_fit = fit
+        placement.placement_id = rows[0].envelope.placement_id
+        placement.lane_id = rows[0].lane_id
+        placement.native_support_protections = placement.native_support_connections = ()
+        placement.photo_frame_measurement_scope = None
+        placement.source_scan_geometry = NS(scale_authority=NS(width_axis_px_per_mm=NS(maximum=20.)))
+        anchors, frames = [], []
+        for i, row in enumerate(rows):
+            x = min(p[0] for p in row.mandatory_source_footprint)
+            pair = (anchor(x), anchor(x+1000.))[::direction]
+            if i == 2 and changed_anchor:
+                pair = (changed_anchor(pair[0], anchors[0]), pair[1])
+            anchors.extend(pair)
+            frame = frame_for(row, pair).placements[0].frames[0]
+            frame.lane_ordinal = i+1
+            frames.append(frame)
+        placement.frames = tuple(frames)
+        fit.role_bindings = tuple(anchors)
+        return placement, rows, compose_source(rows)
+
+    def test_both_orders_keep_maximum_width_from_either_end_and_skip_adjacent_peer(self):
+        for direction in (1, -1):
+            owner, rows, plan = self.strip(direction=direction)
+            trial = paired_width_windows(owner, rows, plan)
+            self.assertIs(trial.windows[1], plan.windows[1])
+            for i in (0, 2):
+                w, prev = trial.windows[i], plan.windows[i]
+                proof = w.measured_transport
+                self.assertTrue(proof.covers(w, 0.))
+                self.assertEqual(proof.peer_ordinal, 3-i)
+                self.assertEqual(w.mandatory_source_footprint, prev.mandatory_source_footprint)
+                self.assertEqual(w.expected_dimensions(0., rows[0].fixed_size.raster_target(3800)), w.joint_spans_px)
+                self.assertLess(w.joint_spans_px[0], prev.joint_spans_px[0])
+                self.assertEqual(w.joint_spans_px[1], prev.joint_spans_px[1])
+                left, right = (proof.start_px, proof.end_px)[::direction]
+                a, b = min(x for x, _ in w.required_source_footprint), max(x for x, _ in w.required_source_footprint)
+                self.assertAlmostEqual((a+b)/2, proof.original_span_px.center)
+                self.assertLessEqual(a, right.minimum-1010.-proof.guard_px)
+                self.assertGreaterEqual(b, left.maximum+1010.+proof.guard_px)
+                self.assertFalse(replace(proof, peer_ordinal=2).covers(w, 0.))
+                self.assertFalse(replace(proof, anchor_ids=proof.anchor_ids[:2]*2).covers(w, 0.))
+                self.assertFalse(replace(proof, maximum_width_px=1050.).covers(w, 0.))
+                self.assertFalse(proof.covers(replace(w, guard=WindowGuard(cross=Span(100., 600.))), 0.))
+            self.assertIs(paired_width_windows(owner, rows, trial), trial)
+
+    def test_shared_observation_incomplete_adjacency_or_inconsistent_width_cannot_confirm(self):
+        for rewrite in (
+            lambda b, a: replace(b, evidence_group_id=a.evidence_group_id),
+            lambda b, _: replace(b, use=SequenceBindingUse.LOCAL_REFINEMENT),
+            lambda b, _: anchor(b.canonical_position_px+8.),
+        ):
+            owner, rows, plan = self.strip(changed_anchor=rewrite)
+            self.assertIs(paired_width_windows(owner, rows, plan), plan)
+        owner, rows, plan = self.strip()
+        owner.sequence_fit.adjacency_relations = owner.sequence_fit.adjacency_relations[:1]
+        self.assertIs(paired_width_windows(owner, rows, plan), plan)
 
 
 class MeasuredTransportTest(unittest.TestCase):

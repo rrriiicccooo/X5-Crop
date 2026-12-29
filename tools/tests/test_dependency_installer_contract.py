@@ -1,19 +1,23 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
+from tools.install import dependency_manager as manager
 from tools.install.dependency_manager import (
     RECEIPT_SCHEMA,
     DependencyState,
     pip_package_for_record,
     build_uninstall_plan,
     check_dependencies,
-    fresh_installed_versions,
+    fresh_installed_packages,
     install_dependencies,
     load_dependency_contract,
+    uninstall_dependencies,
 )
 
 
@@ -23,7 +27,7 @@ CONTRACT_PATH = ROOT / "tools/install/dependencies.toml"
 
 class DependencyInstallerContractTest(unittest.TestCase):
     def test_installer_receipt_revision_is_current_only(self) -> None:
-        self.assertEqual(RECEIPT_SCHEMA, "x5crop_user_dependencies_v3")
+        self.assertEqual(RECEIPT_SCHEMA, "x5crop_user_dependencies_v4")
 
     @staticmethod
     def _states(
@@ -94,8 +98,8 @@ class DependencyInstallerContractTest(unittest.TestCase):
         self.assertNotIn("Linux", text)
 
     def test_fresh_version_lookup_uses_a_new_interpreter(self) -> None:
-        versions = fresh_installed_versions({"pip": "pip"})
-        self.assertIn("pip", versions)
+        packages = fresh_installed_packages({"pip": "pip"})
+        self.assertTrue(packages["pip"]["version"])
 
     def test_installer_avoids_source_builds_and_persistent_wheel_cache(self) -> None:
         source = (ROOT / "tools/install/dependency_manager.py").read_text(
@@ -155,12 +159,12 @@ class DependencyInstallerContractTest(unittest.TestCase):
                     side_effect=(before, after),
                 ),
                 mock.patch(
-                    "tools.install.dependency_manager.installed_versions",
+                    "tools.install.dependency_manager.installed_packages",
                     return_value={},
                 ),
                 mock.patch(
-                    "tools.install.dependency_manager.fresh_installed_versions",
-                    return_value={"opencv-python-headless": "5.0.0.93"},
+                    "tools.install.dependency_manager.fresh_installed_packages",
+                    return_value={"opencv-python-headless": {"version": "5.0.0.93"}},
                 ),
                 mock.patch(
                     "tools.install.dependency_manager._ensure_pip_available",
@@ -329,14 +333,15 @@ class DependencyInstallerContractTest(unittest.TestCase):
                 "canonical_name": "pillow",
                 "preexisting_version": None,
                 "installed_version": "12.3.0",
+                "installation": {"origin": "PIL"},
             },
         )
         plan = build_uninstall_plan(
             receipt,
             {
-                "numpy": "2.5.2",
-                "imagecodecs": "2027.1.1",
-                "pillow": "12.3.0",
+                "numpy": {"version": "2.5.2"},
+                "imagecodecs": {"version": "2027.1.1"},
+                "pillow": {"version": "12.3.0", "installation": {"origin": "PIL"}},
             },
             {},
         )
@@ -353,6 +358,7 @@ class DependencyInstallerContractTest(unittest.TestCase):
                 "canonical_name": canonical,
                 "preexisting_version": None,
                 "installed_version": version,
+                "installation": {"origin": canonical},
             }
             for distribution, canonical, version in (
                 ("numpy", "numpy", "2.5.2"),
@@ -362,11 +368,8 @@ class DependencyInstallerContractTest(unittest.TestCase):
         )
         plan = build_uninstall_plan(
             receipt,
-            {
-                "numpy": "2.5.2",
-                "scipy": "1.18.0",
-                "imagecodecs": "2026.8.16",
-            },
+            {p["canonical_name"]: {"version": p["installed_version"],
+                                   "installation": p["installation"]} for p in receipt},
             {
                 "scipy": {"another-photo-app"},
                 "numpy": {"scipy", "imagecodecs"},
@@ -375,6 +378,185 @@ class DependencyInstallerContractTest(unittest.TestCase):
         self.assertEqual(plan.removable, ("imagecodecs",))
         self.assertIn("scipy", plan.preserved)
         self.assertIn("numpy", plan.preserved)
+
+
+class UserInstallIdentityTest(unittest.TestCase):
+    """Exercise the receipt and real metadata lookup without running pip."""
+    name = "x5crop-fixture"
+    module = "x5crop_fixture"
+
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.user_site = self.root / "user"
+        self.user_site.mkdir()
+        self.origin = self.user_site / f"{self.module}.py"
+        self.info = self.user_site / f"{self.module}-1.dist-info"
+        self.receipt = self.root / "receipt.json"
+        self.version = None
+        self.enterContext(mock.patch.object(sys, "path", [str(self.user_site), *sys.path]))
+        self.enterContext(mock.patch.object(manager.site, "ENABLE_USER_SITE", True))
+        self.site = self.enterContext(mock.patch.object(
+            manager.site, "getusersitepackages", return_value=str(self.user_site)
+        ))
+        distributions = manager.metadata.distributions
+        self.paths = [str(self.user_site)]
+        self.enterContext(mock.patch.object(
+            manager.metadata, "distributions",
+            side_effect=lambda **kw: distributions(path=self.paths, **kw),
+        ))
+        self.enterContext(mock.patch.object(
+            manager, "fresh_installed_packages", side_effect=manager.installed_packages
+        ))
+        self.enterContext(mock.patch.object(
+            manager, "inspect_dependency_states", side_effect=self._states
+        ))
+        for fn in ("_ensure_pip_available", "_preflight_pip"):
+            self.enterContext(mock.patch.object(manager, fn, return_value=0))
+        self.pip_result = 0
+        self.install = self.enterContext(mock.patch.object(
+            manager, "_install_with_pip", side_effect=self._write_install
+        ))
+        self.command = self.enterContext(mock.patch.object(
+            manager.subprocess, "run", return_value=mock.Mock(returncode=0)
+        ))
+
+    def _states(self, contract):
+        pin, = contract.dependencies
+        available = self.version is not None
+        return (DependencyState(
+            pin.name, pin.module, available, self.version,
+            str(self.origin) if available else None,
+            "pip" if available else "missing", self.name if available else None,
+            self.version,
+        ),)
+
+    def _write_install(self, actions, **kwargs):
+        self._write_files(actions[0].version)
+        return self.pip_result
+
+    def _write_files(self, version):
+        self.version = version
+        self.info.mkdir(exist_ok=True)
+        self.origin.write_text(f"__version__ = '{version}'\n")
+        (self.info / "METADATA").write_text(f"Name: {self.name}\nVersion: {version}\n")
+        (self.info / "INSTALLER").write_text("pip\n")
+        (self.info / "top_level.txt").write_text(f"{self.module}\n")
+        (self.info / "RECORD").write_text(f"{self.origin.name},,\n{self.info.name}/RECORD,,\n")
+
+    def _setup(self, version="1"):
+        pin = manager.DependencyPin(self.name, self.module, version, self.name, version, None)
+        with mock.patch.object(
+            manager, "load_dependency_contract", return_value=manager.DependencyContract((pin,))
+        ):
+            return install_dependencies(CONTRACT_PATH, self.receipt, break_system_packages=False)
+
+    def _preserved(self):
+        self.assertEqual(uninstall_dependencies(self.receipt, no_relaunch=True), 0)
+        self.command.assert_not_called()
+
+    def test_own_package_can_be_reused_updated_and_removed(self):
+        self.assertEqual(self._setup(), 0)
+        self.assertEqual(self._setup(), 0)
+        self.assertEqual(self._setup("2"), 0)
+        self.assertEqual(self.install.call_count, 2)
+
+        def remove(*args, **kwargs):
+            self.paths.clear()
+            return mock.Mock(returncode=0)
+
+        self.command.side_effect = remove
+        self.assertEqual(uninstall_dependencies(self.receipt, no_relaunch=True), 0)
+        self.assertFalse(self.receipt.exists())
+        self.command.assert_called_once_with(
+            [sys.executable, "-m", "pip", "uninstall", "-y", self.name], check=False
+        )
+
+    def test_successful_pip_that_skips_removal_keeps_receipt(self):
+        self.assertEqual(self._setup(), 0)
+        original = self.receipt.read_bytes()
+        self.assertEqual(uninstall_dependencies(self.receipt, no_relaunch=True), 1)
+        self.command.assert_called_once()
+        self.assertEqual(self.receipt.read_bytes(), original)
+
+    def test_changed_user_site_stops_both_operations_and_keeps_receipt(self):
+        self.assertEqual(self._setup(), 0)
+        original = self.receipt.read_bytes()
+        self.site.return_value = str(self.root / "another-user")
+        with self.assertRaisesRegex(RuntimeError, "user site"):
+            self._setup("2")
+        with self.assertRaisesRegex(RuntimeError, "user site"):
+            uninstall_dependencies(self.receipt, no_relaunch=True)
+        self.assertEqual(self.receipt.read_bytes(), original)
+        self.install.assert_called_once()
+        self.command.assert_not_called()
+
+    def test_user_package_updated_by_setup_is_not_owned(self):
+        self._write_files("1")
+        self.assertEqual(self._setup("2"), 0)
+        self.assertEqual(self._setup("2"), 0)
+        self._preserved()
+
+    def test_external_upgrade_cannot_be_reclaimed_by_setup(self):
+        self.assertEqual(self._setup(), 0)
+        self._write_files("2")
+        self.assertEqual(self._setup("3"), 0)
+        self._preserved()
+
+    def test_same_version_replacement_cannot_be_reclaimed_by_reuse(self):
+        self.assertEqual(self._setup(), 0)
+        self.origin.write_text("# externally replaced\n")
+        self.assertEqual(self._setup(), 0)
+        self._preserved()
+
+    def test_same_version_in_another_root_is_preserved(self):
+        self.assertEqual(self._setup(), 0)
+        other = self.root / "external"
+        self.user_site.rename(other)
+        self.paths[:] = [str(other)]
+        self._preserved()
+
+    def test_installer_change_after_setup_is_preserved(self):
+        self.assertEqual(self._setup(), 0)
+        (self.info / "INSTALLER").write_text("brew\n")
+        self._preserved()
+
+    def test_competing_distribution_in_another_site_is_preserved(self):
+        self.assertEqual(self._setup(), 0)
+        other = self.root / "global"
+        info = other / self.info.name
+        info.mkdir(parents=True)
+        (info / "METADATA").write_text(f"Name: {self.name}\nVersion: 1\n")
+        self.paths.append(str(other))
+        self._preserved()
+
+    def test_legacy_receipt_cannot_claim_current_distribution(self):
+        self.assertEqual(self._setup(), 0)
+        receipt = json.loads(self.receipt.read_text(encoding="utf-8"))
+        receipt["schema"] = "x5crop_user_dependencies_v3"
+        self.receipt.write_text(json.dumps(receipt), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Unsupported dependency receipt"):
+            uninstall_dependencies(self.receipt, no_relaunch=True)
+        self.command.assert_not_called()
+        self.assertTrue(self.receipt.exists())
+
+    def test_failed_install_cannot_be_claimed_by_subsequent_reuse(self):
+        self.pip_result = 1
+        self.assertEqual(self._setup(), 1)
+        self.assertEqual(self._setup(), 0)
+        self._preserved()
+
+    def test_incomplete_or_duplicate_receipt_cannot_authorize_removal(self):
+        self.assertEqual(self._setup(), 0)
+        receipt = json.loads(self.receipt.read_text(encoding="utf-8"))
+        package, = receipt["packages"]
+        receipt["packages"].append(package)
+        self.receipt.write_text(json.dumps(receipt), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "receipt identity"):
+            uninstall_dependencies(self.receipt, no_relaunch=True)
+        receipt["packages"].pop()
+        package.pop("installation")
+        self.receipt.write_text(json.dumps(receipt), encoding="utf-8")
+        self._preserved()
 
 
 if __name__ == "__main__":
