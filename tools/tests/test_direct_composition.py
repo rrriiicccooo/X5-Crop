@@ -41,8 +41,8 @@ class DirectCompositionTest(unittest.TestCase):
         self.assertEqual(_companion_reserve(frame, -1, 100.), (False, 218.))
         template = ns(direction=1, frame_width_px=FiniteInterval(95., 99.))
         owner = ns(frame_member_indices=(), placements=(ns(frames=(frame,), sequence_fit=ns(template=template)),))
-        row = photo(1, 20., 100., 50.)
-        row = replace(row, envelope=replace(row.envelope, canonical_source_footprint=rectangle(17., 50., 106., 53.)))
+        row = sampling_footprint(Box(0, 0, 400, 200), WorkspaceExtent(400, 200),
+            requested=rectangle(17., 50., 106., 53.), mandatory=rectangle(20., 50., 100., 50.))
         original = compose_source((row,))
         updated = reserve_inferred_sides(owner, original).windows[0]
         self.assertEqual(updated.required_source_footprint, original.windows[0].required_source_footprint)
