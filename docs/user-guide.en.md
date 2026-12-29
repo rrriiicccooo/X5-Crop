@@ -879,6 +879,8 @@ When a uniform bright background surrounds the scan, X5 Crop checks both film ed
 start, middle and end of each photo. It then checks each column before trimming the background.
 If your count includes a blank first frame, X5 Crop can still check the interior photos individually.
 It keeps the original protection for the blank frame, the photo next to it and the last photo.
+Even when it trims the top or bottom of one photo, X5 Crop uses the original height to check
+both ends of every photo so tilted corners stay inside the crop.
 
 The scanner background can change color along a strip. X5 Crop checks the film edges at both ends
 and at the gaps between photos, then checks the background column by column. When the measurements

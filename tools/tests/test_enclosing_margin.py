@@ -3,6 +3,7 @@
 from dataclasses import replace
 from types import SimpleNamespace as Row
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -69,6 +70,26 @@ def deliver(common, read):
 
 
 class EnclosingMarginTest(unittest.TestCase):
+    def test_a_scanner_read_cannot_displace_the_ordinary_width_proof_on_any_photo(self):
+        common, image = film()
+        original = common.composition
+        first, other = original.windows
+        guard = first.guard.include(length=Span(40., 146.))
+        measured = Row(covers=lambda w, c: c == 0.)
+        revised = replace(other, measured_transport=measured)
+        baseline = original.from_windows(0., (replace(first, guard=guard), revised))
+        for absent in (False, True):
+            if absent:
+                image[50, 0] = 0
+            read = measure(common, image)
+            with patch("x5crop.detection.photo_geometry.direct_composition.measured_aperture_windows",
+                       return_value=baseline) as check:
+                result = deliver(common, read)
+            check.assert_called_once_with(common, common.output_footprints, original)
+            self.assertEqual(result.windows[0].guard, guard)
+            self.assertEqual(result.windows[0].joint_spans_px, (106., 174. if absent else 170.))
+            self.assertIs(result.windows[1], revised)
+
     def test_orientation_member_budgets_and_exact_replay(self):
         for vertical in (False, True):
             common, image = film(vertical)

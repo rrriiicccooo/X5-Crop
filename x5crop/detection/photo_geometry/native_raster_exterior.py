@@ -529,6 +529,13 @@ def compose_raster_material(original, rows, read, scale, *, phase=None, common=N
     plan = raster_exterior_plan(original, rows, scale, phase=phase, common=common, native=native)
     if plan is None or plan != read.plan:
         raise ValueError("scanner exterior does not describe all original members and probes")
+    if common is not None:
+        from .direct_composition import measured_aperture_windows
+
+        # The exterior pass owns only the short axis. Rebuild the ordinary
+        # aperture obligations on the full original height, even when no
+        # requested column proves removable or a different slot is trimmed.
+        original = measured_aperture_windows(common, rows, original)
     if isinstance(plan, RegisteredMarginPlan):
         return registered_windows(original, rows, plan, read.profiles_hex)
     if isinstance(plan, EnclosingMarginPlan):

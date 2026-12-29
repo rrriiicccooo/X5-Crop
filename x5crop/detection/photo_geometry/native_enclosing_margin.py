@@ -218,6 +218,8 @@ def enclosing_trims(original, plan, encoded):
         if any(row[first:last+1].max() > d for row, d in zip(contacts, plan.depths, strict=True)):
             raise ValueError("continuous material band lost its original contact")
         w = original.windows[p.ordinal-1]
+        if w.measured_transport is not None or w.aperture_height is not None:
+            continue
         k = int(plan.width_axis == BoundaryAxis.X)
         normal = _span(w.required_source_footprint, k)
         trace = _span(w.required_source_footprint, 1-k)
