@@ -6,7 +6,7 @@ from itertools import groupby
 
 from ...domain import Box, EvidenceState, FiniteInterval, WorkspaceExtent
 from ...geometry.convex import ConvexPolygon, clip_convex_polygon_to_bounds
-from .aperture_height_margin import ApertureHeightMargin, measured_height_windows
+from .aperture_height_margin import ApertureHeightMargin, measured_height_windows, reserve_phase_runout
 from .inferred_contact import registered_contacts
 from .measured_transport import (
     AnchoredWidthReserve, ApertureMargin, MeasuredTransportPair, PairedWidthMargin, SeparatedMargin,
@@ -63,13 +63,31 @@ def _dimensions(size, width, height, target, prior, axis, requirement):
         raise ValueError("shared strip height lost the original overrun")
     # An already narrow long side is never filled out after a cross-axis correction.
     prior_width = size.composition_dimensions(width, prior.width, target)[0]
-    # The carrier establishes an outer limit, not the photo centre. Reduce
-    # both margins by the same amount, up to the first protected corner.
+    # First compute the reduction that needs no position evidence.
     cross = tuple(p[int(axis == BoundaryAxis.X)] for p in requirement)
     trim = min(min(cross) - prior.minimum, prior.maximum - max(cross))
     if trim < 0:
         raise ValueError("strip measurement escaped the original cross interval")
     return min(dimensions[0], prior_width), max(dimensions[1], prior.width - 2 * trim)
+
+
+def _strip_balance(members, axis, prior, protection, height, target):
+    """Use only background already cleared across the whole original strip window.
+
+    The carrier limits free space. Only unanimous member locations
+    may prefer a side. Never pass the nearest predicted centre or move the
+    opposite window edge.
+    """
+    low, high = prior.center-height/2, prior.center+height/2
+    left, right = min(p[axis] for p in protection)-low, high-max(p[axis] for p in protection)
+    if not members or height-target < 1 or max(left, right) < 1:
+        return 0
+    for m in members:
+        for corners in (m.envelope.canonical_source_footprint, m.envelope.feasible_source_footprint):
+            positions = [p[axis] for p in corners]
+            delta = min(positions)+max(positions)-2*prior.center
+            left, right = min(left, delta), min(right, -delta)
+    return math.floor(max(0., min(left, height-target))) - math.floor(max(0., min(right, height-target)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +117,25 @@ class DirectPhotoWindow:
     prior_strip_normal_px: FiniteInterval | None = None
     paired_rail_trim_px: tuple[int, int] | None = None
     aperture_height: ApertureHeightMargin | None = None
+    strip_balance_px: int = 0
+
+    def __post_init__(self):
+        if type(self.strip_balance_px) is not int or self.strip_balance_px and (
+                self.prior_strip_normal_px is None or self.field_source_footprint or self.veto_position_basis
+                or self.raster_source_footprint or self.guard.cross or self.saturation_facts or self.aperture_height
+                or self.terminal_pair or self.requested_source_footprint != self.required_source_footprint):
+            raise ValueError("strip balance requires the original registered two-sided measurement")
+
+    def reserve_length(self, low, high):
+        """Lock existing longitudinal slack only. Never move the window or clip a prior obligation."""
+        axis = int(self.width_axis == BoundaryAxis.Y)
+        prior = [point[axis] for point in self.mandatory_source_footprint]
+        available = [point[axis] for point in self.required_source_footprint]
+        a, b = min(prior), max(prior)
+        start, end = min(a, max(min(available), low)), max(b, min(max(available), high))
+        if start == a and end == b:
+            return self
+        return replace(self, guard=self.guard.include(length=FiniteInterval(start, end)))
 
     def registered_strip_dimensions(self, target):
         """Reconstruct an independent rail correction from its original scanner envelope."""
@@ -174,6 +211,15 @@ class DirectPhotoWindow:
                              basis=self.veto_position_basis)
         dimensions = _dimensions(self.fixed_size, max(cycle, w), h, target, self.prior_strip_normal_px,
                                  self.width_axis, requirement)
+        if self.strip_balance_px:
+            prior = self.prior_strip_normal_px
+            cross = [p[int(self.width_axis == BoundaryAxis.X)] for p in self.required_source_footprint]
+            height = dimensions[1]-abs(self.strip_balance_px)
+            if (height < target[1] or min(cross) <= prior.minimum or max(cross) >= prior.maximum
+                    or not math.isclose(min(cross)+max(cross), 2*prior.center+self.strip_balance_px,
+                                        rel_tol=0., abs_tol=1.e-8)):
+                raise ValueError("strip balance changed the protected side or the original raster allowance")
+            dimensions = dimensions[0], height
         if self.aperture_height is not None:
             proof = self.aperture_height
             if (cycle or not proof.covers(self)
@@ -291,10 +337,15 @@ def _window(row, basis, dimensions, long_center, guard, prior=None):
             row.envelope.canonical_source_footprint, basis, row.width_axis,
             balance_width=row.balanced_review_width,
         )
+    balance = 0
     if prior is not None:
         k = int(row.width_axis == BoundaryAxis.Y)
         x, y = preferred or tuple((min(v) + max(v)) / 2 for v in zip(*basis, strict=True))
-        preferred = (x, prior.center) if not k else (prior.center, y)
+        if common and not row.enclosing_veto_indices and guard.cross is None:
+            balance = _strip_balance(members, 1-k, prior, basis, dimensions[1], raster_target(row)[1])
+            dimensions = dimensions[0], dimensions[1]-abs(balance)
+        center = prior.center + balance/2
+        preferred = (x, center) if not k else (center, y)
     requested = fixed_output_rectangle(row.fixed_size, row.width_axis, basis, source,
                                        preferred_center=preferred, joint_size=dimensions)
     mandatory = row.mandatory_source_footprint
@@ -306,7 +357,7 @@ def _window(row, basis, dimensions, long_center, guard, prior=None):
     return DirectPhotoWindow(row.geometry_id, row.lane_id, row.lane_ordinal, row.width_axis,
         row.sequence_direction, row.fixed_size, dimensions, source, authority, mandatory, guard, requested,
         required, saturation, coverage, budgets, basis if common and row.enclosing_veto_indices else None,
-        prior_strip_normal_px=prior)
+        prior_strip_normal_px=prior, strip_balance_px=balance)
 
 
 def _contain_contour_centers(centers, rows, widths, prior_lengths):
@@ -367,6 +418,7 @@ def compose_source(rows, cycle=0., *, guards=None, prior_lengths=(), prior_norma
 
 def compose_phase(proof, evidence):
     """Carry the exact same terminal and superseded stripe obligations into placement."""
+    from .native_aperture_compartments import NativeApertureCompartmentEvidence
     from .native_stripe_width import stripe_guard_intervals
     from .template_bracketed_output import TransverseScanProtection
     from .template_phase_output import DividerOrdinalMeasurement
@@ -400,7 +452,13 @@ def compose_phase(proof, evidence):
     if guarded is not None:
         coverage = guarded.coverage
         prior_lengths = tuple(p.prior_normal_interval_px for p in coverage.photos[::coverage.direction])
-    return compose_source(rows, guards=guards, prior_lengths=prior_lengths)
+    plan = compose_source(rows, guards=guards, prior_lengths=prior_lengths)
+    if (guarded is None and isinstance(evidence, NativeApertureCompartmentEvidence)
+            and (evidence.width_evidence is not None or evidence.raster_measurement is not None)
+            and all(m.raster_axis_long_start_px is None for r in rows for m in r.members)
+            and plan is not None and plan.supported):
+        return reserve_phase_runout(proof, plan)
+    return plan
 
 
 def _companion_reserve(frame, direction, maximum_width):
@@ -422,7 +480,7 @@ def _companion_reserve(frame, direction, maximum_width):
     return None
 
 
-def reserve_inferred_sides(owner, plan, *, measured=None):
+def reserve_inferred_sides(owner, plan, *, measured=None, contacts=None):
     """Protect existing reserve before spending optional space on a common output.
 
     An inferred edge and its observed parent share one line. The fitted pitch
@@ -466,6 +524,11 @@ def reserve_inferred_sides(owner, plan, *, measured=None):
             if windows[i].measured_transport and guard.covered(windows[i].required_source_footprint, w.width_axis):
                 continue
             windows[i] = replace(w, guard=guard)
+    if plan.inferred_cycle_px and contacts is not None:
+        from .measured_transport import reserve_inferred_contacts
+
+        for i, w in enumerate(windows):
+            windows[i] = reserve_inferred_contacts(owner, i, w, contacts)
     return plan.from_windows(plan.inferred_cycle_px, tuple(windows))
 
 

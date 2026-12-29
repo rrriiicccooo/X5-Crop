@@ -161,4 +161,15 @@ def partition_delivery(selection, remaining):
         return original
     windows = list(original.windows)
     windows[i] = trial
+    # The width read always measures the first two complete source
+    # compartments. Keep their own signed faces, never the other photo's
+    # centre or width. The terminal compartment is a separate obligation.
+    faces = scenes.width_read.faces
+    for j, (start, end) in enumerate(zip(faces[::2], faces[1::2], strict=True)):
+        index = j if direction == 1 else n-1-j
+        prior = windows[index]
+        if (prior.lane_ordinal == index+1 and prior.sequence_direction == direction
+                and not prior.saturation_facts and prior.measured_transport is None
+                and prior.required_source_footprint == prior.requested_source_footprint):
+            windows[index] = prior.reserve_length(start.position_px.minimum-gap, end.position_px.maximum+gap)
     return original.from_windows(0., tuple(windows))

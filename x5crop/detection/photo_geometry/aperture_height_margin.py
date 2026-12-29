@@ -233,13 +233,13 @@ def _reduce(row, w, proof):
     return trial if trial.supported else w
 
 
-def _unobserved_reserve(binding, length, gap):
-    """A distant measured interval is a veto on spending margin, never a local edge."""
+def _unobserved_reserve(binding, length, gap, *, partial=False):
+    """A measured interval can veto a reduction without supplying a new local edge."""
     traces = binding.trace_coordinates_px
     angles = binding.full_direction_interval_degrees
     if (binding.evidence != CrossEvidence.DIRECT or not binding.has_aperture_role_authority
             or not traces or angles is None or binding.native_continuity_constraint or binding.coarse_native_constraint
-            or not (max(traces) < length.minimum or min(traces) > length.maximum)):
+            or not (partial or max(traces) < length.minimum or min(traces) > length.maximum)):
         return None
     slopes = tuple(math.tan(math.radians(v)) for v in (angles.minimum, angles.maximum))
     low = binding.role == BoundaryRole.TOP
@@ -256,9 +256,32 @@ def _reserve_extrapolated_sides(owner, plan):
             or fit.line_projection_basis != CrossLineProjectionBasis.COMPLETE_PHYSICAL_DIRECTION
             or owner.native_support_protections or owner.native_support_connections):
         return plan
-    axis = int(owner.width_axis == BoundaryAxis.Y)
-    source = owner.source_scan_geometry
-    gap = SPEC.transition_gap_px(source.scale_authority.height_axis_px_per_mm.maximum)
+    scale = owner.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum
+    return _reserve_runout(plan, fit.direct_bindings, scale)
+
+
+def reserve_phase_runout(proof, plan):
+    """Partial traces cannot certify either extrapolation or the gaps between stations."""
+    bindings = []
+    scale = 0.
+    for member in proof.members:
+        if member.physical_refutation is not None:
+            continue
+        p = member.placement
+        fit = p.cross_fit
+        if (fit.boundary_use == OutputBoundaryUse.APERTURE_PAIR
+                and fit.line_projection_basis == CrossLineProjectionBasis.COMPLETE_PHYSICAL_DIRECTION):
+            scale = max(scale, p.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum)
+            bindings.extend(b for b in fit.direct_bindings
+                            if not b.source_spanning_continuous and b.physical_line_region is None)
+    if not bindings:
+        return plan
+    return _reserve_runout(plan, bindings, scale, partial=True)
+
+
+def _reserve_runout(plan, bindings, scale, *, partial=False):
+    axis = int(plan.windows[0].width_axis == BoundaryAxis.Y)
+    gap = SPEC.transition_gap_px(scale)
     windows = list(plan.windows)
     for i, w in enumerate(plan.windows):
         if (w.saturation_facts or w.guard.cross or w.measured_transport
@@ -271,8 +294,8 @@ def _reserve_extrapolated_sides(owner, plan):
         if original == available:
             continue
         low, high = original.minimum, original.maximum
-        for binding in fit.direct_bindings:
-            limit = _unobserved_reserve(binding, length, gap)
+        for binding in bindings:
+            limit = _unobserved_reserve(binding, length, gap, partial=partial)
             if limit is None:
                 continue
             # Uncertainty beyond the available reserve locks this whole side.

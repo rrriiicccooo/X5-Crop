@@ -7,7 +7,7 @@ import unittest
 from tools.tests.affine_tiff_support import sampling_footprint
 from x5crop.domain import Box, FiniteInterval, WorkspaceExtent
 from x5crop.detection.photo_geometry.direct_composition import (
-    WindowGuard, _companion_reserve, compose_source, inferred_cycle, reserve_inferred_sides,
+    WindowGuard, _companion_reserve, _strip_balance, compose_source, inferred_cycle, reserve_inferred_sides,
 )
 from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.detection.photo_geometry.output_model import fixed_output_rectangle
@@ -67,6 +67,25 @@ class DirectCompositionTest(unittest.TestCase):
         self.assertTrue(after.supported)
         with self.assertRaisesRegex(ValueError, "escaped"):
             compose_source((updated,), prior_normals=(FiniteInterval(52., 107.),))
+
+    def test_strip_excess_requires_unanimous_centres_and_stops_at_each_limit(self):
+        for axis in (0, 1):
+            def corners(a, b):
+                return tuple(p[::2*axis-1] for p in rectangle(20., a, 60., b-a))
+            def observed(a, b, d=0.):
+                return SimpleNamespace(envelope=SimpleNamespace(canonical_source_footprint=corners(a, b),
+                    feasible_source_footprint=corners(a-1, b+1+d)))
+            def balance(members, a=22., b=130., target=105.):
+                return _strip_balance(members, axis, FiniteInterval(20., 140.), corners(a, b), 116., target)
+            left = observed(24., 126.)
+            right = observed(36., 129.)
+            self.assertEqual(balance((left,)), -8)
+            self.assertEqual(balance((left, observed(28., 129.))), -3)
+            self.assertEqual(balance((left,), target=114.5), -1)
+            self.assertEqual(balance((left, right)), 0)
+            self.assertEqual(balance((left, observed(26., 130., 6.))), 0)
+            self.assertEqual(balance((right,), 31., 138.), 5)
+            self.assertEqual(balance((right,)), 0)
 
     def test_exact_span_reuses_both_endpoints_without_moving_a_slack_axis(self):
         size = SourceFixedOutputSize("strip", 100., 50.)

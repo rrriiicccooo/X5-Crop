@@ -233,7 +233,8 @@ def _padding_plan(phase, composition, rows, scale, common):
                 or w.source_extent != extent or w.width_axis != head.width_axis or w.fixed_size != head.fixed_size
                 or w.sampling_authority_box != authority or w.mandatory_source_footprint != row.mandatory_source_footprint
                 or w.required_source_footprint != w.requested_source_footprint or w.saturation_facts
-                or w.guard.cross is not None or w.veto_position_basis is not None or w.terminal_pair is not None
+                or (phase is None and w.guard.cross is not None)
+                or w.veto_position_basis is not None or w.terminal_pair is not None
                 or w.raster_source_footprint is not None or w.field_source_footprint is not None
                 or (w.measured_transport is not None and common is None) or not row.members or row.enclosing_veto_indices
                 or any(m.envelope.boundary_use != OutputBoundaryUse.APERTURE_PAIR
@@ -245,10 +246,8 @@ def _padding_plan(phase, composition, rows, scale, common):
         if abs(shift) <= 2*gap or high is not None and high != (shift > 0):
             return None
         high = shift > 0
-        left, right = _range(w.mandatory_source_footprint, 1-k)
-        if phase is not None:
-            span = phase.native_witness_ranges[i-1]
-            left, right = min(left, span.minimum), max(right, span.maximum)
+        witnesses = phase.native_witness_ranges[i-1] if phase is not None else None
+        left, right = _padding_limits(w, k, witnesses)
         room = hi-right if high else left-lo
         start = height-.5-hi if high else lo+.5
         optional |= w.measured_transport is None and min(room, depth-start-gap, hi-lo-w.fixed_size.frame_height_px) >= 1
@@ -470,12 +469,19 @@ def _trim_depths(composition, read):
         yield i, limit
 
 
+def _padding_limits(w, k, witnesses):
+    low, high = _range(w.mandatory_source_footprint, 1-k)
+    for span in (witnesses, w.guard.cross):
+        if span is not None:
+            low, high = min(low, span.minimum), max(high, span.maximum)
+    return low, high
+
+
 def _remove_padding(w, row, plan, limit, witnesses, padding_high):
     """Leave every original obligation and the opposite window edge intact."""
     k = int(plan.width_axis == BoundaryAxis.Y)
     low, high = _range(w.required_source_footprint, 1-k)
-    a, b = _range(w.mandatory_source_footprint, 1-k)
-    a, b = min(a, witnesses.minimum), max(b, witnesses.maximum)
+    a, b = _padding_limits(w, k, witnesses)
     if padding_high:
         slack = min(high-b, high-(plan.height-.5-limit))
     else:

@@ -17,7 +17,7 @@ from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.measured_transport import (
     MeasuredTransportPair, _anchored_reserve, _bracketed_edges, _guarded_window, _separated_margin,
     ApertureMargin, _balanced_window, _paired_reserve, _scanner_window, measured_transport_windows,
-    paired_width_windows,
+    paired_width_windows, reserve_inferred_contacts,
 )
 from x5crop.detection.photo_geometry.measurement_model import BroadMaterialTraceObservation, MaterialBackgroundSide
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, PositionSource
@@ -51,6 +51,57 @@ def frame_for(row, bindings):
 
 
 class PairedWidthTests(unittest.TestCase):
+    def test_raw_peak_only_locks_its_own_inferred_side_and_never_relocates(self):
+        owner, _, plan = self.strip()
+        original = plan.windows[0]
+        owner.frame_member_indices = ()
+        owner.placements = (owner,)
+        left = min(x for x, _ in original.required_source_footprint)
+        def read(x, sign, trace=300.):
+            return NS(trace_coordinate_px=trace, polarity=sign, physical_position_interval_px=Span(x-1., x+1.))
+        raw = (read(left+10, 1), read(left, -1), read(left-2, 1), read(left, 1, 0.), read(left+1050., -1))
+        contacts = contacts_from_measurements((NS(broad_material_transitions=raw),))
+        self.assertIs(reserve_inferred_contacts(owner, 0, original, contacts), original)
+        owner.frames[0].start.position_source = PositionSource.INFERRED_SEQUENCE
+        w = reserve_inferred_contacts(owner, 0, original, contacts)
+        self.assertEqual(w.guard.length.maximum, 1100.)
+        self.assertLess(w.guard.length.minimum, left+9.)
+        self.assertGreater(w.guard.length.minimum, left)
+        self.assertEqual(replace(w, guard=original.guard), original)
+        # The same physical side in reverse film order.
+        owner.frames[0].start, owner.frames[0].end = owner.frames[0].end, owner.frames[0].start
+        reverse = replace(original, sequence_direction=-1)
+        self.assertEqual(reserve_inferred_contacts(owner, 0, reverse, contacts).guard, w.guard)
+
+    def test_middle_uses_two_different_signed_gaps_and_opposite_independent_widths(self):
+        for direction in (-1, 1):
+            owner, rows, plan = self.strip(direction=direction)
+            fit = owner.sequence_fit
+            edges = list(fit.role_bindings)
+            joins = []
+            for index in (1, 2):
+                j = 2*index
+                band = ObservationId(f"band-{index}")
+                for pos in (j-1, j):
+                    edges[pos] = replace(edges[pos], evidence_group_id=band)
+                joins.append(SeparatorRelation(index, SeparatorRelationKind.NORMAL, Span.exact(0.), 0.,
+                    band, edges[j-1].observation_id, edges[j].observation_id, Span(198., 202.), 200.))
+            fit.role_bindings = tuple(edges)
+            fit.adjacency_relations = tuple(joins)
+            w = paired_width_windows(owner, rows, plan).windows[1]
+            proof = w.measured_transport
+            self.assertTrue(proof.covers(w, 0.))
+            self.assertEqual(len(proof.anchor_ids), 6)
+            self.assertFalse(replace(proof, flanking_separator_ids=()).covers(w, 0.))
+            self.assertFalse(replace(proof, peer_ordinal=3).covers(w, 0.))
+            self.assertFalse(replace(proof, anchor_ids=proof.anchor_ids[:4]).covers(w, 0.))
+            fit.adjacency_relations = (joins[0], replace(joins[1], separator_band_observation_id=ObservationId("other")))
+            self.assertIs(paired_width_windows(owner, rows, plan).windows[1], plan.windows[1])
+            fit.adjacency_relations = tuple(joins)
+            edges[5] = replace(edges[5], evidence_group_id=edges[2].evidence_group_id)
+            fit.role_bindings = tuple(edges)
+            self.assertIs(paired_width_windows(owner, rows, plan).windows[1], plan.windows[1])
+
     def strip(self, *, direction=1, changed_anchor=None):
         from tools.tests.test_aperture_height_margin import example
         from x5crop.detection.photo_geometry.template_placement import FormatPlacement

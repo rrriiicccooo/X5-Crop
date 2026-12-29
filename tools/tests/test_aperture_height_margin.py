@@ -12,6 +12,7 @@ from tools.tests.test_direct_composition import rectangle
 from x5crop.domain import Box, FiniteInterval as Span, WorkspaceExtent
 from x5crop.detection.photo_geometry.aperture_height_margin import (
     _confirmed_windows, _face_pair, _slot, _station_padding, _unobserved_reserve, measured_height_windows,
+    reserve_phase_runout,
 )
 from x5crop.detection.photo_geometry.direct_composition import compose_source, WindowGuard
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
@@ -94,6 +95,28 @@ class ApertureHeightTest(unittest.TestCase):
             self.assertFalse(replace(w, requested_source_footprint=old.requested_source_footprint).supported)
             with self.assertRaises(ValueError):
                 w.expected_dimensions(10., w.fixed_size.raster_target(3800))
+
+    def test_discontinuous_bottom_protects_interior_holes_and_distant_slots_without_moving_top(self):
+        p = self.placements[0]
+        top, bottom = p.cross_fit.direct_bindings
+        top.source_spanning_continuous = True
+        bottom.source_spanning_continuous = False
+        bottom.physical_line_region = None
+        bottom.has_aperture_role_authority = True
+        bottom.trace_coordinates_px = (10, 1200)
+        bottom.trace_position_intervals_px = (Span(599., 605.), Span(600., 608.))
+        bottom.full_direction_interval_degrees = Span(-.01, .2)
+        proof = NS(members=(NS(physical_refutation=True, placement=None), NS(physical_refutation=None, placement=p)))
+        reserved = reserve_phase_runout(proof, self.plan)
+        self.assertTrue(reserved.supported)
+        first, _, last = reserved.windows
+        self.assertGreater(first.guard.cross.maximum, 608.)
+        self.assertEqual(first.guard.cross.minimum, 100.)
+        self.assertEqual(last.guard.cross.maximum, max(y for _, y in last.required_source_footprint))
+        for before, after in zip(self.plan.windows, reserved.windows, strict=True):
+            self.assertEqual(replace(after, guard=before.guard), before)
+        bottom.source_spanning_continuous = True
+        self.assertIs(reserve_phase_runout(proof, self.plan), self.plan)
 
     def test_repeated_stations_or_incompatible_third_photo_do_not_confirm_height(self):
         a, b, c = self.pairs

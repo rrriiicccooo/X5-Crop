@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import math
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
-from .measurement_model import BroadMaterialTraceObservation, MaterialBackgroundSide
+from .measurement_model import BroadMaterialTraceObservation, MaterialBackgroundSide, PhotoBoundaryMeasurementSet
 from .model import (
     PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT,
     PositionSource, independent_spatial_support_count,
@@ -332,15 +332,28 @@ def registered_contacts(lane):
     return contacts_from_measurements(polarity.source.measurements)
 
 
-def contacts_from_measurements(measurements):
-    """Read only registered metadata from queries that reach either end."""
-    def read(index, left, right, reach):
+@dataclass(frozen=True, slots=True)
+class RegisteredContacts:
+    measurements: tuple[PhotoBoundaryMeasurementSet, ...]
+
+    def across(self, cross):
+        """Keep weak peaks and full physical intervals, including off-centre peaks."""
+        for batch in self.measurements:
+            for t in batch.broad_material_transitions:
+                if cross.contains(t.trace_coordinate_px):
+                    yield t
+
+    def __call__(self, index, left, right, reach):
+        """Read only registered metadata from queries that reach either end."""
         lo = min(left.canonical_position_px, right.canonical_position_px)-reach
         hi = max(left.canonical_position_px, right.canonical_position_px)+reach
-        for batch in measurements:
+        for batch in self.measurements:
             if not any(r.minimum <= hi and r.maximum >= lo for r in batch.query.search_intervals_px):
                 continue
             for t in batch.broad_material_transitions:
                 if lo <= t.canonical_coordinate_px <= hi:
                     yield t
-    return read
+
+
+def contacts_from_measurements(measurements):
+    return RegisteredContacts(measurements)

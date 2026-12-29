@@ -458,7 +458,7 @@ class CommonHOutput:
         from .direct_composition import reserve_inferred_sides
         from .measured_transport import measured_transport_windows
         plan = measured_transport_windows(self, self.composition, contacts=contacts)
-        return reserve_inferred_sides(self, self.composition, measured=plan)
+        return reserve_inferred_sides(self, self.composition, measured=plan, contacts=contacts)
 
     @property
     def source_scan_geometry(self):

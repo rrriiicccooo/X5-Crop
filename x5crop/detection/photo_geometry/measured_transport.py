@@ -344,15 +344,20 @@ class PairedWidthMargin:
     member_ids: tuple[str, ...]
     cycle_px: float = 0.
     original_cross_guard_px: FiniteInterval | None = None
+    flanking_separator_ids: tuple[ObservationId, ...] = ()
 
-    def balanced_span(self, window, target):
+    def protection(self, window):
         first, last = (self.start_px, self.end_px)[::window.sequence_direction]
         protected = _span(window.mandatory_source_footprint, int(window.width_axis == BoundaryAxis.Y))
         width = self.maximum_width_px
         low = min(protected.minimum, first.minimum, last.minimum-width) - self.guard_px
         high = max(protected.maximum, last.maximum, first.maximum+width) + self.guard_px
+        return low, high
+
+    def balanced_span(self, window, target):
+        low, high = self.protection(window)
         source = self.original_span_px
-        trim = math.floor(min(low-source.minimum, source.maximum-high, (source.width-width)/2))
+        trim = math.floor(min(low-source.minimum, source.maximum-high, (source.width-self.maximum_width_px)/2))
         if trim > 0:
             return FiniteInterval(source.minimum+trim, source.maximum-trim)
         return None
@@ -361,10 +366,17 @@ class PairedWidthMargin:
         first, last = (self.start_px, self.end_px)[::window.sequence_direction]
         k = int(window.width_axis == BoundaryAxis.Y)
         actual = _span(window.required_source_footprint, k)
+        separators = self.flanking_separator_ids
+        if type(self.peer_ordinal) is not int or self.peer_ordinal < 1:
+            return False
+        if separators:
+            if (self.peer_ordinal != window.lane_ordinal-1 or len(self.anchor_ids) != 6
+                    or len(separators) != 2 or len(set(self.anchor_ids+separators)) != 8):
+                return False
+        elif (abs(self.peer_ordinal-window.lane_ordinal) <= 1
+              or len(set(self.anchor_ids)) != 4 or len(self.anchor_ids) != 4):
+            return False
         return (cycle == self.cycle_px == 0 and type(self.guard_px) is int and self.guard_px > 0
-                and type(self.peer_ordinal) is int and self.peer_ordinal > 0
-                and abs(self.peer_ordinal-window.lane_ordinal) > 1
-                and len(self.anchor_ids) == len(set(self.anchor_ids)) == 4
                 and self.member_ids == tuple(b.geometry_id for b in window.member_budgets)
                 and first.maximum < last.minimum and self.common_width_px.minimum > 0
                 and last.minimum-first.maximum <= self.common_width_px.minimum
@@ -410,6 +422,37 @@ def _registered_pair(fit, row, w, placements, members, index):
                 or m.sampling_authority_box != w.sampling_authority_box or not _same_frame(p, m, index, pair)):
             return None
     return pair, groups
+
+
+def _flanking_widths(fit, pairs, index):
+    """Check each end against the complete photo across the *other* separator.
+
+    Facing edges can share a stock band. Never count either edge of that
+    band as independent corroboration of the other edge.
+    """
+    if index-1 not in pairs or index+1 not in pairs:
+        return None
+    before, left, _, _ = pairs[index-1]
+    pair = pairs[index][0]
+    after, right, _, _ = pairs[index+1]
+    if (not left.isdisjoint(right)
+            or not left.isdisjoint(_independent_groups(pair[1:]))
+            or not right.isdisjoint(_independent_groups(pair[:1]))
+            or len({b.line_evidence.reference_trace_px for b in before+pair+after}) != 1):
+        return None
+    bands = []
+    for link, a, b in zip(fit.adjacency_relations[index-1:index+1], (before[1], pair[1]),
+                          (pair[0], after[0]), strict=True):
+        band = link.separator_band_observation_id
+        if (link.signed_gap_interval_px is None or link.signed_gap_interval_px.minimum <= 0
+                or (link.end_edge_observation_id, link.next_start_edge_observation_id) != (a.observation_id, b.observation_id)
+                or band not in _independent_groups((a,)) or band not in _independent_groups((b,))):
+            return None
+        bands.append(band)
+    ids = tuple(b.observation_id for b in pair+before+after)
+    if len(set(ids+tuple(bands))) != 8:
+        return None
+    return ids, tuple(bands)
 
 
 def paired_width_windows(owner, rows, plan):
@@ -473,7 +516,14 @@ def paired_width_windows(owner, rows, plan):
                      if abs(j-index) > 1 and groups.isdisjoint(other)
                      and pair[0].line_evidence.reference_trace_px == edges[0].line_evidence.reference_trace_px), None)
         if peer is None:
-            continue
+            witnesses = _flanking_widths(fit, pairs, index)
+            if witnesses is None:
+                continue
+            ids, separators = witnesses
+            peer = index-1
+        else:
+            ids = tuple(b.observation_id for b in pair+pairs[peer][0])
+            separators = ()
         k = int(w.width_axis == BoundaryAxis.Y)
         span = _span(w.required_source_footprint, k)
         # Project both ends over the original height, even if a separate
@@ -485,10 +535,12 @@ def paired_width_windows(owner, rows, plan):
                                          max(e.maximum, b.full_position_interval_px.maximum))
                           for e, b in zip(projected, pair, strict=True))
         gap = SPEC.transition_gap_px(source.scale_authority.width_axis_px_per_mm.maximum)
-        ids = tuple(b.observation_id for b in pair+pairs[peer][0])
         proof = PairedWidthMargin(span, *projected, width, maximum, gap, peer+1, ids,
-                                  tuple(m.geometry_id for m in members), original_cross_guard_px=w.guard.cross)
+                                  tuple(m.geometry_id for m in members), original_cross_guard_px=w.guard.cross,
+                                  flanking_separator_ids=separators)
         revised[index] = _balanced_window(rows[index], w, members, proof, None)
+        if revised[index] is w and w.aperture_height is None:
+            revised[index] = w.reserve_length(*proof.protection(w))
     if all(a is b for a, b in zip(revised, plan.windows, strict=True)):
         return plan
     return plan.from_windows(0., tuple(revised))
@@ -719,6 +771,44 @@ def _registered_edges(owner, index):
     return first.start, first.end
 
 
+def _raw_limits(samples, current, gap, low, high):
+    """Even an unclassified signed peak touching a source pixel can veto its removal."""
+    start = math.ceil(current.minimum-.5)-.5
+    end = math.floor(current.maximum+.5)+.5
+    for t in samples:
+        v = t.physical_position_interval_px
+        if v.maximum < start or v.minimum > end:
+            continue
+        if t.polarity > 0:
+            low = min(low, v.minimum-gap)
+        else:
+            high = max(high, v.maximum+gap)
+    return low, high
+
+
+def reserve_inferred_contacts(owner, index, w, contacts):
+    """A cycle predicts an exposure, not an observed face. Preserve signed peaks on each inferred side."""
+    if (w.measured_transport or w.saturation_facts or w.prior_strip_normal_px or w.terminal_pair
+            or w.field_source_footprint or w.raster_source_footprint
+            or w.requested_source_footprint != w.required_source_footprint):
+        return w
+    group = owner.frame_member_indices[index] if owner.frame_member_indices else range(len(owner.placements))
+    frames = (owner.placements[j].frames[index] for j in group)
+    left = right = False
+    for frame in frames:
+        a, b = (frame.start, frame.end)[::w.sequence_direction]
+        left |= a.position_source == PositionSource.INFERRED_SEQUENCE
+        right |= b.position_source == PositionSource.INFERRED_SEQUENCE
+    if not (left or right):
+        return w
+    k = int(w.width_axis == BoundaryAxis.Y)
+    current = _span(w.required_source_footprint, k)
+    cross = _span(w.required_source_footprint, 1-k)
+    gap = SPEC.transition_gap_px(owner.source_scan_geometry.scale_authority.width_axis_px_per_mm.maximum)
+    low, high = _raw_limits(contacts.across(cross), current, gap, math.inf, -math.inf)
+    return w.reserve_length(low if left else math.inf, high if right else -math.inf)
+
+
 def _width_reference(owner, index, width):
     """A nonadjacent, fully observed frame checks the common calibration independently."""
     fit = owner.sequence_fit
@@ -821,14 +911,7 @@ def _aperture_margin(owner, placements, index, window, cycle, contacts):
                     low = min(low, extent.minimum-aperture.maximum-gap)
                 else:
                     high = max(high, extent.maximum+aperture.maximum+gap)
-    for t in samples:
-        v = t.physical_position_interval_px
-        if v.maximum < math.ceil(current.minimum-.5)-.5 or v.minimum > math.floor(current.maximum+.5)+.5:
-            continue
-        if t.polarity > 0:
-            low = min(low, v.minimum-gap)
-        else:
-            high = max(high, v.maximum+gap)
+    low, high = _raw_limits(samples, current, gap, low, high)
     return ApertureMargin(peer_ordinal, peer_ids, groups, FiniteInterval(low, high), aperture, gap,
                           tuple(m.geometry_id for m in row.members), cycle, current)
 

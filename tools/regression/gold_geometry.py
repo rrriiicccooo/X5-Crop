@@ -743,9 +743,10 @@ def _validate_fixed_size_outputs(
                 if window.field_source_footprint is not None:
                     if window.registered_strip_dimensions(minimum) != window.joint_spans_px:
                         raise ValueError(f"{sample_id} changed a registered scanner correction")
-                elif (not math.isclose((min(cross) + max(cross))/2, prior.center, rel_tol=0., abs_tol=1.e-8)
+                elif (not math.isclose((min(cross) + max(cross))/2, prior.center+window.strip_balance_px/2,
+                                      rel_tol=0., abs_tol=1.e-8)
                       or min(cross) <= prior.minimum or max(cross) >= prior.maximum):
-                    raise ValueError(f"{sample_id} changed the original strip centre or extended a side")
+                    raise ValueError(f"{sample_id} changed the measured strip balance or extended a side")
                 if window.measured_transport is None:
                     minimum = window.expected_dimensions(0., minimum)
             if output.get("terminal_pair") is not None:

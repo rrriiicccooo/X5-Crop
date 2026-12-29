@@ -69,8 +69,12 @@ class PartitionEndMarginTest(unittest.TestCase):
                 base = selection.composition
                 result = partition_delivery(selection, 100000)
                 self.assertTrue(result.supported)
-                self.assertEqual(result.windows[1], base.windows[1])
-                self.assertEqual(result.windows[2-i], base.windows[2-i])
+                for j, x in zip((2-i, 1), (450., 1700.), strict=True):
+                    observed = result.windows[j]
+                    self.assertEqual(observed.guard.length, Span(x-2., x+1002.))
+                    self.assertEqual(replace(observed, guard=WindowGuard()), base.windows[j])
+                    self.assertEqual(observed.expected_dimensions(0., observed.fixed_size.raster_target(4000)),
+                                     observed.joint_spans_px)
                 w = result.windows[i]
                 self.assertIsNotNone(w.measured_transport)
                 self.assertEqual(w.joint_spans_px, w.expected_dimensions(0., w.fixed_size.raster_target(4000)))
