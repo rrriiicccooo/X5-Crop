@@ -24,6 +24,19 @@ def _common(a, b):
     return FiniteInterval(low, high) if low <= high else None
 
 
+def _independent_length(w):
+    """Only a direct pair measured on the full original height can coexist with H."""
+    from .measured_transport import MeasuredTransportPair, PairedWidthMargin
+
+    pair = w.measured_transport
+    if isinstance(pair, PairedWidthMargin):
+        return pair.covers(w, 0.)
+    return (pair is None or isinstance(pair, MeasuredTransportPair)
+            and pair.contact is None and pair.exterior is None and pair.bracket is None
+            and not pair.corroborating_ordinals and not pair.guarded_contacts
+            and pair.covers(w, 0.))
+
+
 @dataclass(frozen=True, slots=True)
 class ApertureHeightMargin:
     """A second photo can confirm H, never set this photo's centre or protection."""
@@ -55,7 +68,7 @@ class ApertureHeightMargin:
                 <= normal.width == w.joint_spans_px[1]
                 and w.required_source_footprint == w.requested_source_footprint
                 and not w.saturation_facts and w.guard.length is None and w.guard.cross is None
-                and w.terminal_pair is None and w.measured_transport is None and w.veto_position_basis is None
+                and w.terminal_pair is None and _independent_length(w) and w.veto_position_basis is None
                 and w.field_source_footprint is None and w.raster_source_footprint is None
                 and w.prior_strip_normal_px is None and w.paired_rail_trim_px is None)
 
@@ -66,6 +79,17 @@ class _Aperture:
     height: FiniteInterval
     maximum: float
     protected: FiniteInterval
+
+
+def _station_padding(paired, length, gap):
+    """Bound every point up to the next midpoint, including the two outer ends."""
+    slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    pads = {}
+    for i, t in enumerate(paired):
+        left = (t-paired[i-1])/2 if i else t-length.minimum
+        right = (paired[i+1]-t)/2 if i+1 < len(paired) else length.maximum-t
+        pads[t] = gap + math.ceil(max(left, right)*slope)
+    return pads
 
 
 def _face_pair(placement, length, interior, maximum):
@@ -111,17 +135,16 @@ def _face_pair(placement, length, interior, maximum):
         if height is None:
             return None
 
-    # Use both extremes of the entire original window. Include unmatched
-    # traces too. Charge a full transition and the worst unobserved tilt.
-    reach = max(paired[0]-length.minimum, length.maximum-paired[-1],
-                max(b-a for a, b in zip(paired, paired[1:]))/2)
+    # Only paired interior stations divide the window. All other raw traces
+    # retain the largest allowance, even when close to a paired station.
     gap = SPEC.transition_gap_px(source.scale_authority.height_axis_px_per_mm.maximum)
-    pad = gap + math.ceil(reach*math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees)))
+    pads = _station_padding(paired, length, gap)
+    largest = max(pads.values())
     low, high = (frame_binding_projection(b, fit.lane_reference_trace_px, length) for b in (top, bottom))
     if low.maximum >= high.minimum:
         return None
-    protection = FiniteInterval(min(low.minimum-gap, min(v.minimum for v in first.values())-pad),
-                                max(high.maximum+gap, max(v.maximum for v in last.values())+pad))
+    protection = FiniteInterval(min(low.minimum-gap, min(v.minimum-pads.get(t, largest) for t, v in first.items())),
+                                max(high.maximum+gap, max(v.maximum+pads.get(t, largest) for t, v in last.items())))
     return _Aperture(FiniteInterval(paired[0]-radius, paired[-1]+radius), height, maximum, protection)
 
 
@@ -146,6 +169,9 @@ def _slot(row, w, placements, maximum):
     members = row.members if isinstance(row, CommonOutputFootprint) else (row,)
     axis = int(w.width_axis == BoundaryAxis.Y)
     length = _span(w.required_source_footprint, axis)
+    # Neither axis may use the other's reduction to discard observations.
+    if w.measured_transport is not None and _independent_length(w):
+        length = w.measured_transport.original_span_px
     normal = _span(w.required_source_footprint, 1-axis)
     interior = length
     if (not members or len(members) != len(placements)
@@ -217,16 +243,23 @@ def measured_height_windows(owner, rows, plan):
                    for i, w in enumerate(plan.windows, 1))):
         return plan
     maximum = rows[0].fixed_size.frame_height_px
+    exterior = set()
     if isinstance(owner, CommonHOutput):
         if (owner.photo_frame_cross is None or not owner.budget_supported
-                or len(owner.frame_member_indices) != len(rows) or owner.exterior_cross_stage is not None):
+                or len(owner.frame_member_indices) != len(rows)):
             return plan
+        stage = owner.exterior_cross_stage
+        if stage is not None:
+            # Corrected slots neither grant nor consume independent H clearance.
+            exterior.update(stage.applied_frame_ordinals)
+            exterior.update(stage.reused_carrier_frame_ordinals)
         groups = [tuple(owner.placements[i] for i in indices) for indices in owner.frame_member_indices]
         if owner.native_photo_output_size_proof is not None:
             maximum = max(maximum, owner.native_photo_output_size_proof.height_hull_px.maximum)
     else:
         groups = [(owner,)]*len(rows)
-    pairs = [_slot(row, w, ps, maximum) for row, w, ps in zip(rows, plan.windows, groups, strict=True)]
+    pairs = [None if w.lane_ordinal in exterior else _slot(row, w, ps, maximum)
+             for row, w, ps in zip(rows, plan.windows, groups, strict=True)]
     return _confirmed_windows(rows, plan, pairs)
 
 
@@ -245,7 +278,7 @@ def _confirmed_windows(rows, plan, pairs):
     high = max(valid, key=lambda item: item[1].stations.minimum)
     revised = list(plan.windows)
     for i, (w, own) in enumerate(zip(plan.windows, pairs, strict=True)):
-        if own is None or w.measured_transport or w.terminal_pair:
+        if own is None or w.terminal_pair or not _independent_length(w):
             continue
         for j, peer in (low, high):
             if _common(own.stations, peer.stations) is not None:

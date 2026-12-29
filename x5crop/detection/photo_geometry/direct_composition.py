@@ -149,7 +149,7 @@ class DirectPhotoWindow:
             if (cycle or not proof.covers(self)
                     or not math.isclose(dimensions[1], proof.original_normal_px.width, rel_tol=0., abs_tol=1.e-8)):
                 raise ValueError("paired aperture lost the original cross-axis allocation")
-            return dimensions[0], self.joint_spans_px[1]
+            dimensions = dimensions[0], self.joint_spans_px[1]
         if self.measured_transport is not None:
             proof = self.measured_transport
             span = proof.balanced_span(self, target[0])
@@ -374,7 +374,7 @@ def compose_phase(proof, evidence):
 
 
 def measured_aperture_windows(owner, rows, plan):
-    # Keep existing per-photo corrections. Only untouched windows can spend paired width clearance.
+    # Both axes use the initial rectangle for their projections.
     return paired_width_windows(owner, rows, measured_height_windows(owner, rows, plan))
 
 

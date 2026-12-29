@@ -377,7 +377,7 @@ class PairedWidthMargin:
 
 def _plain_window(w):
     return (not w.saturation_facts and not w.guard.length and not w.guard.cross
-            and not w.veto_position_basis and not w.terminal_pair and not w.aperture_height
+            and not w.veto_position_basis and not w.terminal_pair
             and not w.field_source_footprint and not w.raster_source_footprint
             and not w.paired_rail_trim_px and not w.prior_strip_normal_px)
 
@@ -473,7 +473,10 @@ def paired_width_windows(owner, rows, plan):
             continue
         k = int(w.width_axis == BoundaryAxis.Y)
         span = _span(w.required_source_footprint, k)
-        cross = _span(w.required_source_footprint, 1-k)
+        # Project both ends over the original height, even if a separate
+        # cross-axis proof has already removed optional space.
+        cross = (w.aperture_height.original_normal_px if w.aperture_height is not None
+                 else _span(w.required_source_footprint, 1-k))
         projected = tuple(_extent(b, cross) for b in pair)
         projected = tuple(FiniteInterval(min(e.minimum, b.full_position_interval_px.minimum),
                                          max(e.maximum, b.full_position_interval_px.maximum))

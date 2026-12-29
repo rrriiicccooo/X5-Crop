@@ -110,6 +110,30 @@ class PairedWidthTests(unittest.TestCase):
                 self.assertFalse(proof.covers(replace(w, guard=WindowGuard(cross=Span(100., 600.))), 0.))
             self.assertIs(paired_width_windows(owner, rows, trial), trial)
 
+    def test_paired_width_projects_over_original_height_after_cross_reduction(self):
+        from tools.tests.test_aperture_height_margin import example
+        from x5crop.detection.photo_geometry import measured_transport as transport
+        from x5crop.detection.photo_geometry.aperture_height_margin import _confirmed_windows, _slot
+
+        owner, rows, plan = self.strip()
+        pairs = [_slot(row, w, (example(i)[1],), 500.) for i, (row, w) in enumerate(zip(rows, plan.windows), 1)]
+        shorter = _confirmed_windows(rows, plan, pairs)
+        with mock.patch.object(transport, "_extent", wraps=transport._extent) as projection:
+            both = paired_width_windows(owner, rows, shorter)
+        self.assertTrue(both.supported)
+        self.assertEqual(projection.call_count, 4)
+        for i in (0, 2):
+            w = both.windows[i]
+            self.assertIs(w.aperture_height, shorter.windows[i].aperture_height)
+            self.assertLess(w.joint_spans_px[0], plan.windows[i].joint_spans_px[0])
+            self.assertLess(w.joint_spans_px[1], plan.windows[i].joint_spans_px[1])
+            for call in projection.call_args_list[i:i+2]:
+                self.assertEqual(call.args[1], w.aperture_height.original_normal_px)
+            self.assertEqual(w.expected_dimensions(0., w.fixed_size.raster_target(3800)), w.joint_spans_px)
+            with self.assertRaises(ValueError):
+                replace(w, measured_transport=replace(w.measured_transport, peer_ordinal=2)).expected_dimensions(
+                    0., w.fixed_size.raster_target(3800))
+
     def test_shared_observation_incomplete_adjacency_or_inconsistent_width_cannot_confirm(self):
         for rewrite in (
             lambda b, a: replace(b, evidence_group_id=a.evidence_group_id),

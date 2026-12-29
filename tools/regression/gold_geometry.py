@@ -770,13 +770,16 @@ def _validate_fixed_size_outputs(
                     raise ValueError(f"{sample_id} optical rails changed the original width allocation")
             elif output.get("raster_source_footprint") is not None:
                 minimum = minimum[0], height
-            if output.get("measured_transport") is not None and output.get("paired_rail_trim_px") is None:
+            if (output.get("measured_transport") is not None and output.get("paired_rail_trim_px") is None
+                    and output.get("aperture_height") is None):
                 from x5crop.detection.photo_geometry.direct_composition import DirectPhotoWindow
                 from .report_validation import _read_common_proof
 
                 # Report replay already rejoined the original anchors or
                 # neighboring stock contacts. Check both spans exactly,
                 # including the cross dimension paid under the full cycle.
+                # Paired aperture and rail checks above already replay both
+                # axes from the raster target, never from a smaller result.
                 window = _read_common_proof(output, DirectPhotoWindow)
                 minimum = window.expected_dimensions(window.measured_transport.cycle_px, minimum)
                 if window.joint_spans_px != minimum:

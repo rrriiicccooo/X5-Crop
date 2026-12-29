@@ -1,19 +1,24 @@
 """Independent stations, complete raw guards and delivery-only height reduction."""
 
-from dataclasses import replace
+from dataclasses import asdict, replace
+import json
 from types import SimpleNamespace as NS
 import unittest
+from unittest.mock import Mock
 
+from tools.regression.gold_geometry import _validate_fixed_size_outputs
 from tools.tests.affine_tiff_support import sampling_footprint
 from tools.tests.test_direct_composition import rectangle
 from x5crop.domain import Box, FiniteInterval as Span, WorkspaceExtent
 from x5crop.detection.photo_geometry.aperture_height_margin import (
-    _confirmed_windows, _face_pair, _slot,
+    _confirmed_windows, _face_pair, _slot, _station_padding, measured_height_windows,
 )
 from x5crop.detection.photo_geometry.direct_composition import compose_source, WindowGuard
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
+from x5crop.detection.photo_geometry.measured_transport import MeasuredTransportPair, _balanced_window
 from x5crop.detection.photo_geometry.model import BoundaryRole
 from x5crop.detection.photo_geometry.output_model import OutputBoundaryUse
+from x5crop.detection.photo_geometry.template_common_output import CommonHOutput
 from x5crop.detection.photo_geometry.template_cross_model import (
     CrossEvidence, CrossHeightProjectionBasis, CrossLineProjectionBasis, CrossPairSupportMode,
 )
@@ -82,6 +87,75 @@ class ApertureHeightTest(unittest.TestCase):
         a, b, c = self.pairs
         for pairs in ((a, None, None), (a, a, a), (a, b, replace(c, height=Span(505., 506.)))):
             self.assertIs(_confirmed_windows(self.rows, self.plan, pairs), self.plan)
+
+    def test_uneven_spacing_keeps_outer_reach_and_both_halves_of_each_gap(self):
+        stations = [100, 140, 160, 360, 400]
+        pads = _station_padding(stations, Span(20., 600.), 2)
+        self.assertEqual(pads, {100: 8, 140: 4, 160: 9, 360: 9, 400: 16})
+        reflected = _station_padding([620-t for t in reversed(stations)], Span(20., 600.), 2)
+        self.assertEqual(reflected, {620-t: pad for t, pad in pads.items()})
+
+    def test_exterior_slots_are_neither_reduced_nor_used_as_witnesses(self):
+        stage = NS(applied_frame_ordinals=(2,), reused_carrier_frame_ordinals=())
+        owner = Mock(spec=CommonHOutput, output_slot_count=3, lane_id=self.plan.windows[0].lane_id,
+            placements=self.placements, frame_member_indices=((0,), (1,), (2,)), photo_frame_cross=object(),
+            budget_supported=True, exterior_cross_stage=stage, native_photo_output_size_proof=None)
+        revised = measured_height_windows(owner, self.rows, self.plan)
+        self.assertIs(revised.windows[1], self.plan.windows[1])
+        self.assertEqual(revised.windows[0].aperture_height.peer_ordinal, 3)
+        self.assertEqual(revised.windows[2].aperture_height.peer_ordinal, 1)
+        stage.applied_frame_ordinals = (2, 3)
+        stage.reused_carrier_frame_ordinals = (3,)
+        self.assertIs(measured_height_windows(owner, self.rows, self.plan), self.plan)
+
+    def test_dense_pair_keeps_local_slope_but_unmatched_peak_keeps_largest(self):
+        p = self.placements[0]
+        top, bottom = p.cross_fit.direct_bindings
+        for face, peak in ((top, Span(94., 101.)), (bottom, Span(599., 606.))):
+            values = face.trace_position_intervals_px
+            face.trace_position_intervals_px = values[:4]+(peak,)+values[5:]
+        def protected():
+            return _slot(self.rows[0], self.plan.windows[0], (p,), 500.).protected
+        self.assertEqual(protected(), Span(89., 611.))
+        top.trace_coordinates_px = top.trace_coordinates_px[:5]+(551,)+top.trace_coordinates_px[5:]
+        values = top.trace_position_intervals_px
+        top.trace_position_intervals_px = values[:5]+(values[4],)+values[5:]
+        self.assertEqual(protected(), Span(87., 611.))
+
+    def test_both_axes_replay_the_full_window_before_either_reduction(self):
+        row, w, p = self.rows[0], self.plan.windows[0], self.placements[0]
+        xs = [x for x, _ in w.required_source_footprint]
+        pair = MeasuredTransportPair("left", "right", Span(99., 110.), Span(1090., 1110.),
+            (row.geometry_id,), 0., Span(min(xs), max(xs)), Span.exact(105.), Span.exact(1105.))
+        target = w.fixed_size.raster_target(3800)
+        narrow = _balanced_window(row, w, (row,), pair, target[0])
+        self.assertLess(narrow.joint_spans_px[0], w.joint_spans_px[0])
+        plan = self.plan.from_windows(0., (narrow, *self.plan.windows[1:]))
+        out = _confirmed_windows(self.rows, plan, self.pairs)
+        both = out.windows[0]
+        self.assertTrue(out.supported)
+        self.assertIs(both.measured_transport, pair)
+        self.assertLess(both.joint_spans_px[1], w.joint_spans_px[1])
+        self.assertEqual(both.expected_dimensions(0., target), both.joint_spans_px)
+        gold = {"strip_orientation": "horizontal", "slots": [{}]}
+        data = json.loads(json.dumps(asdict(both)))
+        _validate_fixed_size_outputs(gold, [data])
+        data["measured_transport"]["original_span_px"]["maximum"] += 1
+        with self.assertRaises(ValueError):
+            _validate_fixed_size_outputs(gold, [data])
+        with self.assertRaises(ValueError):
+            replace(both, measured_transport=replace(pair, end_fit_px=Span.exact(1090.))).expected_dimensions(0., target)
+        for bad in (replace(pair, cycle_px=1010.), replace(pair, start_id=None),
+                    replace(pair, guarded_contacts=(("left",), ("right",)))):
+            self.assertFalse(replace(both, measured_transport=bad).supported)
+        # This raw peak lies outside the adjusted length, inside the original.
+        top = p.cross_fit.direct_bindings[0]
+        top.trace_coordinates_px = (82,)+top.trace_coordinates_px
+        top.trace_position_intervals_px = (Span(60., 101.),)+top.trace_position_intervals_px
+        own = _slot(row, narrow, (p,), 500.)
+        self.assertLess(own.protected.minimum, 60.)
+        held = _confirmed_windows(self.rows, plan, [own, *self.pairs[1:]])
+        self.assertIs(held.windows[0], narrow)
 
     def test_single_unpaired_peak_still_protects_the_whole_outward_interval(self):
         p = self.placements[0]

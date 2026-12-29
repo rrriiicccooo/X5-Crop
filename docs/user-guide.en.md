@@ -850,9 +850,12 @@ center in place and leaves the other pair of margins unchanged. A photo with unc
 keeps the extra space it needs.
 
 X5 Crop checks the distance between the two long edges of the image near the start, middle, and end
-of a photo and compares it with other photos on the strip. When both edges are clear, the measurements
-agree, and there is extra space on both sides, it can trim both margins equally. The photo stays centered
-and the other two margins stay in place. On a vertical scan, this trims the left and right margins.
+of a photo and compares it with other photos on the strip. Where the measurements are farther apart,
+it reserves more room for possible tilt. If the measurements agree and both sides have extra space,
+it can trim both margins equally, keeping the photo centered on that axis. On a vertical scan these
+are the left and right margins. If the other two edges are also clear, X5 Crop can reduce excess space
+on both axes at once. It checks each axis independently against the original scan to protect all four
+corners, even when the photo is tilted.
 
 If the film ends before the scan does, X5 Crop checks the actual end of the strip and the film edges
 beside each photo. It can follow both edges from a neighboring frame and check the background column
