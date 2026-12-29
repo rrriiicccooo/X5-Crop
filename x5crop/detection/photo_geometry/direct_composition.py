@@ -100,6 +100,31 @@ class DirectPhotoWindow:
     paired_rail_trim_px: tuple[int, int] | None = None
     aperture_height: ApertureHeightMargin | None = None
 
+    def registered_strip_dimensions(self, target):
+        """Reconstruct an independent rail correction from its original scanner envelope."""
+        prior = self.prior_strip_normal_px
+        field = self.field_source_footprint
+        if prior is None or field is None:
+            return None
+        k = int(self.width_axis == BoundaryAxis.Y)
+        x, y = zip(*field)
+        longitudinal, cross = (y, x) if k else (x, y)
+        outer = min(longitudinal), max(longitudinal)
+        inner = [p[1-k] for p in self.required_source_footprint]
+        low, high = min(inner), max(inner)
+        a, b = low - prior.minimum, prior.maximum - high
+        bounds = ((low, outer[0], high, outer[1]) if k else (outer[0], low, outer[1], high))
+        if (self.measured_transport or self.aperture_height or self.saturation_facts or self.guard.cross
+                or self.terminal_pair or self.veto_position_basis or self.raster_source_footprint
+                or self.required_source_footprint != self.requested_source_footprint
+                or prior != FiniteInterval(min(cross), max(cross)) or prior.width > self.fixed_size.maximum_height_px
+                or min(a, b) < 0 or not a+b or not float(a).is_integer() or not float(b).is_integer()
+                or high-low < self.fixed_size.output_height_px
+                or clip_convex_polygon_to_bounds(field, bounds) != self.mandatory_source_footprint):
+            raise ValueError("registered scanner correction lost an original side or protected corner")
+        width = self.fixed_size.composition_dimensions(outer[1]-outer[0], prior.width, target)[0]
+        return width, high-low
+
     def before_rail_trim(self):
         """Rebuild the full-axis geometry used by the original transport proof."""
         if self.paired_rail_trim_px is None:
@@ -131,6 +156,11 @@ class DirectPhotoWindow:
 
     def expected_dimensions(self, cycle, target):
         """Reconstruct local limits without trusting the requested size or centre."""
+        registered = self.registered_strip_dimensions(target)
+        if registered is not None:
+            if cycle:
+                raise ValueError("registered scanner correction acquired an inferred cycle")
+            return registered
         if self.paired_rail_trim_px is not None:
             prior = self.before_rail_trim()
             if cycle or prior.expected_dimensions(cycle, target) != prior.joint_spans_px:
@@ -371,6 +401,66 @@ def compose_phase(proof, evidence):
         coverage = guarded.coverage
         prior_lengths = tuple(p.prior_normal_interval_px for p in coverage.photos[::coverage.direction])
     return compose_source(rows, guards=guards, prior_lengths=prior_lengths)
+
+
+def _companion_reserve(frame, direction, maximum_width):
+    """Keep the physical width hypothesis at the observed parent's reference trace."""
+    from .template_placement import PositionSource
+
+    left, right = (frame.start, frame.end)[::direction]
+    for inferred, parent, low in ((left, right, True), (right, left, False)):
+        direct = parent.line_evidence
+        derived = inferred.line_evidence
+        if (inferred.position_source != PositionSource.INFERRED_SEQUENCE
+                or parent.position_source != PositionSource.OBSERVED_TRANSITION
+                or direct is None or derived is None or direct.observation_id != derived.observation_id
+                or direct.reference_trace_px != derived.reference_trace_px
+                or direct.physical_position_offset_px != FiniteInterval.exact(0.)):
+            continue
+        positions = parent.full_position_interval_px
+        return (low, positions.minimum - maximum_width if low else positions.maximum + maximum_width)
+    return None
+
+
+def reserve_inferred_sides(owner, plan, *, measured=None):
+    """Protect existing reserve before spending optional space on a common output.
+
+    An inferred edge and its observed parent share one line. The fitted pitch
+    narrows the correlated width, but gives no second observation of that side.
+    Reproject from the parent once, never add that width to the inferred edge.
+    """
+    if plan is None or not plan.supported:
+        return plan
+    windows = list((measured or plan).windows)
+    for i, w in enumerate(plan.windows):
+        if (w.saturation_facts or w.veto_position_basis or w.prior_strip_normal_px
+                or w.requested_source_footprint != w.required_source_footprint):
+            continue
+        axis = int(w.width_axis == BoundaryAxis.Y)
+        visible = [p[axis] for p in w.required_source_footprint]
+        prior = [p[axis] for p in w.mandatory_source_footprint]
+        a, b = min(prior), max(prior)
+        if a == min(visible) and b == max(visible):
+            continue
+        group = owner.frame_member_indices[i] if owner.frame_member_indices else range(len(owner.placements))
+        for index in group:
+            placement = owner.placements[index]
+            template = placement.sequence_fit.template
+            reserve = _companion_reserve(placement.frames[i], template.direction, template.frame_width_px.maximum)
+            if reserve is not None:
+                low, value = reserve
+                if low:
+                    a = min(a, max(min(visible), value))
+                else:
+                    b = max(b, min(max(visible), value))
+        if a < min(prior) or b > max(prior):
+            guard = w.guard.include(length=FiniteInterval(a, b))
+            # An independently narrowed window can survive only if the
+            # entire additional interval still lies inside that same slot.
+            if windows[i].measured_transport and guard.covered(windows[i].required_source_footprint, w.width_axis):
+                continue
+            windows[i] = replace(w, guard=guard)
+    return plan.from_windows(plan.inferred_cycle_px, tuple(windows))
 
 
 def measured_aperture_windows(owner, rows, plan):

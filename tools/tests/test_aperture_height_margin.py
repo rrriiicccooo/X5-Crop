@@ -11,7 +11,7 @@ from tools.tests.affine_tiff_support import sampling_footprint
 from tools.tests.test_direct_composition import rectangle
 from x5crop.domain import Box, FiniteInterval as Span, WorkspaceExtent
 from x5crop.detection.photo_geometry.aperture_height_margin import (
-    _confirmed_windows, _face_pair, _slot, _station_padding, measured_height_windows,
+    _confirmed_windows, _face_pair, _slot, _station_padding, _unobserved_reserve, measured_height_windows,
 )
 from x5crop.detection.photo_geometry.direct_composition import compose_source, WindowGuard
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
@@ -60,6 +60,18 @@ def example(index):
 
 
 class ApertureHeightTest(unittest.TestCase):
+    def test_unobserved_side_propagates_raw_intervals_with_both_signed_slopes(self):
+        binding = NS(role=BoundaryRole.TOP, evidence=CrossEvidence.DIRECT, has_aperture_role_authority=True,
+            trace_coordinates_px=(200, 250), trace_position_intervals_px=(Span(40., 45.), Span(36., 42.)),
+            native_continuity_constraint=None, coarse_native_constraint=None,
+            full_direction_interval_degrees=Span(-45., 0.))
+        self.assertEqual(_unobserved_reserve(binding, Span(10., 100.), 3), 33.)
+        binding.role = BoundaryRole.BOTTOM
+        self.assertAlmostEqual(_unobserved_reserve(binding, Span(10., 100.), 3), 285.)
+        self.assertIsNone(_unobserved_reserve(binding, Span(10., 200.), 3))
+        binding.has_aperture_role_authority = False
+        self.assertIsNone(_unobserved_reserve(binding, Span(10., 100.), 3))
+
     def setUp(self):
         self.rows, self.placements = zip(*(example(k) for k in (1, 2, 3)))
         self.plan = compose_source(self.rows)

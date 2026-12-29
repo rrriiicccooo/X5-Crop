@@ -874,8 +874,11 @@ the visible image without adding space to reach 3%.
 
 X5 Crop checks both film edges near each photo so a bend in one spot need not widen every crop.
 If the scanner background darkens and brightens again, the program checks the color change against
-the film edge in each original column. It trims equal amounts around the existing center only when
-both sides have confirmed extra space. It keeps any uncertain transition, even in a single column.
+the film edge in each original column. Even one uncertain column protects that part of the margin.
+If the original image bounds and both film edges agree that the opposite margin is wider,
+X5 Crop can still remove confirmed excess background on that side alone. It checks both photos
+before trimming film base between them. If it must infer an edge from a distant reading or the
+other end of the photo, it keeps room for the uncertainty in that position.
 When the measured image edges, tilt and local film edges agree on which margin is
 wider, it can trim more from that side. Otherwise it trims only equal amounts of confirmed background.
 Where both film edges are continuous, X5 Crop checks the full transition from the first color change

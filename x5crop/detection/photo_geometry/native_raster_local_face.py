@@ -56,7 +56,7 @@ def _observed_cuts(rows, points, edge, first, past, increasing, kernels):
     return tuple(result)
 
 
-def _plans(walls, template, query, bands, edges, raw):
+def _registered_pairs(walls, template, query, bands, edges, raw):
     traces = query.trace_positions_px
     if independent_spatial_support_count(traces, traces) != SPATIAL_SUPPORT_REGION_COUNT:
         return
@@ -97,6 +97,11 @@ def _plans(walls, template, query, bands, edges, raw):
             low, high = width - high, width - low
         if not all(low <= trace < high and wall.material[center - wall.first, trace] for trace in traces):
             continue
+        yield index, band, left, right, center
+
+
+def _plans(pairs, template, traces, raw):
+    for index, band, left, right, center in pairs:
         for increasing, edge, peer in ((False, left, right), (True, right, left)):
             start = increasing == (template.direction > 0)
             # This evidence supplies a missing local role only. A registered
@@ -113,7 +118,7 @@ def _plans(walls, template, query, bands, edges, raw):
 
 
 def measure_raster_local_faces(source, shape, query, template, walls, cores, colors, bands, edges, raw,
-                               kernels, work, *, replay=None):
+                               kernels, work, *, replay=None, registered_pairs=None):
     """Offer a measured face only as an additional local role in its own compartment."""
     n = len(walls)
     t = len(query.trace_positions_px)
@@ -123,7 +128,10 @@ def measure_raster_local_faces(source, shape, query, template, walls, cores, col
         return ()
     measured = []
     reach = kernels[1] + kernels[2]
-    for i, role, band, edge, peer, points, center, increasing in _plans(walls, template, query, bands, edges, raw):
+    pairs = tuple(_registered_pairs(walls, template, query, bands, edges, raw))
+    if registered_pairs is not None:
+        registered_pairs.extend(pairs)
+    for i, role, band, edge, peer, points, center, increasing in _plans(pairs, template, query.trace_positions_px, raw):
         low = math.ceil(min(p.physical_position_interval_px.minimum for p in points) + .5)
         high = math.floor(max(p.physical_position_interval_px.maximum for p in points) + .5)
         first, past = (center, high + reach) if increasing else (low - reach, center + 1)

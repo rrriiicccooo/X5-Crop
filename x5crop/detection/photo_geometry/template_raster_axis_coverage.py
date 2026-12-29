@@ -10,6 +10,7 @@ from .source_geometry import SourceFixedOutputSize
 from ...geometry.convex import clip_convex_polygon_to_bounds, convex_hull
 from .line_observations import SourceCoordinateLine
 from .model import BoundaryAxis, BoundaryRole
+from .native_raster_stock_extension import StockSeparation, balanced_stock_limits
 from .output_model import (
     BoundaryProtectionFact, OutputBoundaryUse, OutputFootprint,
     fixed_output_rectangle, raster_axis_window_center, sampling_authority_bounds,
@@ -25,6 +26,7 @@ class ScannerStockAxisInput:
     original_long_protection: tuple[FiniteInterval, ...]
     original_vertex_counts: tuple[int, ...]
     shared_contacts: tuple[tuple[int, FiniteInterval], ...] = ()
+    separations: tuple[StockSeparation, ...] = ()
 
     def __post_init__(self):
         if (len(self.original_vertex_counts) != len(self.original_long_protection)
@@ -159,7 +161,7 @@ def plan_raster_axis_coverage(placement: FormatPlacement, phase, source_extent: 
     return RasterAxisCoverage(source_extent, tuple(extents), starts if direction > 0 else starts[::-1])
 
 
-def scanner_stock_axis_input(outputs, photo_limits, width_axis, *, shared_contacts=()):
+def scanner_stock_axis_input(outputs, photo_limits, width_axis, *, shared_contacts=(), separations=()):
     axis = int(width_axis == BoundaryAxis.Y)
     spans, counts = [], []
     for output in outputs:
@@ -173,7 +175,7 @@ def scanner_stock_axis_input(outputs, photo_limits, width_axis, *, shared_contac
                 upper = value
         spans.append(FiniteInterval(lower, upper))
         counts.append(len(polygon))
-    return ScannerStockAxisInput(photo_limits, tuple(spans), tuple(counts), shared_contacts)
+    return ScannerStockAxisInput(photo_limits, tuple(spans), tuple(counts), shared_contacts, separations)
 
 
 def plan_scanner_stock_axis_coverage(placement, phase, source_extent, measured):
@@ -216,6 +218,14 @@ def plan_scanner_stock_axis_coverage(placement, phase, source_extent, measured):
     starts = fixed_compartment_window_starts(visible, protected, size, long_length)
     if starts is None:
         return None
+    if measured.separations:
+        if {s.index+1 for s in measured.separations}.intersection(i for i, _ in measured.shared_contacts):
+            raise ValueError("clipped contact cannot shorten either crop")
+        minimum, _ = size.composition_dimensions(0., short_length, size.raster_target(long_length))
+        protected = balanced_stock_limits(protected, requirements, fit, measured.separations, minimum)
+        starts = fixed_compartment_window_starts(visible, protected, size, long_length)
+        if starts is None:
+            return None
     return RasterAxisCoverage(source_extent, protected[::direction], starts[::direction], measured)
 
 

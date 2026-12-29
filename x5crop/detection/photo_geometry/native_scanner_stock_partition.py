@@ -15,6 +15,7 @@ from .native_material_compartments import NativeMaterialPartition, observe_mater
 from .native_optical_compartments import OpticalStockCorePlan, optical_compartment_kernels
 from .native_raster_guarded_partition import _terminal_plans
 from .native_raster_divider_contact import coherent_raster_contacts, paired_raster_exteriors
+from .native_raster_stock_extension import RasterStockExtension, StockSeparation, measure_raster_stock_extensions
 from .native_stock_partition import _stock_interval_registration
 from .native_stock_raster_boundary import close_scanner_stock_barrier
 
@@ -30,6 +31,8 @@ class ScannerStockPartitionRead:
     photo_limits: tuple[FiniteInterval, ...] = ()
     first_end_rgb_hex: str = ''
     shared_contacts: tuple[tuple[int, FiniteInterval], ...] = ()
+    extensions: tuple[RasterStockExtension, ...] = ()
+    separations: tuple[StockSeparation, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,9 +126,19 @@ def measure_raster_stock_ends(pixels, query, divider, count, width_lower, work, 
     palette = raster_scanner_palette(divider, query, count)
     if palette is None or divider.source_id != work.source_id:
         return None
-    return read_stock_ends(pixels, query, divider.source_shape, divider.partition,
+    measured = read_stock_ends(pixels, query, divider.source_shape, divider.partition,
         divider.connected_optical.raster_contacts, palette, width_lower, work, replay=replay,
         confirmed=_confirmed_terminals(terminal_stock), divider=divider)
+    optical = divider.connected_optical
+    if measured is None or not measured.photo_limits or not optical.raster_stock_pairs:
+        return measured
+    reads = measure_raster_stock_extensions(pixels, divider.source_shape, query.trace_positions_px,
+        optical.raster_stock_pairs, optical.raster_contacts, optical_compartment_kernels(query),
+        np.asarray(optical.stock.planes), divider.roles, work, replay=None if replay is None else replay.extensions)
+    pairs = {p.index: p for p in optical.raster_stock_pairs}
+    return replace(measured, extensions=reads,
+        separations=tuple(StockSeparation(e.index, pairs[e.index].edge_ids, e.separation)
+                          for e in reads if e.separation is not None))
 
 
 def read_stock_ends(pixels, query, shape, partition, contacts, palette, width_lower, work, *,

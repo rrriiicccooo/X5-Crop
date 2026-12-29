@@ -271,7 +271,7 @@ def _validate_scanner_stock_original_crop(evidence):
             authority_profile_id=output.authority_profile_id)
             for frame, output in zip(placement.frames, evidence.outputs, strict=True))
     if scanner_stock_axis_input(originals, saved.measured_photo_limits, placement.width_axis,
-                               shared_contacts=saved.shared_contacts) != saved:
+                               shared_contacts=saved.shared_contacts, separations=saved.separations) != saved:
         raise ValueError('scanner stock changed its original long-axis crop requirements')
 
 

@@ -422,6 +422,16 @@ def validate_divider_ordinals_source_pixels(source,lane,measurement,compiled,*,r
         if any(observe_partition_exterior(pixels, read.plan) != read.observation for read in stage.reads):
             raise ValueError('global common exterior does not reproduce from the original TIFF')
     raw_qualification = lane['primary_output_qualification']
+    if raw_qualification is not None and (attempt := raw_qualification['scanner_stock_attempt']) is not None:
+        from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import _rgb_bytes
+
+        pixels = rgb if proof.width_axis == BoundaryAxis.Y else rgb.transpose(1, 0, 2)
+        for extension in attempt['proof']['extensions']:
+            pair, = (p for p in proof.connected_optical.raster_stock_pairs if p.index == extension['index'])
+            first, past = pair.core
+            low, high = pair.interval
+            if tuple(extension['original_rgb_hex']) != (_rgb_bytes(pixels[low:first]), _rgb_bytes(pixels[past:high])):
+                raise ValueError('stock extension changed the original scanner pixels')
     raw_evidence = None if raw_qualification is None else raw_qualification['evidence']
     if raw_evidence is not None and raw_evidence['scoped_optical_attempt'] is not None:
         from x5crop.detection.photo_geometry.template_current_output import CurrentOutputQualification

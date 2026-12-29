@@ -308,6 +308,7 @@ class CurrentOutputQualification:
         if (attempt is not None and (not isinstance(attempt, ScannerStockPartitionAttempt)
                 or attempt.work.lane_id != self.lane_id)
                 or measured is not None and (attempt is None or attempt.proof.photo_limits != measured.measured_photo_limits
+                    or attempt.proof.separations != measured.separations
                     or attempt.proof.shared_contacts != measured.shared_contacts)):
             raise ValueError('complete scanner-stock coverage lost its own measured source compartment proof')
         if evidence is None:
@@ -800,7 +801,7 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
     budgets = proposal.direct_use_budget_assessments
     scanner_stock = (None if scanner_stock_attempt is None else scanner_stock_axis_input(
         outputs, scanner_stock_attempt.proof.photo_limits, placement.width_axis,
-        shared_contacts=scanner_stock_attempt.proof.shared_contacts))
+        shared_contacts=scanner_stock_attempt.proof.shared_contacts, separations=scanner_stock_attempt.proof.separations))
     raster_proof = None
     raster_bytes = 0
     cross = lane.cross_competition

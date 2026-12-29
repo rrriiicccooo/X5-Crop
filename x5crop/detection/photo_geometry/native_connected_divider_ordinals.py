@@ -78,6 +78,7 @@ from .native_raster_guarded_partition import (
 from .native_raster_raw_guards import RawDividerGuard, plan_raw_divider_guards
 from .native_raster_divider_contact import RasterDividerContact, RasterDividerWall, coherent_raster_contacts
 from .native_raster_local_face import RasterLocalFaceRead, measure_raster_local_faces
+from .native_raster_stock_extension import RegisteredStockPair, plan_stock_pairs
 from .native_raster_strip_texture import RasterStripTexture, measure_raster_strip_texture
 from .native_scoped_optical_coverage import ConnectedOpticalRails
 from .native_separator_face_extension import _original_face
@@ -136,6 +137,7 @@ class ConnectedDividerOrdinalRead:
     paired_origins: tuple[ObservationId, ...] = ()
     paired_strip: PairedStripRead | None = None
     raster_local_faces: tuple[RasterLocalFaceRead, ...] = ()
+    raster_stock_pairs: tuple[RegisteredStockPair, ...] = ()
     interior_stock_faces: tuple[DividerStockFaceRead, ...] = ()
     terminal_coverage: TerminalPartitionCoverage | None = None
     paired_texture: PairedPartitionTexture | None = None
@@ -385,6 +387,11 @@ class ConnectedDividerOrdinalRead:
             raise ValueError('interior stock faces require independent end frames and all physical walls')
         if self.raster_local_faces and len(self.raster_contacts) != len(self.divider_rgb_hex):
             raise ValueError('local faces need the complete raster wall sequence')
+        if self.raster_stock_pairs and (len(self.raster_contacts) != len(self.divider_rgb_hex)
+                or len(self.ordered_literal_origins) < 2
+                or any(not 0 <= e.index < len(self.raster_contacts) or self.raster_contacts[e.index].clipped
+                       or self.raster_contacts[e.index].narrow_exterior for e in self.raster_stock_pairs)):
+            raise ValueError('extended walls need the original direct partition and unclipped contacts')
         if self.raster_contacts and (self.bounded_scene_read is None
                 or not coherent_raster_contacts(self.raster_contacts)):
             raise ValueError('raster contacts need independent walls in the same measured partition')
@@ -1190,9 +1197,11 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         rays = measure_partition_scene_rays(source, query, scene_read, occupancy, shape, stock, end_width,
                                             anchors, additional, replay_scene_rays)
         local_faces = ()
+        registered_pairs = []
         if len(raster_contacts) == len(walls) and not partition.unassigned:
             local_faces = measure_raster_local_faces(source, shape, query, template, walls, cores, divider_rgbs,
-                bands, all_edges, raw, kernels, additional, replay=None if replay is None else replay.raster_local_faces)
+                bands, all_edges, raw, kernels, additional, replay=None if replay is None else replay.raster_local_faces,
+                registered_pairs=registered_pairs)
         roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
             tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
             allow_scene_role_refutation=False, original_scene_rays=rays, terminal_strip_spans=end_spans,
@@ -1245,6 +1254,10 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         projected_scan = measure_projected_scan(source, shape, query, template, walls, roles, texture, kernels,
             additional, None if replay is None else replay.projected_scan, edges=edges, all_edges=all_edges,
             raw_positions=raw)
+        stock_pairs = ()
+        if registered_pairs and len(literal_origins) >= 2:
+            stock_pairs = plan_stock_pairs(shape[1], query.trace_positions_px, registered_pairs,
+                                           walls, spans, raw, kernels, additional)
         read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
             bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, paired_origins=paired_origins,
             terminal_width=end_width, terminal_height=end_height, raster_contacts=raster_contacts,
@@ -1252,7 +1265,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             terminal_coverage=coverage, paired_texture=texture, terminal_strip_spans=end_spans, literal_coverage=literal,
             raster_texture=raster_texture, stripe_faces=stripe_faces, stripe_width=stripe_width,
             terminal_texture=terminal_texture, regional_faces=regional, short_end=short_end,
-            neighboring_stock=neighboring_stock, projected_scan=projected_scan)
+            neighboring_stock=neighboring_stock, projected_scan=projected_scan, raster_stock_pairs=stock_pairs)
         return read, (), partition, roles
 
     rail_plan = optical_compartment_rail_plan(shape, query.boundary_axis, work.source_id, query.lane_id,

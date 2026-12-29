@@ -66,10 +66,14 @@ class RegisteredMarginPlan:
     # One-based ordinal, expanded trace domain and two limiting exterior depths.
     requests: tuple[tuple[int, int, int, int, int], ...]
     trace_count: int
+    # Signed difference of the two removable depths, in physical scan order.
+    balance_px: tuple[int, ...]
 
     def __post_init__(self):
         rail = self.rails.plan
         if (not self.requests or self.trace_count <= 0 or sum(rail.row_counts) >= self.height
+                or len(self.balance_px) != len(self.requests)
+                or any(type(x) is not int or abs(x) >= self.height for x in self.balance_px)
                 or any(i < 1 or not 0 <= a < b <= rail.cell_count*rail.cell_stride or min(u, v) <= 0
                        or u+v >= self.height for i, a, b, u, v in self.requests)
                 or any(i >= j for (i, *_), (j, *_) in zip(self.requests, self.requests[1:]))):
@@ -123,6 +127,25 @@ def _raw_ranges(proof):
                     yield s.trace_position_intervals_px
 
 
+def _balance(current, earlier, connected, height, cells):
+    """Use one paired observation per cell, never one vote per repeated column."""
+    top, bottom = (c[cells].astype(np.int64) for c in connected)
+    rail = float(np.median(top - bottom)) + height - 1 - 2 * current.center
+    original = 2 * (earlier.center - current.center)
+    if rail * original <= 0:
+        return 0
+    return math.trunc(math.copysign(min(abs(rail), abs(original)), rail))
+
+
+def _trims(available, surplus, balance):
+    """Keep the symmetric reduction and spend extra clearance only on the wider side."""
+    both = min(*available, surplus // 2)
+    trims = [both, both]
+    side = int(balance < 0)
+    trims[side] += min(abs(balance), available[side] - both, surplus - 2 * both)
+    return tuple(trims)
+
+
 def registered_margin_plan(composition, rows, native):
     """Only the added scanner envelope can change, after independent qualification."""
     rails, proof = native
@@ -148,6 +171,7 @@ def registered_margin_plan(composition, rows, native):
         return None
     tilt = math.ceil(height*math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees)))+gap
     requests = []
+    balances = []
     cuts = _unpack_connected_depths(rails)
     for i, (original, row, w) in enumerate(zip(originals, rows, composition.windows, strict=True), 1):
         if (row.geometry_id != w.geometry_id or row.geometry_id != original.geometry_id
@@ -177,20 +201,21 @@ def registered_margin_plan(composition, rows, native):
             continue
         mandatory = _span(original.mandatory_source_footprint + original.envelope.canonical_source_footprint
                           + original.envelope.feasible_source_footprint, 1-k)
-        allowance = min((current.width-w.fixed_size.output_height_px)/2,
-                        min(lo, mandatory.minimum)-current.minimum, current.maximum-max(hi, mandatory.maximum))
+        room = min(lo, mandatory.minimum)-current.minimum, current.maximum-max(hi, mandatory.maximum)
+        surplus = math.floor(current.width-w.fixed_size.output_height_px)
         cells = slice(a//plan.cell_stride, (b-1)//plan.cell_stride+1)
         starts = (current.minimum+.5, height-.5-current.maximum)
         if not all(float(n).is_integer() for n in starts):
             continue
-        for c, start, limit in zip(cuts, starts, plan.row_counts, strict=True):
-            if c[cells].max() >= limit:
-                allowance = 0
-                break
-            allowance = min(allowance, int(c[cells].min())-gap-start)
-        if allowance >= 1:
-            requests.append((i, a, b, *(int(n)+math.floor(allowance)+gap for n in starts)))
-    return RegisteredMarginPlan(rails, tuple(requests), count) if requests else None
+        if any(c[cells].max() >= limit for c, limit in zip(cuts, plan.row_counts, strict=True)):
+            continue
+        allowance = tuple(max(0, math.floor(min(space, int(c[cells].min())-gap-start, surplus)))
+                          for c, start, space in zip(cuts, starts, room, strict=True))
+        balance = _balance(current, _span(original.mandatory_source_footprint, 1-k), cuts, height, cells)
+        if any(_trims(allowance, surplus, balance)):
+            requests.append((i, a, b, *(int(n)+m+gap for n, m in zip(starts, allowance, strict=True))))
+            balances.append(balance)
+    return RegisteredMarginPlan(rails, tuple(requests), count, tuple(balances)) if requests else None
 
 
 def _signed_depths(rgb, anchor, kernels, component):
@@ -284,10 +309,10 @@ def registered_windows(original, rows, plan, encoded):
     k = int(plan.width_axis == BoundaryAxis.Y)
     windows = list(original.windows)
     cuts = _unpack_connected_depths(plan.rails)
-    for j, a, b, top, bottom in plan.requests:
+    for (j, a, b, top, bottom), balance in zip(plan.requests, plan.balance_px, strict=True):
         row, w = rows[j-1], windows[j-1]
         prior = _span(w.required_source_footprint, 1-k)
-        trim = math.inf
+        available = []
         for side, start, goal in ((0, prior.minimum+.5, top), (1, plan.height-.5-prior.maximum, bottom)):
             prefix, first, signed = table[side, a:b].T
             connected = cuts[side][np.arange(a, b)//rail.cell_stride]
@@ -295,10 +320,11 @@ def registered_windows(original, rows, plan, encoded):
                     or np.any(signed > connected) or not first.all()):
                 raise ValueError("literal scanner margin escaped its optical rail")
             clear = np.minimum(first, np.maximum(prefix, signed))
-            trim = min(trim, min(goal, int(clear.min()))-start-gap)
-        if trim < 1:
+            available.append(max(0, math.floor(min(goal, int(clear.min()))-start-gap)))
+        top_trim, bottom_trim = _trims(available, math.floor(prior.width-w.fixed_size.output_height_px), balance)
+        if not (top_trim or bottom_trim):
             continue
-        low, high = prior.minimum+trim, prior.maximum-trim
+        low, high = prior.minimum+top_trim, prior.maximum-bottom_trim
         long = _span(w.mandatory_source_footprint, k)
         bounds = (long.minimum, low, long.maximum, high) if not k else (low, long.minimum, high, long.maximum)
         material = clip_convex_polygon_to_bounds(w.mandatory_source_footprint, bounds)

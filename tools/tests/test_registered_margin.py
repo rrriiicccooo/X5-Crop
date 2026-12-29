@@ -15,7 +15,7 @@ from x5crop.detection.photo_geometry.native_contact_separator_model import Nativ
 from x5crop.detection.photo_geometry.native_optical_exterior import OpticalExteriorPlan
 from x5crop.detection.photo_geometry.native_raster_exterior import RasterExteriorRead, read_raster_exterior
 from x5crop.detection.photo_geometry.native_registered_margin import (
-    RegisteredMarginPlan, _first_unresolved, _signed_depths, registered_margin_plan, registered_windows,
+    RegisteredMarginPlan, _balance, _first_unresolved, _signed_depths, _trims, registered_margin_plan, registered_windows,
 )
 from x5crop.detection.photo_geometry.native_scoped_optical_coverage import ConnectedOpticalRails
 from x5crop.detection.photo_geometry.output_model import fixed_output_coverage
@@ -29,7 +29,7 @@ def scanner(vertical):
     rail = OpticalExteriorPlan('field', 'lane:0', BoundaryAxis.Y if vertical else BoundaryAxis.X,
         'wall', 200, 400, Span(90., 108.), Span(50., 345.), (), (4, 8, 2), (side, side), 40)
     pair = ConnectedOpticalRails(rail, (np.full(rail.cell_count, 19, '<u4').tobytes().hex(),)*2)
-    plan = RegisteredMarginPlan(pair, ((1, 20, 165, 17, 17),), 2)
+    plan = RegisteredMarginPlan(pair, ((1, 20, 165, 17, 17),), 2, (0,))
     return source, RasterExteriorRead(plan, plan.visits, 0, plan.temporary_bytes)
 
 
@@ -66,6 +66,32 @@ def photos(vertical):
 
 
 class RegisteredMarginTest(unittest.TestCase):
+    def test_only_the_confirmed_wider_side_can_spend_an_asymmetric_surplus(self):
+        depths = np.array([22, 22, 20, 15], dtype='<u4'), np.array([18, 17, 18, 17], dtype='<u4')
+        current = Span(9.5, 189.5)
+        self.assertEqual(_balance(current, Span(19.5, 181.5), depths, 200, slice(None)), 2)
+        self.assertEqual(_balance(current, Span(17.5, 179.5), depths, 200, slice(None)), 0)
+        self.assertEqual(_trims((0, 13), 10, -4), (0, 4))
+        self.assertEqual(_trims((17, 0), 9, 13), (9, 0))
+        self.assertEqual(_trims((3, 14), 12, 5), (3, 3))
+        self.assertEqual(_trims((3, 14), 12, -5), (3, 8))
+
+    def test_single_column_can_block_one_side_without_losing_the_other(self):
+        for vertical in (False, True):
+            source, reserve = scanner(vertical)
+            windows, rows, _ = photos(vertical)
+            source[10, 115, 1] = 0
+            read = read_raster_exterior(source.transpose(1, 0, 2) if vertical else source, reserve)
+            plan = replace(reserve.plan, balance_px=(-2,))
+            result = registered_windows(windows, rows, plan, read.profiles_hex)
+            w = result.windows[0]
+            self.assertEqual({p[int(not vertical)] for p in w.required_source_footprint}, {12.5, 184.5})
+            self.assertEqual(w.expected_dimensions(0., w.fixed_size.raster_target(plan.length)), (106., 172.))
+            self.assertEqual(registered_windows(windows, rows, replace(plan, balance_px=(2,)),
+                                                read.profiles_hex), windows)
+            with self.assertRaises(ValueError):
+                replace(w, prior_strip_normal_px=Span(11.5, 186.5)).expected_dimensions(0., (106., 168.))
+
     def test_reversal_needs_both_windows_all_channels_and_another_signed_step(self):
         raw = np.full((60, 16, 3), 50000, np.uint16)
         hits = np.zeros((60, 1), bool)
@@ -110,7 +136,7 @@ class RegisteredMarginTest(unittest.TestCase):
             self.assertEqual(after.prior_strip_normal_px, Span(12.5, 186.5))
             self.assertEqual(after.field_source_footprint, before.mandatory_source_footprint)
             self.assertIs(result.windows[1], windows.windows[1])
-            # A single unknown column stops the whole pair, including its opposite side.
+            # No independent direction was established for this symmetric pair.
             source[10, 115, 1] = 0
             self.assertEqual(deliver(), windows)
             proof.cross_context.competition.runner_up = Row(direct_bindings=(

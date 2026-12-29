@@ -182,7 +182,8 @@ class RasterDividerContactTest(unittest.TestCase):
         return query, SimpleNamespace(source_id='source', lane_id='lane', query_id='baseline',
             width_axis=BoundaryAxis.X, source_shape=(1800, 32),
             partition=SimpleNamespace(compartments=compartments, unassigned=()),
-            connected_optical=SimpleNamespace(bounded_scene_read=object(), raster_contacts=contacts))
+            connected_optical=SimpleNamespace(bounded_scene_read=object(), raster_contacts=contacts,
+                                               raster_stock_pairs=()))
 
     def test_two_independent_bilateral_walls_can_confirm_a_short_exterior(self):
         self.mask[:, :5] = False

@@ -740,8 +740,11 @@ def _validate_fixed_size_outputs(
                 window = _read_common_proof(output, DirectPhotoWindow)
                 cross = [p[int(strip_orientation == "horizontal")] for p in window.requested_source_footprint]
                 prior = window.prior_strip_normal_px
-                if (not math.isclose((min(cross) + max(cross))/2, prior.center, rel_tol=0., abs_tol=1.e-8)
-                        or min(cross) <= prior.minimum or max(cross) >= prior.maximum):
+                if window.field_source_footprint is not None:
+                    if window.registered_strip_dimensions(minimum) != window.joint_spans_px:
+                        raise ValueError(f"{sample_id} changed a registered scanner correction")
+                elif (not math.isclose((min(cross) + max(cross))/2, prior.center, rel_tol=0., abs_tol=1.e-8)
+                      or min(cross) <= prior.minimum or max(cross) >= prior.maximum):
                     raise ValueError(f"{sample_id} changed the original strip centre or extended a side")
                 if window.measured_transport is None:
                     minimum = window.expected_dimensions(0., minimum)

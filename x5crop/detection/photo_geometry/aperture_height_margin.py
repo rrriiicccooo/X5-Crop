@@ -229,6 +229,59 @@ def _reduce(row, w, proof):
     return trial if trial.supported else w
 
 
+def _unobserved_reserve(binding, length, gap):
+    """A distant measured interval is a veto on spending margin, never a local edge."""
+    traces = binding.trace_coordinates_px
+    angles = binding.full_direction_interval_degrees
+    if (binding.evidence != CrossEvidence.DIRECT or not binding.has_aperture_role_authority
+            or not traces or angles is None or binding.native_continuity_constraint or binding.coarse_native_constraint
+            or not (max(traces) < length.minimum or min(traces) > length.maximum)):
+        return None
+    slopes = tuple(math.tan(math.radians(v)) for v in (angles.minimum, angles.maximum))
+    low = binding.role == BoundaryRole.TOP
+    outward = min if low else max
+    return outward((position.minimum if low else position.maximum) + slope * (x - trace)
+                   for trace, position in zip(traces, binding.trace_position_intervals_px, strict=True)
+                   for x in (length.minimum, length.maximum) for slope in slopes) + (-gap if low else gap)
+
+
+def _reserve_extrapolated_sides(owner, plan):
+    """Carry observed runout into the already allocated side, without adding crop authority."""
+    fit = owner.cross_fit
+    if (not fit.direct_pair or fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+            or fit.line_projection_basis != CrossLineProjectionBasis.COMPLETE_PHYSICAL_DIRECTION
+            or owner.native_support_protections or owner.native_support_connections):
+        return plan
+    axis = int(owner.width_axis == BoundaryAxis.Y)
+    source = owner.source_scan_geometry
+    gap = SPEC.transition_gap_px(source.scale_authority.height_axis_px_per_mm.maximum)
+    windows = list(plan.windows)
+    for i, w in enumerate(plan.windows):
+        if (w.saturation_facts or w.guard.cross or w.measured_transport
+                or w.raster_source_footprint or w.field_source_footprint or w.prior_strip_normal_px
+                or w.veto_position_basis or w.requested_source_footprint != w.required_source_footprint):
+            continue
+        length = _span(w.required_source_footprint, axis)
+        available = _span(w.required_source_footprint, 1-axis)
+        original = _span(w.mandatory_source_footprint, 1-axis)
+        if original == available:
+            continue
+        low, high = original.minimum, original.maximum
+        for binding in fit.direct_bindings:
+            limit = _unobserved_reserve(binding, length, gap)
+            if limit is None:
+                continue
+            # Uncertainty beyond the available reserve locks this whole side.
+            # Never clip or replace any original measured requirement.
+            if binding.role == BoundaryRole.TOP:
+                low = min(low, max(available.minimum, limit))
+            elif binding.role == BoundaryRole.BOTTOM:
+                high = max(high, min(available.maximum, limit))
+        if low < original.minimum or high > original.maximum:
+            windows[i] = replace(w, guard=w.guard.include(cross=FiniteInterval(low, high)))
+    return plan.from_windows(plan.inferred_cycle_px, tuple(windows))
+
+
 def measured_height_windows(owner, rows, plan):
     """Replay already registered heights once per member. No new placement or pixel query."""
     from .template_common_output import CommonHOutput
@@ -257,6 +310,7 @@ def measured_height_windows(owner, rows, plan):
         if owner.native_photo_output_size_proof is not None:
             maximum = max(maximum, owner.native_photo_output_size_proof.height_hull_px.maximum)
     else:
+        plan = _reserve_extrapolated_sides(owner, plan)
         groups = [(owner,)]*len(rows)
     pairs = [None if w.lane_ordinal in exterior else _slot(row, w, ps, maximum)
              for row, w, ps in zip(rows, plan.windows, groups, strict=True)]

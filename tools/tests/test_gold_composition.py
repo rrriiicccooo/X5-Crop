@@ -44,6 +44,7 @@ def _fixture(*left_edges):
                     geometry_id=m["geometry_id"], member_budgets=[dict(geometry_id=m["geometry_id"])],
                     fixed_size=dict(frame_width_px=100., frame_height_px=100.), width_axis="x",
                     guard=dict(length=None, cross=None), source_extent=extent,
+                    required_source_footprint=m["mandatory_source_footprint"],
                     mandatory_source_footprint=m["mandatory_source_footprint"]) for m in originals],
                  deskew_assessment={"transform": dict(source_extent=extent, output_extent=extent,
                      matrix=[[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]])})
@@ -52,6 +53,22 @@ def _fixture(*left_edges):
 
 
 class GoldCompositionTest(unittest.TestCase):
+    def test_insufficient_minimum_envelope_is_separate_from_delivery_and_guard(self):
+        record, report = _fixture(49.5)
+        photo, = report['output']['finalization']['output_footprints']
+        photo['mandatory_source_footprint'] = _rectangle(58., 147., 50., 150.)
+        photo['guard']['length'] = dict(minimum=49., maximum=148.)
+        photo['required_source_footprint'] = _rectangle(46.5, 152.5, 46.5, 152.5)
+        row, = photo_composition(record, report)
+        axis = row['source_target']['length']['source_clearance_px']
+        self.assertEqual(axis['mandatory'], {'low': -8.5, 'high': -2.5})
+        self.assertEqual(axis['protected'], {'low': .5, 'high': -1.5})
+        self.assertEqual(axis['delivered'], {'low': 3., 'high': 3.})
+        result = summarize_composition([dict(photo_composition=[row], source_sha256='a')])['source_target']
+        self.assertEqual(result['mandatory_maximum_shortfall_px'], 8.5)
+        self.assertEqual(result['protected_shortfall_photo_count'], 1)
+        self.assertEqual(result['delivered_shortfall_photo_count'], 0)
+
     def test_exact_three_percent_and_one_wide_side_with_identical_area(self):
         record, report = _fixture(49.5)
         row, = photo_composition(record, report)
@@ -78,6 +95,7 @@ class GoldCompositionTest(unittest.TestCase):
         final["output_footprints"][0]["sampling_authority_box"].update(right=200, bottom=400)
         photo = final["output_footprints"][0]
         photo.update(width_axis="y", source_extent=dict(width=200, height=400),
+                     required_source_footprint=_rectangle(46.5, 152.5, 246.5, 352.5),
                      mandatory_source_footprint=_rectangle(49.5, 149.5, 249.5, 349.5))
         report["photo_geometry"]["lanes"][0]["output_footprints"][0] = _member("0", photo["mandatory_source_footprint"])
         final["final_boxes"] = [dict(left=51, right=157, top=252, bottom=358)]

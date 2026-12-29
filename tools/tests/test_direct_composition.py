@@ -6,7 +6,9 @@ import unittest
 
 from tools.tests.affine_tiff_support import sampling_footprint
 from x5crop.domain import Box, FiniteInterval, WorkspaceExtent
-from x5crop.detection.photo_geometry.direct_composition import WindowGuard, compose_source, inferred_cycle
+from x5crop.detection.photo_geometry.direct_composition import (
+    WindowGuard, _companion_reserve, compose_source, inferred_cycle, reserve_inferred_sides,
+)
 from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.detection.photo_geometry.output_model import fixed_output_rectangle
 from x5crop.detection.photo_geometry.source_geometry import SourceFixedOutputSize
@@ -25,6 +27,31 @@ def photo(index, x, w, h):
 
 
 class DirectCompositionTest(unittest.TestCase):
+    def test_inferred_edge_retains_independent_width_from_its_own_parent_only(self):
+        from x5crop.detection.photo_geometry.template_placement import PositionSource
+        ns = SimpleNamespace
+        measured = ns(position_source=PositionSource.OBSERVED_TRANSITION,
+            line_evidence=ns(observation_id='edge', reference_trace_px=45.,
+                             physical_position_offset_px=FiniteInterval.exact(0.)),
+            full_position_interval_px=FiniteInterval(117., 118.))
+        inferred = ns(position_source=PositionSource.INFERRED_SEQUENCE,
+            line_evidence=ns(observation_id='edge', reference_trace_px=45.))
+        frame = ns(start=inferred, end=measured)
+        self.assertEqual(_companion_reserve(frame, 1, 100.), (True, 17.))
+        self.assertEqual(_companion_reserve(frame, -1, 100.), (False, 218.))
+        template = ns(direction=1, frame_width_px=FiniteInterval(95., 99.))
+        owner = ns(frame_member_indices=(), placements=(ns(frames=(frame,), sequence_fit=ns(template=template)),))
+        row = photo(1, 20., 100., 50.)
+        row = replace(row, envelope=replace(row.envelope, canonical_source_footprint=rectangle(17., 50., 106., 53.)))
+        original = compose_source((row,))
+        updated = reserve_inferred_sides(owner, original).windows[0]
+        self.assertEqual(updated.required_source_footprint, original.windows[0].required_source_footprint)
+        self.assertEqual(updated.guard.length.minimum,
+                         max(18., min(p[0] for p in original.windows[0].required_source_footprint)))
+        inferred.line_evidence.observation_id = 'unrelated'
+        self.assertIsNone(_companion_reserve(frame, 1, 100.))
+        self.assertEqual(reserve_inferred_sides(owner, original), original)
+
     def test_strip_correction_preserves_the_centre_and_never_refills_the_other_axis(self):
         original = photo(1, 20., 100., 55.)
         # The physical constraints recede by one pixel at the top and

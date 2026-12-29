@@ -92,6 +92,8 @@ _LANE_RASTER_PATHS = (
     ("raster_exterior", "optical", "prefixes", None),
     ("raster_exterior", "optical", "signed_masks", None),
     (*_OPTICAL, "divider_rgb_hex", None),
+    (*_OPTICAL, "raster_stock_pairs", None, "material_hex"),
+    ("primary_output_qualification", "scanner_stock_attempt", "proof", "extensions", None, "original_rgb_hex", None),
     (*_OPTICAL, "strip_scan", "entry_hex"),
     (*_OPTICAL, "first_strip_scene", "original_rgb_hex"),
     (*_OPTICAL, "sustained_stock", "original_cells", None),

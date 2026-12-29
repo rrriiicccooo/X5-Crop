@@ -153,14 +153,19 @@ def _scanner_columns(w, k, length, clearance):
 
 def _global_trace_count(common, composition, rows):
     """A resolved sequence with complete, independently measured aperture pairs."""
+    from .direct_composition import reserve_inferred_sides
     from .template_cross_model import CrossEvidence
 
     if (not common.budget_supported or common.output_footprints != tuple(rows)
             or common.photo_frame_cross is not None or common.frame_member_indices or common.enclosing_member_indices
             or common.native_photo_output_size_proof is not None or common.exterior_cross_stage is not None
-            or not common.composition.supported or common.composition.inferred_cycle_px
-            or any(w != base and w.measured_transport is None
-                   for w, base in zip(composition.windows, common.composition.windows, strict=True))):
+            or not common.composition.supported or common.composition.inferred_cycle_px):
+        return 0
+    # Compare with the very same longitudinal guard used for delivery. It
+    # changes no short-axis ray and must not suppress the whole strip's read.
+    baseline = reserve_inferred_sides(common, common.composition)
+    if any(w != base and w.measured_transport is None
+           for w, base in zip(composition.windows, baseline.windows, strict=True)):
         return 0
     count = 0
     for member in common.placements:

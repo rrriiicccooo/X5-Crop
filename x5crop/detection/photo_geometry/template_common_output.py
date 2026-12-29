@@ -455,8 +455,10 @@ class CommonHOutput:
         return compose_source(self.output_footprints, inferred_cycle(self.sequence_fit), prior_normals=priors)
 
     def delivery_composition(self, contacts):
+        from .direct_composition import reserve_inferred_sides
         from .measured_transport import measured_transport_windows
-        return measured_transport_windows(self, self.composition, contacts=contacts)
+        plan = measured_transport_windows(self, self.composition, contacts=contacts)
+        return reserve_inferred_sides(self, self.composition, measured=plan)
 
     @property
     def source_scan_geometry(self):

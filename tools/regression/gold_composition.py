@@ -88,7 +88,7 @@ def _union(intervals):
     return min(s[0] for s in intervals), max(s[1] for s in intervals)
 
 
-def _axis_target(axis, length, calibrated, reference, mandatory, guard, models, originals):
+def _axis_target(axis, length, calibrated, reference, mandatory, guard, models, originals, delivered):
     """Geometric diagnostic in the visible source. No permission to shorten a window."""
     target = calibrated * (1 + 2*TARGET)
     cap = min(length, target)
@@ -110,6 +110,14 @@ def _axis_target(axis, length, calibrated, reference, mandatory, guard, models, 
     widest = max((b-a for a, b in retained), default=0.)
     possible = [_span(p, axis) for p in models if p]
     model = _union(possible) if len(possible) == len(models) else None
+
+    def clearance(interval):
+        # Positive is surplus in source pixels. A negative minimum-protection
+        # value can be covered by delivery reserve, even at the opposite edge.
+        if interval is None:
+            return None
+        return {"low": gold[0] - interval[0], "high": interval[1] - gold[1]}
+
     cause = stage = None
     if not fits(both):
         if fits(protected):
@@ -135,6 +143,9 @@ def _axis_target(axis, length, calibrated, reference, mandatory, guard, models, 
         "protected_px": protected[1]-protected[0], "with_reference_px": both[1]-both[0],
         "widest_retained_member_px": widest, "model_union_px": None if model is None else model[1]-model[0],
         "model_contains_reference": None if model is None else model[0] <= gold[0] and gold[1] <= model[1],
+        "source_clearance_px": {"model": clearance(model), "mandatory": clearance(required),
+                                "protected": clearance(protected),
+                                "delivered": clearance(_span(delivered, axis))},
         "reference_exact": fits(gold, target), "protected_exact": fits(both, target),
         "reference_within_target": fits(gold), "protected_within_target": fits(both),
         "limiting_protection": cause, "limiting_stage": stage,
@@ -157,7 +168,8 @@ def _source_target(footprint, original, polygon, extent):
     mandatory = visible(footprint["mandatory_source_footprint"])
     k = int(footprint["width_axis"] == "y")
     return {name: _axis_target(axis, (extent.width, extent.height)[axis], footprint["fixed_size"][field],
-                                polygon, mandatory, footprint["guard"][name], models, originals)
+                                polygon, mandatory, footprint["guard"][name], models, originals,
+                                footprint["required_source_footprint"])
             for name, axis, field in (("length", k, "frame_width_px"), ("cross", 1-k, "frame_height_px"))}
 
 
@@ -256,6 +268,10 @@ def _summarize_targets(rows):
     pairs = [(r["source_target"]["length"], r["source_target"]["cross"]) for r in rows]
     result = {key+"_count": sum(a[key] and b[key] for a, b in pairs)
               for key in ("reference_exact", "protected_exact", "reference_within_target", "protected_within_target")}
+    for stage in ("mandatory", "protected", "delivered"):
+        gaps = [min(v for axis in pair for v in axis["source_clearance_px"][stage].values()) for pair in pairs]
+        result[stage + "_shortfall_photo_count"] = sum(v < 0 for v in gaps)
+        result[stage + "_maximum_shortfall_px"] = max((max(0., -v) for v in gaps), default=0.)
     causes = Counter()
     for length, cross in pairs:
         a, b = length["protected_within_target"], cross["protected_within_target"]
