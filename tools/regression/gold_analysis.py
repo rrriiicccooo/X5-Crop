@@ -62,11 +62,11 @@ from .gold_geometry import (
 from .report_validation import _read_common_proof, validate_current_report_record, validate_placement_feature_record
 from .gold_native_association import native_association_diagnostic
 from .gold_native_connections import native_local_connection_diagnostic
-from .gold_composition import photo_composition, summarize_composition
+from .gold_composition import composition_by_format, photo_composition, summarize_composition
 
 
-ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v79"
-ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v81"
+ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v80"
+ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v82"
 RETAINED_PLACEMENT_SCOPE = "retained_canonical_conditional_independent_phase_source_size_review_native_member_review_complete_common_output_and_window_center_review"
 STAGE_INDEX_CONTRACT = "x5crop_gold_optimization_stage_index_v1"
 STAGE_ONE_MAX_LATTICE_RESIDUAL_FRACTION = 0.02
@@ -3316,6 +3316,7 @@ def _summary(
     return {
         "summary_schema": ANALYSIS_SUMMARY_SCHEMA,
         "photo_composition": summarize_composition(records),
+        "photo_composition_by_format": composition_by_format(records),
         "validation_role": "development_gold_diagnostic",
         "result_disposition": (
             "development_detection_gate_ready_not_formal_delivery"

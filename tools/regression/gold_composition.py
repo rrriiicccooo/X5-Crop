@@ -8,16 +8,16 @@ import math
 import numpy as np
 
 from x5crop.detection.photo_geometry.joint_axis_geometry import _intersect_joint_polygons
-from x5crop.detection.photo_geometry.output_model import sampling_authority_bounds
+from x5crop.detection.photo_geometry.output_model import sampling_authority_bounds, visible_mandatory_footprint
 from x5crop.domain import Box, WorkspaceExtent
 from x5crop.geometry.affine import AffineCoordinateTransform
 from x5crop.geometry.convex import clip_convex_polygon_to_bounds, convex_hull, signed_area
 
 from .gold_boundary_features import intersection
-from .gold_geometry import _canonical_gold_geometry, _has_frame_overlap
+from .gold_geometry import FIXED_SIZE_MARGIN_RATIO_PER_SIDE, _canonical_gold_geometry, _has_frame_overlap
 
 
-TARGET = 0.03
+TARGET = FIXED_SIZE_MARGIN_RATIO_PER_SIDE
 AXES = (("sequence_start", "sequence_end"), ("cross_low", "cross_high"))
 
 
@@ -80,6 +80,87 @@ def _neighbor_areas(own, others, area):
             "extra_area_px2": extra, "extra_fraction": extra/area}
 
 
+def _span(points, axis):
+    return min(p[axis] for p in points), max(p[axis] for p in points)
+
+
+def _union(intervals):
+    return min(s[0] for s in intervals), max(s[1] for s in intervals)
+
+
+def _axis_target(axis, length, calibrated, reference, mandatory, guard, models, originals):
+    """Geometric diagnostic in the visible source. No permission to shorten a window."""
+    target = calibrated * (1 + 2*TARGET)
+    cap = min(length, target)
+    gold = _span(reference, axis)
+    required = _span(mandatory, axis)
+    protected = (required if guard is None else
+                 _union((required, (guard["minimum"], guard["maximum"]))))
+    both = _union((protected, gold))
+
+    def fits(interval, size=cap):
+        low, high = interval
+        return max(-.5, high-size) <= min(low, length-.5-size)
+
+    # Compare one-dimensional envelopes only. An original scanner envelope
+    # may already have been reduced by a later, independently replayed proof.
+    retained = [(max(a, required[0]), min(b, required[1]))
+                for a, b in (_span(p, axis) for p in originals)]
+    retained = [(a, b) for a, b in retained if a <= b]
+    widest = max((b-a for a, b in retained), default=0.)
+    possible = [_span(p, axis) for p in models if p]
+    model = _union(possible) if len(possible) == len(models) else None
+    cause = stage = None
+    if not fits(both):
+        if fits(protected):
+            cause = "reference_and_protection"
+        elif widest > cap:
+            cause = "single_member"
+        elif retained and not fits(_union(retained)):
+            cause = "member_union"
+        else:
+            cause = "additional_protection"
+        if model is None:
+            stage = "missing_visible_model"
+        elif any(not fits(s) for s in possible):
+            stage = "single_model"
+        elif not fits(model):
+            stage = "model_union"
+        elif not fits(_union((model, gold))):
+            stage = "model_and_reference"
+        else:
+            stage = "additional_extent"
+    return {
+        "target_px": target, "source_px": length, "target_exceeds_source": target > length,
+        "protected_px": protected[1]-protected[0], "with_reference_px": both[1]-both[0],
+        "widest_retained_member_px": widest, "model_union_px": None if model is None else model[1]-model[0],
+        "model_contains_reference": None if model is None else model[0] <= gold[0] and gold[1] <= model[1],
+        "reference_exact": fits(gold, target), "protected_exact": fits(both, target),
+        "reference_within_target": fits(gold), "protected_within_target": fits(both),
+        "limiting_protection": cause, "limiting_stage": stage,
+    }
+
+
+def _source_target(footprint, original, polygon, extent):
+    """Join the delivered slot to every member of the selected output, never to a runner."""
+    members = original.get("members", (original,))
+    if (not members or [m["geometry_id"] for m in members] != [b["geometry_id"] for b in footprint["member_budgets"]]
+            or footprint["width_axis"] not in ("x", "y") or WorkspaceExtent(**footprint["source_extent"]) != extent):
+        raise ValueError("composition lost the delivered geometry, source axes or member order")
+
+    def visible(points):
+        return visible_mandatory_footprint(tuple(map(tuple, points)), extent)
+
+    bounds = (-.5, -.5, extent.width-.5, extent.height-.5)
+    models = [_clip(tuple(map(tuple, m["envelope"]["feasible_source_footprint"])), bounds) for m in members]
+    originals = [visible(m["mandatory_source_footprint"]) for m in members]
+    mandatory = visible(footprint["mandatory_source_footprint"])
+    k = int(footprint["width_axis"] == "y")
+    return {name: _axis_target(axis, (extent.width, extent.height)[axis], footprint["fixed_size"][field],
+                                polygon, mandatory, footprint["guard"][name], models, originals)
+            for name, axis, field in (("length", k, "frame_width_px"), ("cross", 1-k, "frame_height_px"))}
+
+
 def photo_composition(record: dict, report: dict) -> list[dict]:
     """Consume a validated report. Keep the physical ordinal even for a blank exposure."""
     if report["decision"]["status"] != "approved_auto":
@@ -123,10 +204,14 @@ def photo_composition(record: dict, report: dict) -> list[dict]:
             continue
         corners[i] = tuple(transform.map_point(*map(float, intersection(h, w))) for h in gold["shared_edges"] for w in pair)
 
-    for row, footprint in zip(rows, final["output_footprints"], strict=True):
+    originals = (item for lane in report["photo_geometry"]["lanes"] for item in lane["output_footprints"])
+    for row, footprint, original in zip(rows, final["output_footprints"], originals, strict=True):
         i = row["frame_index"]
+        if original["geometry_id"] != footprint["geometry_id"]:
+            raise ValueError("composition changed the delivered slot order")
         if i not in corners:
             continue
+        row["source_target"] = _source_target(footprint, original, polygons[i], transform.source_extent)
         box = Box(**row["final_box"])
         bounds = tuple(v-.5 for v in (box.left, box.top, box.right, box.bottom))
         authority = sampling_authority_bounds(Box(**footprint["sampling_authority_box"]), transform.source_extent)
@@ -167,6 +252,31 @@ def _distribution(values):
             "p50": float(np.median(samples)), "p90": float(np.percentile(samples, 90))}
 
 
+def _summarize_targets(rows):
+    pairs = [(r["source_target"]["length"], r["source_target"]["cross"]) for r in rows]
+    result = {key+"_count": sum(a[key] and b[key] for a, b in pairs)
+              for key in ("reference_exact", "protected_exact", "reference_within_target", "protected_within_target")}
+    causes = Counter()
+    for length, cross in pairs:
+        a, b = length["protected_within_target"], cross["protected_within_target"]
+        if not (a and b):
+            causes["cross" if a else "length" if b else "both"] += 1
+    result["outside_target_axes"] = dict(causes)
+    for name in ("length", "cross"):
+        axis = [r["source_target"][name] for r in rows]
+        limited = [a for a in axis if not a["protected_within_target"]]
+        fits_model = [a for a in limited if a["limiting_stage"] in ("model_and_reference", "additional_extent")]
+        result[name] = {
+            "target_exceeds_source_count": sum(a["target_exceeds_source"] for a in axis),
+            "outside_target_count": len(limited),
+            "limiting_protection": dict(Counter(a["limiting_protection"] for a in limited)),
+            "limiting_stage": dict(Counter(a["limiting_stage"] for a in limited)),
+            "model_fits_count": len(fits_model),
+            "model_fits_but_misses_reference_count": sum(not a["model_contains_reference"] for a in fits_model),
+        }
+    return result
+
+
 def summarize_composition(records) -> dict:
     """Count actual exported slots, not proposal rectangles or unique source photos."""
     tasks = [r for r in records if r.get("photo_composition")]
@@ -184,6 +294,10 @@ def summarize_composition(records) -> dict:
         "exported_source_count": len({r["source_sha256"] for r in tasks}),
         "output_slot_count": len(rows),
         "measurable_photo_count": len(measured),
+        "source_target": _summarize_targets(measured),
+        "opposite_mean_difference_over_two_points_count": sum(
+            max(abs(s["left"]-s["right"]), abs(s["top"]-s["bottom"])) > .02 for s in by_side),
+        "widest_side_mean_over_five_percent_count": sum(max(s.values()) > .05 for s in by_side),
         "unavailable_reasons": dict(Counter(r["unavailable_reason"] for r in rows if r["unavailable_reason"])),
         "four_sides_within_target_count": sum(r["four_sides_within_target"] for r in measured),
         "area_equivalent_within_target_count": sum(r["area_equivalent_within_target"] for r in measured),
@@ -208,3 +322,10 @@ def summarize_composition(records) -> dict:
         "neighbor_area": {k: _distribution(n[k] for n in neighbors)
                           for k in ("area_px2", "fraction", "intrinsic_overlap_px2", "extra_area_px2", "extra_fraction")},
     }
+
+
+def composition_by_format(records):
+    groups = {}
+    for record in records:
+        groups.setdefault(record["format_id"], []).append(record)
+    return {name: summarize_composition(items) for name, items in sorted(groups.items())}

@@ -3,11 +3,20 @@
 import json
 import unittest
 
-from tools.regression.gold_composition import photo_composition, summarize_composition
+from tools.regression.gold_composition import composition_by_format, photo_composition, summarize_composition
 
 
 def _line(name, a, b):
     return {"line_id": name, "points_raw": [a, b], "review_basis": "directly_visible"}
+
+
+def _rectangle(a, b, top=49.5, bottom=149.5):
+    return [[a, top], [b, top], [b, bottom], [a, bottom]]
+
+
+def _member(name, protected, possible=None):
+    return dict(geometry_id=name, mandatory_source_footprint=protected,
+                envelope=dict(feasible_source_footprint=possible or protected))
 
 
 def _fixture(*left_edges):
@@ -28,12 +37,18 @@ def _fixture(*left_edges):
     record = {"confirmed_geometry": {"slots": slots, "frames": frames, "boundary_pool": pool,
         "shared_edges": [_line("low", [0, 49.5], [256, 49.5]), _line("high", [0, 149.5], [256, 149.5])]}}
     extent = dict(width=400, height=200)
+    originals = [_member(str(i), _rectangle(a, a+100) if a is not None else _rectangle(0, 10))
+                 for i, a in enumerate(left_edges)]
     final = dict(frame_export_performed=True, official_tiff_count=len(slots), final_boxes=boxes,
-                 output_footprints=[{"sampling_authority_box": dict(left=0, top=0, right=400, bottom=200)}
-                                    for _ in slots],
+                 output_footprints=[dict(sampling_authority_box=dict(left=0, top=0, right=400, bottom=200),
+                    geometry_id=m["geometry_id"], member_budgets=[dict(geometry_id=m["geometry_id"])],
+                    fixed_size=dict(frame_width_px=100., frame_height_px=100.), width_axis="x",
+                    guard=dict(length=None, cross=None), source_extent=extent,
+                    mandatory_source_footprint=m["mandatory_source_footprint"]) for m in originals],
                  deskew_assessment={"transform": dict(source_extent=extent, output_extent=extent,
                      matrix=[[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]])})
-    return record, {"decision": {"status": "approved_auto"}, "output": {"finalization": final}}
+    return record, {"decision": {"status": "approved_auto"}, "output": {"finalization": final},
+                    "photo_geometry": {"lanes": [{"output_footprints": originals}]}}
 
 
 class GoldCompositionTest(unittest.TestCase):
@@ -61,12 +76,19 @@ class GoldCompositionTest(unittest.TestCase):
             source_extent=dict(width=200, height=400), output_extent=dict(width=210, height=410),
             matrix=[[1., 0., 4.], [0., 1., 5.], [0., 0., 1.]])
         final["output_footprints"][0]["sampling_authority_box"].update(right=200, bottom=400)
+        photo = final["output_footprints"][0]
+        photo.update(width_axis="y", source_extent=dict(width=200, height=400),
+                     mandatory_source_footprint=_rectangle(49.5, 149.5, 249.5, 349.5))
+        report["photo_geometry"]["lanes"][0]["output_footprints"][0] = _member("0", photo["mandatory_source_footprint"])
         final["final_boxes"] = [dict(left=51, right=157, top=252, bottom=358)]
         row, = photo_composition(record, report)
         self.assertTrue(row["four_sides_within_target"])
         self.assertEqual(row["sides"]["sequence_start"]["tiff_side"], "bottom")
         self.assertEqual(row["sides"]["cross_high"]["tiff_side"], "right")
         self.assertEqual(row["sides"]["sequence_end"]["minimum_px"], 3.)
+        self.assertEqual(row["source_target"]["length"]["source_px"], 400)
+        self.assertEqual(row["source_target"]["cross"]["source_px"], 200)
+        self.assertTrue(row["source_target"]["length"]["model_contains_reference"])
         # Tilt in the final raster makes a corner too wide although the mean remains on target.
         final["deskew_assessment"]["transform"]["matrix"][0] = [1., .01, 1.005]
         tilted, = photo_composition(record, report)
@@ -82,6 +104,92 @@ class GoldCompositionTest(unittest.TestCase):
         self.assertFalse(row["four_sides_within_target"])
         self.assertFalse(row["area_equivalent_within_target"])
         self.assertIn("cropped", row["outside_target_reasons"])
+
+    def test_short_scan_and_optional_narrower_target_are_distinct_from_final_pixel_quality(self):
+        record, report = _fixture(49.5)
+        photo = report["output"]["finalization"]["output_footprints"][0]
+        photo["fixed_size"]["frame_height_px"] = 190.
+        photo["mandatory_source_footprint"] = _rectangle(49.5, 149.5, -12., 215.)
+        row, = photo_composition(record, report)
+        cross = row["source_target"]["cross"]
+        self.assertEqual(cross["protected_px"], 200.)
+        self.assertTrue(cross["target_exceeds_source"])
+        self.assertFalse(cross["reference_exact"])
+        self.assertFalse(cross["protected_exact"])
+        self.assertTrue(cross["protected_within_target"])
+        self.assertIsNone(cross["limiting_protection"])
+        self.assertTrue(row["four_sides_within_target"])
+
+    def test_single_member_combined_members_guards_and_model_misses_are_separate(self):
+        record, report = _fixture(49.5)
+        photo = report["output"]["finalization"]["output_footprints"][0]
+        original = report["photo_geometry"]["lanes"][0]["output_footprints"][0]
+        left, right = _rectangle(43.5, 149.5), _rectangle(49.5, 155.5)
+        full, model = _rectangle(43.5, 155.5), _rectangle(49.5, 149.5)
+        members = [_member("a", left, model), _member("b", right, model)]
+        original["members"] = members
+        photo["member_budgets"] = [dict(geometry_id="a"), dict(geometry_id="b")]
+        photo["mandatory_source_footprint"] = full
+
+        def length():
+            return photo_composition(record, report)[0]["source_target"]["length"]
+
+        self.assertEqual(length()["limiting_protection"], "member_union")
+        self.assertEqual(length()["limiting_stage"], "additional_extent")
+        members[1] = _member("b", full, _rectangle(54., 154.))
+        self.assertEqual(length()["limiting_protection"], "single_member")
+        members[0] = _member("a", left, _rectangle(54., 154.))
+        self.assertFalse(length()["model_contains_reference"])
+        self.assertEqual(length()["limiting_stage"], "additional_extent")
+        members[1] = _member("b", full, _rectangle(58., 158.))
+        self.assertEqual(length()["limiting_stage"], "model_and_reference")
+        members[0] = _member("a", left, model)
+        self.assertEqual(length()["limiting_stage"], "model_union")
+        members[1] = _member("b", full)
+        self.assertEqual(length()["limiting_stage"], "single_model")
+        members[1] = _member("b", full, _rectangle(-200., -100.))
+        self.assertEqual(length()["limiting_stage"], "missing_visible_model")
+        self.assertIsNone(length()["model_contains_reference"])
+        # An outer scanner obligation has already been reduced. It cannot be
+        # blamed for an excess introduced by the additional transport guard.
+        photo["mandatory_source_footprint"] = model
+        photo["guard"]["length"] = dict(minimum=42., maximum=145.)
+        self.assertEqual(length()["widest_retained_member_px"], 100.)
+        self.assertEqual(length()["limiting_protection"], "additional_protection")
+        photo["member_budgets"].reverse()
+        with self.assertRaisesRegex(ValueError, "member order"):
+            length()
+
+    def test_reference_and_original_slot_order_are_checked_independently(self):
+        record, report = _fixture(49.5, 180.)
+        footprints = report["output"]["finalization"]["output_footprints"]
+        footprints[0]["mandatory_source_footprint"] = _rectangle(42.5, 142.5)
+        target = photo_composition(record, report)[0]["source_target"]["length"]
+        self.assertTrue(target["reference_exact"])
+        self.assertEqual(target["limiting_protection"], "reference_and_protection")
+        footprints.reverse()
+        with self.assertRaisesRegex(ValueError, "slot order"):
+            photo_composition(record, report)
+
+    def test_format_groups_keep_slot_counts_and_separate_source_and_export_limits(self):
+        record, report = _fixture(49.5)
+        final = report["output"]["finalization"]
+        final["final_boxes"][0].update(left=43, right=150)
+        member = report["photo_geometry"]["lanes"][0]["output_footprints"][0]
+        member["envelope"]["feasible_source_footprint"] = _rectangle(49.5, 149.5, 57., 157.)
+        final["output_footprints"][0]["guard"]["cross"] = dict(minimum=33., maximum=140.)
+        rows = photo_composition(record, report)
+        items = [dict(format_id="half", source_sha256="A", photo_composition=rows),
+                 dict(format_id="135", source_sha256="B", photo_composition=[])]
+        split = composition_by_format(items)
+        self.assertEqual(split["135"]["measurable_photo_count"], 0)
+        self.assertEqual(split["half"]["opposite_mean_difference_over_two_points_count"], 1)
+        self.assertEqual(split["half"]["widest_side_mean_over_five_percent_count"], 1)
+        self.assertEqual(split["half"]["source_target"]["outside_target_axes"], {"cross": 1})
+        self.assertEqual(split["half"]["source_target"]["protected_exact_count"], 0)
+        self.assertEqual(split["half"]["source_target"]["reference_exact_count"], 1)
+        self.assertEqual(split["half"]["source_target"]["length"]["model_fits_but_misses_reference_count"], 0)
+        self.assertEqual(split["half"]["source_target"]["cross"]["model_fits_but_misses_reference_count"], 1)
 
     def test_neighbor_area_respects_actual_authority_and_subtracts_inherent_overlap(self):
         record, report = _fixture(49.5, 147.5)
