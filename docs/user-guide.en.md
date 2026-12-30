@@ -54,6 +54,8 @@ goes to review.
 If the scan extends well beyond a short strip, X5 Crop checks the film base after the last photo and any
 image detail farther along the scan. It excludes distant detail only when it cannot belong to the last photo,
 even at the maximum tilt. Your selected frame count and blank exposures are preserved.
+When measurements from several photos confirm the edges and spacing, X5 Crop uses them to check
+estimated positions and reduce excess border on the wider side.
 
 When shadows resemble the film base, X5 Crop compares colour changes at two scales and checks the end of
 the strip along multiple lines. If only one side of a gap is clear, X5 Crop checks the opposite edge
@@ -78,7 +80,9 @@ scan area, the same fixed crop must preserve the entire photo under both interpr
 If your count includes a blank first exposure, X5 Crop keeps that slot and checks the positions of the
 following photos and the end of the scan. The darkness of the leader alone cannot establish the edges of
 a blank frame. X5 Crop can measure width and height from other photos and check the visible image in
-every column. If the same fixed crops safely cover every possible arrangement, it can write the TIFFs
+every column. A clear, continuous gap between two interior photos lets X5 Crop check the measured
+edges of both photos and trim excess film base. It preserves the blank frame and the area where
+it meets the first photo. If the same fixed crops safely cover every possible arrangement, it can write the TIFFs
 automatically, including the blank frame. If a crop could miss an image or match the wrong frame, the
 entire scan goes to review.
 

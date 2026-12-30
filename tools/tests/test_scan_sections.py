@@ -3,7 +3,7 @@
 from dataclasses import replace
 from types import SimpleNamespace as Row
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -14,10 +14,10 @@ from x5crop.domain import Box, FiniteInterval as Span
 from x5crop.detection.photo_geometry.native_profile_scan import ProfileScanProtection, _with_sections
 from x5crop.detection.photo_geometry.native_scan_sections import ConnectedRailCells, ScanSection, scan_sections
 from x5crop.detection.photo_geometry.source_geometry import SourceFixedOutputSize
-from x5crop.detection.photo_geometry.template_bracketed_output import InteriorScanProtection
+from x5crop.detection.photo_geometry.template_bracketed_output import BracketedProtection, InteriorScanProtection
 from x5crop.detection.photo_geometry.template_scan_delivery import (
     _Witnesses, _local_window, _peak_limits, _reductions, _rim_axes, _rim_centers, _terminal_span,
-    _reserved_limits, field_delivery, measured_material_window,
+    _reserved_limits, _seam_window, field_delivery, measured_material_window,
 )
 
 
@@ -39,7 +39,8 @@ class ScannerSectionTest(unittest.TestCase):
 
         members = (member(352, 15.), member(352, 14.))
         def review(s=sections, visits=10**6, capacity=10**6):
-            return _reserved_limits(s, limits, coverage, members, visits, capacity)
+            result = _reserved_limits(s, limits, coverage, members, visits, capacity)
+            return None if result is None else result[0]
 
         self.assertEqual(review(), (original, original, Span(11.5, 180.), Span(14., 185.5), original))
         self.assertIsNone(review(visits=1))
@@ -356,6 +357,36 @@ class ScannerSectionTest(unittest.TestCase):
                 self.assertEqual(_terminal_span(w, (member,), long, short, 359.1 if i else 40.9), long)
                 self.assertEqual(_terminal_span(replace(w, guard=w.guard.include(length=long)),
                                                 (member,), long, short, limit), long)
+
+    def test_seam_keeps_the_already_proved_rail_and_all_orthogonal_tips(self):
+        for vertical in (False, True):
+            plan, rows, _ = strip(vertical)
+            w, row = plan.windows[0], rows[0]
+            def shape(points):
+                return tuple((b, a) for a, b in reversed(points)) if vertical else points
+            original = shape(((40., 0.), (140., 10.), (140., 190.), (40., 199.)))
+            window = shape(((40., 0.), (140., 0.), (140., 199.), (40., 199.)))
+            photo = shape(((52., 8.), (138., 8.), (138., 192.), (52., 192.)))
+            w = replace(w, fixed_size=SourceFixedOutputSize("strip", 91., 181.), joint_spans_px=(100., 199.),
+                        mandatory_source_footprint=original, requested_source_footprint=window,
+                        required_source_footprint=window)
+            scan = Mock(spec=BracketedProtection)
+            row.mandatory_source_footprint = original
+            row.members = (row,)
+            row.enclosing_veto_indices = ()
+            row.raster_axis_long_start_px = row.native_compartment_protection = None
+            row.envelope = Row(lane_ordinal=1, canonical_source_footprint=photo, feasible_source_footprint=photo)
+            member = Row(output_footprints=(row,), optical_original_outputs=(row,), bracketed_protection=scan)
+            cross = measured_material_window(w, row, 1-int(vertical), Span(0., 199.), 2., 196.)
+            trial = _seam_window(cross, row, (member,), scan, (True, 44.9))
+            self.assertTrue(trial.supported)
+            self.assertEqual(trial.field_source_footprint, original)
+            self.assertEqual(trial.joint_spans_px, (96., 194.))
+            self.assertIn(shape(((44., 2.),))[0], trial.mandatory_source_footprint)
+            self.assertIn(shape(((44., 196.),))[0], trial.mandatory_source_footprint)
+            self.assertIs(_seam_window(cross, row, (member,), scan, (False, 137.)), cross)
+            row.enclosing_veto_indices = (0,)
+            self.assertIs(_seam_window(cross, row, (member,), scan, (True, 44.9)), cross)
 
     def test_replay_veto_sees_exact_final_window(self):
         def plan(edge):

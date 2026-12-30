@@ -10,7 +10,7 @@ from x5crop.detection.photo_geometry.native_interior_pair_conflict import covers
 from x5crop.detection.photo_geometry.native_separated_rim import (
     _Rim, _transverse_chords, _transverse_chord_height,
 )
-from x5crop.detection.photo_geometry.template_bracketed_output import _transverse_grid_span
+from x5crop.detection.photo_geometry.template_bracketed_output import anchored_grid_span
 from x5crop.detection.photo_geometry.template_model import SequenceBindingUse
 
 
@@ -101,11 +101,11 @@ class TransverseProtectionTest(unittest.TestCase):
                   model_role_positions_px=[10., 100., 110., 200., 210., 300.])
         broad = Span(0., 400.)
         for i, mid in ((2, 110.), (3, 200.)):
-            span = _transverse_grid_span(fit, i, broad)
+            span = anchored_grid_span(fit, i, broad, end_index=5)
             self.assertAlmostEqual(span.minimum, mid-3., places=5)
             self.assertAlmostEqual(span.maximum, mid+3., places=5)
-        self.assertIs(_transverse_grid_span(fit, 5, broad), broad)
+        self.assertIs(anchored_grid_span(fit, 5, broad, end_index=5), broad)
         fit.model_role_positions_px[3] = 230.
-        self.assertIsNone(_transverse_grid_span(fit, 3, broad))
+        self.assertIsNone(anchored_grid_span(fit, 3, broad, end_index=5))
         fit.adjacency_relations = (Row(),)
-        self.assertIs(_transverse_grid_span(fit, 3, broad), broad)
+        self.assertIs(anchored_grid_span(fit, 3, broad, end_index=5), broad)

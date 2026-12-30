@@ -6,8 +6,10 @@ import unittest
 
 from x5crop.domain import EvidenceState, FiniteInterval, ObservationId, PositiveInterval, WorkspaceExtent
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
-from x5crop.detection.photo_geometry.model import BoundaryAxis, PositionSource
-from x5crop.detection.photo_geometry.native_signed_seam import _signed_limit
+from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryEvidenceState, PositionSource
+from x5crop.detection.photo_geometry.native_literal_stock import InteriorStockAnchor, _interior_anchors
+from x5crop.detection.photo_geometry.native_signed_seam import _signed_limit, reserved_seam_limits
+from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis as Basis
 from x5crop.detection.photo_geometry.template_current_output import guarded_current_window_bounds
 from x5crop.detection.photo_geometry.template_model import SequenceBindingUse, SequenceRoleLineEvidence
 from x5crop.detection.photo_geometry.template_phase_model import SourceFrameWidthTopologyFact, SourceStockAdjacencySupport
@@ -97,3 +99,88 @@ class SignedSeamTest(unittest.TestCase):
         self.assertEqual(charge(work, storage, topology), (work, storage, True))
         self.assertEqual(charge(work-1, storage, topology), base)
         self.assertEqual(charge(work, storage-1, topology), base)
+
+    def test_aggregate_can_preserve_but_never_replace_original_rays(self):
+        region = PhysicalLineRegion(10., ((90., 0.), (91., 0.)))
+        bounds = FiniteInterval(80., 100.)
+        traces = (5, 15)
+        part = Record(ordinal=2, witness_indices=(0,), original_trace_bounds=((5, bounds), (15, bounds)))
+        parts = (None, part, Record(witness_indices=(), original_trace_bounds=(), ordinal=3), None)
+        raw = {t: Record(transition_id=t, query_id='q', trace_coordinate_px=t, polarity=-1,
+                         physical_position_interval_px=FiniteInterval(88., 92.)) for t in traces}
+        edge = Record(measurement_basis=Basis.DIRECT_WITH_AGGREGATE, evidence_state=BoundaryEvidenceState.SUPPORT,
+            observation_id="edge", physical_line_region=region, sequence_connection_constraint=None,
+            effective_full_position_interval_px=bounds, trace_coordinates_px=traces, transition_ids=traces, polarity=-1)
+        work = Record(remaining_visits=10**6, remaining_bytes=10**6, reserve=lambda *a, **kw: True)
+
+        def anchors():
+            return _interior_anchors(parts, (bounds,)*5, (edge,), raw, traces, work)
+
+        self.assertEqual(anchors(), (InteriorStockAnchor(3, "edge", -1, traces, region),))
+        edge.measurement_basis = Basis.CROSS_HEIGHT_AGGREGATE
+        self.assertFalse(anchors())
+        edge.measurement_basis = Basis.DIRECT_TRACE
+        raw[5].query_id = 'other'
+        self.assertFalse(anchors())
+        raw[5].query_id = 'q'
+        raw[5].physical_position_interval_px = FiniteInterval(88., 101.)
+        self.assertFalse(anchors())
+        raw[5].physical_position_interval_px = bounds
+        work.remaining_visits = 0
+        self.assertFalse(anchors())
+
+    def reserved(self, low):
+        self.build(low=low)
+        fit = self.placement.sequence_fit
+        fit.role_bindings = [None]*4 + fit.role_bindings + [None]*2
+        self.placement.frames = (None, None, *self.placement.frames, None)
+        missing = 6 if low else 5
+        fit.frame_width_inference.inferred_role_indices = (missing,)
+        fact = SourceFrameWidthTopologyFact(3, (missing,), FiniteInterval(-2., 20.), 10., EvidenceState.UNAVAILABLE)
+        topology = Record(facts=(fact,), source_frame_width_authority_id="width")
+        anchors, direct, records = [], [], []
+        for i, b in enumerate(fit.role_bindings):
+            if b is None:
+                continue
+            direct.append(Record(role_index=i, state=EvidenceState.SUPPORTED, observation_id=b.observation_id,
+                                 trace_coordinates_px=(10,)))
+            anchors.append(InteriorStockAnchor(i//2+1, b.observation_id, -1 if i%2 else 1,
+                                              (i,), b.line_evidence.physical_line_region))
+            records.append((i, 10, None))
+        authority = Record(state=EvidenceState.SUPPORTED, facts=tuple(direct))
+        phase = Record(direct_role_binding_authority=authority, source_frame_width_topology_assessment=topology)
+        member = Record(phase_assessment=phase, adjacency=Record(state=EvidenceState.SUPPORTED),
+                        placement=self.placement, source_frame_width_authority=Record(authority_id="width"),
+                        output_footprints=(None, None, *self.rows, None),
+                        guarded_optical_intervals=(None, None, *self.intervals, None))
+        coverage = Record(interior_anchors=tuple(anchors), reserved=Record(scene_rays=()), intervals=(None,)*5,
+                          signed_full_edges=("left" if low else "right",), divider_intervals=((1, 2), (95, 106)))
+        roles = Record(reserved_prefix=True, raw_position_records=tuple(records),
+                       original_witnesses=((Record(top=120, bottom=125), 0), (Record(top=75, bottom=80), 0)))
+        parts = (None, None, Record(witness_indices=(1,)), Record(witness_indices=(0,)), None)
+        evidence = Record(connected_optical=Record(literal_coverage=coverage), roles=roles,
+                          partition=Record(unassigned=(), compartments=parts))
+        return evidence, member
+
+    def test_reserved_prefix_has_no_new_authority_and_all_survivors_must_agree(self):
+        for low in (True, False):
+            e, member = self.reserved(low)
+            i, bound = (3, 86.) if low else (2, 114.)
+            coverage = e.connected_optical.literal_coverage
+            self.assertEqual(reserved_seam_limits(e, [member], 10**6, 10**6), {i: (low, bound)})
+            self.assertEqual(member.phase_assessment.source_frame_width_topology_assessment.facts[0].state,
+                             EvidenceState.UNAVAILABLE)
+            self.assertFalse(reserved_seam_limits(e, [member], 0, 10**6))
+            self.assertFalse(reserved_seam_limits(e, [member], 10**6, 0))
+            _, other = self.reserved(low)
+            other.source_frame_width_authority.authority_id = "different"
+            self.assertFalse(reserved_seam_limits(e, [member, other], 10**6, 10**6))
+            coverage.reserved.scene_rays = (Record(ordinal=i+1, cell=Record(top=85, bottom=118)),)
+            self.assertEqual(reserved_seam_limits(e, [member], 10**6, 10**6),
+                             {i: (low, 84.5 if low else 117.5)})
+            a, b = coverage.interior_anchors
+            coverage.interior_anchors = replace(a, ordinal=2), b
+            self.assertFalse(reserved_seam_limits(e, [member], 10**6, 10**6))
+            coverage.interior_anchors = a, b
+            coverage.signed_full_edges = ()
+            self.assertFalse(reserved_seam_limits(e, [member], 10**6, 10**6))

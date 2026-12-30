@@ -128,7 +128,7 @@ def _frame_extents(bounds, walls, table, width, gap, minimum):
     return tuple(frames)
 
 
-def _trim_excess(original, protected, start, end):
+def trim_measured_excess(original, protected, start, end):
     # At the common sensor midline the midpoint of both position ranges
     # minimises the worst opposing-margin difference. Use it only to cap
     # removal on the wider side, never to move a protected edge.
@@ -175,7 +175,7 @@ def _paired_limits(frames, parts, traces, ordinal, contacts, width, gap, minimum
             return None
         protected = FiniteInterval(max(original.minimum, lo-gap), min(original.maximum, hi+gap))
         start, end = (c.region.project((width-1)/2) for c in contacts[2*offset:2*offset+2])
-        lengths.append(_trim_excess(original, protected, start, end))
+        lengths.append(trim_measured_excess(original, protected, start, end))
     if (lengths[0].minimum >= lengths[1].minimum or lengths[0].maximum >= lengths[1].maximum
             or all(span == frames[ordinal-1+i][0] for i, span in enumerate(lengths))):
         return None

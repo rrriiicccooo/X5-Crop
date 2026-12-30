@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 import math
 
 from ...domain import FiniteInterval, ObservationId
+from .line_observations import PhysicalLineRegion
 from .model import BoundaryEvidenceState, SPATIAL_SUPPORT_REGION_COUNT, independent_spatial_support_count
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage as Stage
@@ -29,6 +30,56 @@ from .observation_types import BoundaryEdgeMeasurementBasis
 
 
 @dataclass(frozen=True, slots=True)
+class InteriorStockAnchor:
+    """Source registration after counting a separately reserved leader slot."""
+
+    ordinal: int
+    observation_id: ObservationId
+    polarity: int
+    transition_ids: tuple[ObservationId, ...]
+    region: PhysicalLineRegion
+
+
+def _interior_anchors(parts, spans, edges, raw, traces, work):
+    """Bind raw points to real compartments before using any candidate fit."""
+    if len(parts) < 4 or len(spans) != len(parts)+1:
+        return ()
+    samples = sum(len(e.transition_ids) for e in edges)
+    sites = len(parts)*(1+len(traces)+len(edges)+samples)
+    retain = 4096+512*len(edges)+128*samples
+    visits, peak = 8192+128*sites, retain+16384+256*(len(traces)+samples)
+    if (visits > work.remaining_visits or peak > work.remaining_bytes
+            or not work.reserve(Stage.STOCK_OPTICAL_PLAN, visits, peak, retain=retain)):
+        return ()
+    # A direct edge may have acquired a material constraint afterwards.
+    # Only its original same-query traces can register it, never the aggregate.
+    bases = (BoundaryEdgeMeasurementBasis.DIRECT_TRACE, BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE)
+    result = []
+    for part in parts[1:-1]:
+        # The physical partition still begins at the first visible photograph.
+        # Neither the extra exposure nor its shared contact can be an anchor.
+        region = dict(part.original_trace_bounds)
+        extent = spans[part.ordinal]
+        if not part.witness_indices or tuple(region) != traces:
+            continue
+        for edge in edges:
+            span = edge.effective_full_position_interval_px
+            if (edge.measurement_basis not in bases
+                    or edge.evidence_state != BoundaryEvidenceState.SUPPORT
+                    or edge.physical_line_region is None or edge.sequence_connection_constraint is not None
+                    or not extent.minimum <= span.minimum <= span.maximum <= extent.maximum
+                    or not edge.transition_ids or len(set(edge.transition_ids)) != len(edge.transition_ids)):
+                continue
+            face = _original_face(edge, raw)
+            if face is not None and all(r.trace_px in region and
+                    region[r.trace_px].minimum <= r.position_px.minimum <= r.position_px.maximum
+                    <= region[r.trace_px].maximum for r in face.rays):
+                result.append(InteriorStockAnchor(part.ordinal+1, edge.observation_id, edge.polarity,
+                                                  edge.transition_ids, edge.physical_line_region))
+    return tuple(result)
+
+
+@dataclass(frozen=True, slots=True)
 class LiteralStockCoverage:
     scanner_id: ObservationId
     first_photo_id: ObservationId
@@ -44,6 +95,7 @@ class LiteralStockCoverage:
     reserved: ReservedStockPrefix | None = None
     measured_size: BracketedPhotoSize | None = None
     sections: tuple[ScanSection | None, ...] = ()
+    interior_anchors: tuple[InteriorStockAnchor, ...] = ()
 
     def __post_init__(self):
         first, past = self.head_core
@@ -56,6 +108,10 @@ class LiteralStockCoverage:
                     (self.stock_span, *self.divider_intervals[:-1]), self.divider_intervals, strict=True))
                 or bool(self.intervals) != all(self.prefix_masks)
                 or self.measured_size is not None and self.reserved is None
+                or self.interior_anchors and (not self.sections or self.reserved is None
+                    or len({a.observation_id for a in self.interior_anchors}) != len(self.interior_anchors)
+                    or any(not 2 < a.ordinal < len(self.intervals) or a.polarity not in (-1, 1)
+                           or not a.transition_ids for a in self.interior_anchors))
                 or self.sections and (self.measured_size is None or self.measured_size.rim is None
                     or self.measured_size.rim.measured_height_px is None or len(self.sections) != len(self.intervals)
                     or any(self.sections[:2]) or self.sections[-1] is not None or not any(self.sections[2:-1]))
@@ -332,4 +388,6 @@ def measure_literal_coverage(source, shape, query, kernels, leader, runs, walls,
         # The missing divider and the last photo retain the whole scan.
         if any(measured[2:-1]):
             sections = (None, None, *measured[2:-1], None)
-    return replace(result, measured_size=size, sections=sections)
+    anchors = (_interior_anchors(partition.compartments, spans, edges, raw, query.trace_positions_px, work)
+               if sections else ())
+    return replace(result, measured_size=size, sections=sections, interior_anchors=anchors)

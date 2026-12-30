@@ -12,6 +12,7 @@ from .native_projected_scan import ProjectedScanProtection
 from .native_strip_scan import StripScanProtection
 from .native_tapered_scan import TaperedScanProtection
 from .native_interior_field import InteriorFieldProtection
+from .native_interior_scan import trim_measured_excess
 from .native_closing_field import ClosingFieldProtection
 from .native_wall_contacts import divided_contacts, output_intervals
 from .native_seam_coverage import seam_sides
@@ -246,6 +247,8 @@ def strip_work(history, context, scan):
                     for b in bound if b.line_evidence and b.line_evidence.sequence_connection_constraint)
         # Include both passes even if no immutable connection is shared.
         models = 128*roles*len(history) if not isinstance(scan, ExteriorStripProtection) else 0
+        if isinstance(scan, TailScanProtection):
+            models += 128*roles*len(history)
         if isinstance(scan, TaperedScanProtection):
             models += 8192 + contacts + 512*roles*len(history) + 64*vertices + 32*roles*(scan.guard+16)
             other = context.competition.runner_up
@@ -533,6 +536,8 @@ def strip_history_bounds(scan, history, refuted):
 
 
 def _strip_history_bounds(scan, history, refuted, local):
+    from .template_bracketed_output import anchored_grid_span
+
     # A superseded, unbound Grid coordinate is not a measured endpoint.
     # Every actual binding must either be independently refuted in its
     # original role or preserved, including its entire tilted line family.
@@ -542,11 +547,13 @@ def _strip_history_bounds(scan, history, refuted, local):
     exterior = isinstance(scan, ExteriorStripProtection)
     tapered = isinstance(scan, TaperedScanProtection)
     tail = isinstance(scan, TailScanProtection)
+    tail_width = TailWidth(scan) if tail else None
     profile = isinstance(scan, (ProfileScanProtection, TailScanProtection, SurroundProtection))
     retain_retired = tail or tapered or isinstance(scan, SurroundProtection)
     if is_enclosing_strip(scan) and retired:
         return ()
     extents = [[x.minimum, x.maximum] for x, _ in output_intervals(scan)]
+    original_grid = [v.copy() for v in extents] if tail else None
     t = FiniteInterval(-.5, scan.source_shape[1]-.5) if profile or tapered else scan.intervals[0][1]
     guard = scan.guard if profile or tapered else 0
     seen = set()
@@ -562,6 +569,11 @@ def _strip_history_bounds(scan, history, refuted, local):
             spans = fit.model_full_role_intervals_px
             if len(spans) != 2*len(extents):
                 return ()
+            # Select the anchors independently for each historical model.
+            # The observing inner frame can differ between two live fits.
+            end_index = None
+            if tail and any(fit.role_bindings) and tail_width.matches_fit(fit, complete=True):
+                end_index = fit.calibrated_nominal_grid_fit_state.phase_anchor_role_indices[1]
             for i, span in enumerate(spans):
                 model_guard = None
                 if tapered and fit.role_bindings[i] is None:
@@ -574,7 +586,16 @@ def _strip_history_bounds(scan, history, refuted, local):
                     span = observed_extent(fit, i)
                     if fit.calibrated_nominal_grid_fit_state is None:
                         model_guard = local_roles[i].stock_guard
-                if tail and not fit.role_bindings[i] and fit.calibrated_nominal_grid_fit_state is None:
+                if end_index is not None and i >= 2 and fit.role_bindings[i] is None:
+                    low, high = original_grid[i//2]
+                    low, high = min(low, span.minimum-guard), max(high, span.maximum+guard)
+                    if not -.5 < low < high < scan.source_shape[0]-.5:
+                        return ()
+                    original_grid[i//2] = [low, high]
+                    span = anchored_grid_span(fit, i, span, end_index=end_index)
+                    if span is None:
+                        return ()
+                elif tail and not fit.role_bindings[i] and fit.calibrated_nominal_grid_fit_state is None:
                     limit = scan.intervals[i//2][0]
                     lower, upper = max(span.minimum, limit.minimum), min(span.maximum, limit.maximum)
                     if (fit.adjacency_relations or fit.phase_lattice_fit.direction != 1
@@ -662,6 +683,16 @@ def _strip_history_bounds(scan, history, refuted, local):
             if not -.5 < low < high < scan.source_shape[0]-.5:
                 return ()
             extents[i//2] = [low, high]
+    if tail:
+        # Only two measured walls can indicate excess. Keep the first slot
+        # and the complete union of native lines, raw guards and prior fits.
+        walls = (*scan.walls, scan.terminal)
+        for j in range(1, len(extents)):
+            low, high = extents[j]
+            a, b = original_grid[j]
+            original = FiniteInterval(min(low, a), max(high, b))
+            limited = trim_measured_excess(original, FiniteInterval(low, high), walls[j-1], walls[j])
+            extents[j] = [limited.minimum, limited.maximum]
     return tuple(FiniteInterval(*e) for e in extents)
 
 

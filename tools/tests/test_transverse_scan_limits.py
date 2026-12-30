@@ -8,7 +8,7 @@ from x5crop.domain import FiniteInterval as Span
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_interior_scan import (
-    InteriorScanRead, PairedScanLimits, _paired_limits, _trim_excess,
+    InteriorScanRead, PairedScanLimits, _paired_limits, trim_measured_excess,
 )
 
 
@@ -70,6 +70,6 @@ class PairedLimitsTest(unittest.TestCase):
 
     def test_do_not_take_space_from_narrower_side_when_wider_side_is_locked(self):
         old = Span(10., 160.)
-        self.assertEqual(_trim_excess(old, Span(18., 160.), Span(20., 25.), Span(130., 134.)), old)
-        self.assertEqual(_trim_excess(old, Span(18., 136.), Span(20., 25.), Span(130., 134.)),
+        self.assertEqual(trim_measured_excess(old, Span(18., 160.), Span(20., 25.), Span(130., 134.)), old)
+        self.assertEqual(trim_measured_excess(old, Span(18., 136.), Span(20., 25.), Span(130., 134.)),
                          Span(10., 144.5))

@@ -1,4 +1,4 @@
-"""Remove only independently measured scanner padding from the delivered photo.
+"""Remove only independently verified excess from the delivered photo.
 
 The acquisition proofs stay whole. They still own registration, the full
 longitudinal projections and every original member's eligibility.
@@ -287,13 +287,25 @@ def _local_window(w, row, members, scan, section, axes, limits, terminal=None):
     return measured_material_window(w, row, k, long, revised.minimum, revised.maximum)
 
 
-def measured_material_window(w, row, axis, current, start, end, *, registered=False):
+def measured_material_window(w, row, axis, current, start, end, *, registered=False, seam=False):
     """Restrict one axis to measured material, retaining the full field for replay."""
     if not current.minimum <= start < end <= current.maximum:
         return w
     requested = tuple(tuple(t if j != axis else start if t == current.minimum else end
                             for j, t in enumerate(p)) for p in w.required_source_footprint)
     def protect(item):
+        if seam:
+            from .native_signed_seam import project_seam
+
+            # Reapply the already proved rail limit before projecting the
+            # seam. No part of this proof can shrink the transverse range.
+            outer = _span(w.required_source_footprint, 1-axis)
+            box = ((outer.minimum, current.minimum, outer.maximum, current.maximum) if axis else
+                   (current.minimum, outer.minimum, current.maximum, outer.maximum))
+            points = clip_convex_polygon_to_bounds(item.mandatory_source_footprint, box)
+            limits = ((outer.minimum, start, outer.maximum, end) if axis else
+                      (start, outer.minimum, end, outer.maximum))
+            return project_seam(points, limits, axis)
         span = _span(item.mandatory_source_footprint, 1-axis)
         limits = ((span.minimum, start, span.maximum, end) if axis else
                   (start, span.minimum, end, span.maximum))
@@ -305,7 +317,7 @@ def measured_material_window(w, row, axis, current, start, end, *, registered=Fa
     budget = measured_output_coverage(row, requested, mandatory)
     members = (tuple(measured_output_coverage(o, requested, protect(o)) for o in row.members)
                if hasattr(row, "members") else (budget,))
-    trial = replace(w, field_source_footprint=w.mandatory_source_footprint,
+    trial = replace(w, field_source_footprint=w.field_source_footprint or w.mandatory_source_footprint,
                     prior_strip_normal_px=current if registered else None,
                     mandatory_source_footprint=mandatory, requested_source_footprint=requested,
                     required_source_footprint=requested, joint_spans_px=tuple(spans),
@@ -352,7 +364,43 @@ def _reserved_limits(sections, limits, coverage, members, remaining, capacity):
             return None
         span = retained[i]
         retained[i] = FiniteInterval(min(span.minimum, ray.cell.left-.5), max(span.maximum, ray.cell.right-.5))
-    return tuple(retained)
+    return tuple(retained), remaining-(128+32*n)*count
+
+
+def _seam_window(w, row, members, scan, limit):
+    """Only remove agreed extrapolation, without shifting or growing any other side."""
+    if (w.geometry_id != row.geometry_id or w.sequence_direction != 1 or w.saturation_facts
+            or w.guard.length or w.guard.cross or w.terminal_pair or w.measured_transport
+            or w.veto_position_basis or w.raster_source_footprint or w.prior_strip_normal_px
+            or w.aperture_height or w.paired_rail_trim_px or w.strip_balance_px
+            or row.enclosing_veto_indices or w.requested_source_footprint != w.required_source_footprint
+            or (w.field_source_footprint or w.mandatory_source_footprint) != row.mandatory_source_footprint
+            or w.sampling_authority_box != Box(0, 0, w.source_extent.width, w.source_extent.height)):
+        return w
+    k = int(w.width_axis == BoundaryAxis.Y)
+    i = w.lane_ordinal-1
+    long = _span(w.required_source_footprint, k)
+    if long != _span(row.mandatory_source_footprint, k):
+        return w
+    low, bound = limit
+    sign = 1 if low else -1
+    target = w.fixed_size.raster_target((w.source_extent.width, w.source_extent.height)[k])
+    allowance = min(long.width-target[0], sign*(bound-(long.minimum if low else long.maximum)))
+    for member, item in zip(members, row.members, strict=True):
+        if _member_limits(member, item, i, scan) is None:
+            return w
+        for polygon in (item.envelope.canonical_source_footprint, item.envelope.feasible_source_footprint):
+            extent = _span(polygon, k)
+            allowance = min(allowance, 2*sign*(extent.center-long.center))
+    shift = math.floor(allowance)
+    if shift < 1:
+        return w
+    a, b = (long.minimum+shift, long.maximum) if low else (long.minimum, long.maximum-shift)
+    h = w.joint_spans_px[1]
+    if ((a > bound if low else b < bound)
+            or w.fixed_size.composition_dimensions(b-a, h, target) != (b-a, h)):
+        return w
+    return measured_material_window(w, row, k, long, a, b, seam=True)
 
 
 def _terminal_limits(proof, scan, ends):
@@ -420,11 +468,16 @@ def field_delivery(selection, field):
         axes = _rim_axes(rim, scan, members)
     if work > remaining or space > capacity:
         return original
+    seams = {}
     if isinstance(scan, BracketedProtection):
-        limits = _reserved_limits(sections, limits, evidence.connected_optical.literal_coverage,
-                                  members, remaining-work, capacity-space)
-        if limits is None:
+        from .native_signed_seam import reserved_seam_limits
+
+        reserved = _reserved_limits(sections, limits, evidence.connected_optical.literal_coverage,
+                                    members, remaining-work, capacity-space)
+        if reserved is None:
             return original
+        limits, available = reserved
+        seams = reserved_seam_limits(evidence, members, available-256*vertices, capacity-space-256*vertices)
     terminals = {}
     if isinstance(scan, InteriorScanProtection):
         # At most eight history stages, each with 2n bindings. A failed
@@ -434,6 +487,9 @@ def field_delivery(selection, field):
             terminals = _terminal_limits(proof, scan, ends)
     windows = tuple(_local_window(w, row, members, scan, s, axes, span, terminals.get(w.lane_ordinal))
                     for w, row, s, span in zip(original.windows, proof.common_outputs, sections, limits, strict=True))
+    if seams:
+        windows = tuple(_seam_window(w, proof.common_outputs[i], members, scan, seams[i]) if i in seams else w
+                        for i, w in enumerate(windows))
     if all(a is b for a, b in zip(windows, original.windows, strict=True)):
         return original
     return original.from_windows(0., windows)

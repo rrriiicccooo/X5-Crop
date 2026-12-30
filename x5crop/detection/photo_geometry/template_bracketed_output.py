@@ -33,7 +33,7 @@ def _terminal_inside(binding, span, normal):
     return span.minimum <= position.minimum <= position.maximum <= span.maximum
 
 
-def _transverse_grid_span(fit, i, model):
+def anchored_grid_span(fit, i, model, *, end_index):
     """Bound an unobserved endpoint by its same-side physical Grid anchor.
 
     This is an outer bound of sequence_feasible_system. With no local
@@ -44,10 +44,10 @@ def _transverse_grid_span(fit, i, model):
     if (grid is None or fit.role_bindings[i] is not None or fit.adjacency_relations
             or fit.template.direction != 1 or fit.phase_lattice_fit.direction != 1):
         return model
-    last = len(fit.role_bindings)-1
-    if grid.phase_anchor_role_indices != (0, last) or grid.retained_direct_constraint_rank != 2:
+    if (not 0 < end_index < len(fit.role_bindings) or not end_index % 2
+            or grid.phase_anchor_role_indices != (0, end_index) or grid.retained_direct_constraint_rank != 2):
         return model
-    index = last if i % 2 else 0
+    index = end_index if i % 2 else 0
     binding = fit.role_bindings[index]
     if (binding is None or binding.use != SequenceBindingUse.PHASE_ANCHOR
             or binding.observation_id != grid.phase_anchor_observation_ids[i % 2]):
@@ -481,7 +481,7 @@ class TransverseScanProtection(FullScanProtection):
                 return ()
             for i, (binding, model) in enumerate(zip(fit.role_bindings, fit.model_full_role_intervals_px, strict=True)):
                 x, y = spans[i//2]
-                model = _transverse_grid_span(fit, i, model)
+                model = anchored_grid_span(fit, i, model, end_index=len(fit.role_bindings)-1)
                 if model is None:
                     return ()
                 limits = [model]

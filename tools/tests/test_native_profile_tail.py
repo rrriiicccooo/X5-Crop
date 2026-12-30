@@ -8,6 +8,7 @@ import numpy as np
 
 from x5crop.domain import Box, EvidenceState, FiniteInterval as Span
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
+from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.native_profile_tail import (
     TailScanProtection, TailWallRead, _terminal_core, _broad_attachment, tail_cuts,
 )
@@ -151,6 +152,36 @@ class TailOutputTest(unittest.TestCase):
         self.assertFalse(strip_history_bounds(self.scan, (fit,), ()))
         fit.adjacency_relations = ()
         fit.model_role_positions_px = (*fit.model_role_positions_px[:-1], 590.)
+        self.assertFalse(strip_history_bounds(self.scan, (fit,), ()))
+
+    def test_inner_end_anchor_removes_only_impossible_grid_padding_on_the_wider_side(self):
+        def anchor(k, p):
+            line = Row(physical_position_offset_px=Span.exact(0.), reference_trace_px=70.,
+                       fit_direction_interval_degrees=Span.exact(0.), sequence_connection_constraint=None,
+                       physical_line_region=PhysicalLineRegion(70., ((p, 0.),)), observation_id=k)
+            return Row(observation_id=k, use=SequenceBindingUse.PHASE_ANCHOR, canonical_position_px=p,
+                       line_evidence=line, full_position_interval_px=Span(p-1., p+1.))
+
+        self.template.roles = tuple(Row(slot_index=i//2) for i in range(8))
+        grid = Row(retained_direct_constraint_rank=2, optical_compartment_limits=(), terminal_limit=None,
+                   phase_anchor_role_indices=(0, 3), phase_anchor_observation_ids=("a", "b"))
+        positions = (20., 135., 160., 275., 300., 415., 440., 555.)
+        model = tuple(Span(p-2., p+2.) for p in positions[:-2]) + (Span(392., 445.), Span(480., 602.))
+        fit = Row(template=self.template, phase_lattice_fit=Row(direction=1), adjacency_relations=(),
+                  calibrated_nominal_grid_fit_state=grid, pitch_fit=Row(pitch_interval_px=Span(139., 141.)),
+                  role_bindings=(anchor("a", 20.), None, None, anchor("b", 275.))+(None,)*4,
+                  model_role_positions_px=positions, model_full_role_intervals_px=model)
+        # The common advance constrains both missing sides. Only the excess
+        # beyond the midpoint of the two real stock walls can be removed.
+        self.assertEqual(strip_history_bounds(self.scan, (fit,), ())[-1], Span(389., 590.))
+        prior = Row(**vars(fit))
+        prior.adjacency_relations = (Row(),)
+        prior.model_full_role_intervals_px = (*model[:-1], Span(510., 598.))
+        self.assertEqual(strip_history_bounds(self.scan, (prior, fit), ())[-1], Span(389., 601.))
+        grid.phase_anchor_observation_ids = ("a", "other")
+        self.assertEqual(strip_history_bounds(self.scan, (fit,), ())[-1], Span(389., 605.))
+        grid.phase_anchor_observation_ids = ("a", "b")
+        fit.model_role_positions_px = (*positions[:-1], 585.)
         self.assertFalse(strip_history_bounds(self.scan, (fit,), ()))
 
     def test_grid_membership_and_both_opposed_apertures_are_required(self):
